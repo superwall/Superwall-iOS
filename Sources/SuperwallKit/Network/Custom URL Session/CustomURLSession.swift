@@ -138,6 +138,7 @@ class CustomURLSession {
     let (data, response) = try await Task.retrying(
       maxRetryCount: endpoint.retryCount,
       retryInterval: endpoint.retryInterval,
+      retryableStatusCodes: endpoint.retryableStatusCodes,
       timeout: endpoint.timeout,
       isRetryingCallback: isRetryingCallback
     ) {

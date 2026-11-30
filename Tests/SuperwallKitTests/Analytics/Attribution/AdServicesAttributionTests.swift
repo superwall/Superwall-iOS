@@ -34,6 +34,60 @@ struct AdServicesAttributionTests {
     #expect(decoded.attribution["acquisition_source"]?.stringValue == "apple_search_ads")
   }
 
+  // MARK: - Token exchange retries
+
+  /// The server answers 400 while Apple has no record for a new token, which
+  /// Apple says to ask again for every 5 seconds, up to three times.
+  @Test
+  func adServicesEndpoint_retriesThreeTimesFiveSecondsApart() {
+    let endpoint = Endpoint<EndpointKinds.Superwall, AdServicesResponse>.adServices(token: "token")
+
+    #expect(endpoint.retryCount == 3)
+    #expect(endpoint.retryInterval == 5)
+    #expect(endpoint.retryableStatusCodes == [400])
+  }
+
+  @Test
+  func adServicesEndpoint_asksAgainUntilAppleHasTheRecord() async throws {
+    let endpoint = Endpoint<EndpointKinds.Superwall, AdServicesResponse>.adServices(token: "token")
+    let statusCodes = StatusCodes([400, 400, 200])
+
+    let (_, response) = try await Task.retrying(
+      maxRetryCount: endpoint.retryCount,
+      retryInterval: 0.01,
+      retryableStatusCodes: endpoint.retryableStatusCodes,
+      isRetryingCallback: nil
+    ) {
+      let statusCode = await statusCodes.next()
+      let response = HTTPURLResponse(
+        url: URL(string: "https://api.superwall.com/apple-search-ads/token")!,
+        statusCode: statusCode,
+        httpVersion: nil,
+        headerFields: nil
+      )!
+      return (Data(), response as URLResponse)
+    }.value
+
+    #expect((response as? HTTPURLResponse)?.statusCode == 200)
+    #expect(await statusCodes.served == 3)
+  }
+
+  /// Hands out one status code per request, repeating the last.
+  private actor StatusCodes {
+    private let codes: [Int]
+    private(set) var served = 0
+
+    init(_ codes: [Int]) {
+      self.codes = codes
+    }
+
+    func next() -> Int {
+      let code = codes[min(served, codes.count - 1)]
+      served += 1
+      return code
+    }
+  }
+
   // MARK: - AdServicesAttributionAttempts round-trip
 
   @Test

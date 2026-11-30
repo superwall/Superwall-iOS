@@ -80,12 +80,16 @@ struct TaskRetryingTests {
 
   /// Runs `Task.retrying` against a stubbed HTTP status and reports how many times
   /// the operation was invoked.
-  private func callCount(forStatusCode statusCode: Int) async -> Int {
+  private func callCount(
+    forStatusCode statusCode: Int,
+    retryableStatusCodes: Set<Int> = []
+  ) async -> Int {
     let counter = CallCounter()
 
     let task = Task.retrying(
       maxRetryCount: 3,
       retryInterval: 0.01,
+      retryableStatusCodes: retryableStatusCodes,
       isRetryingCallback: nil
     ) {
       await counter.increment()
@@ -127,6 +131,19 @@ struct TaskRetryingTests {
   )
   func serverErrorsAreRetried(statusCode: Int) async {
     #expect(await callCount(forStatusCode: statusCode) == 4)
+  }
+
+  @Test("Retries a terminal client error the endpoint asks to retry")
+  func endpointRetryableCodeIsRetried() async {
+    #expect(await callCount(forStatusCode: 400, retryableStatusCodes: [400]) == 4)
+  }
+
+  @Test(
+    "Still doesn't retry the terminal client errors the endpoint didn't ask for",
+    arguments: [401, 403, 404, 422]
+  )
+  func otherTerminalCodesAreNotRetried(statusCode: Int) async {
+    #expect(await callCount(forStatusCode: statusCode, retryableStatusCodes: [400]) == 1)
   }
 
   @Test("Does not retry a successful response")

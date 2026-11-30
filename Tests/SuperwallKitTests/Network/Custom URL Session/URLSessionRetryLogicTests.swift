@@ -48,6 +48,15 @@ struct URLSessionRetryLogicTests {
     #expect(!TaskRetryLogic.isTerminal(statusCode: statusCode))
   }
 
+  @Test func isTerminal_endpointRetryableCode() {
+    #expect(!TaskRetryLogic.isTerminal(statusCode: 400, retryableStatusCodes: [400]))
+  }
+
+  @Test(arguments: [401, 403, 404, 422, 301])
+  func isTerminal_otherCodesStayTerminal(statusCode: Int) {
+    #expect(TaskRetryLogic.isTerminal(statusCode: statusCode, retryableStatusCodes: [400]))
+  }
+
   /// A redirect only reaches us when `URLSession` couldn't follow it, and it will
   /// come back the same way every time, so there's nothing to gain from retrying.
   @Test(arguments: [301, 302, 303, 307, 308])

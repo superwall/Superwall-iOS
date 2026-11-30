@@ -12,11 +12,15 @@ extension Task where Failure == Error {
   /// Retries the given async operation up to `maxRetryCount` times if it throws.
   /// Supports optional retry intervals, exponential backoff, retry callbacks, and a timeout.
   /// Cancels all tasks once one completes or the timeout triggers.
+  ///
+  /// An HTTP response that can't succeed on a retry is returned straight away.
+  /// `retryableStatusCodes` are sent again even though they usually wouldn't be.
   @discardableResult
   static func retrying(
     priority: TaskPriority? = nil,
     maxRetryCount: Int,
     retryInterval: Seconds? = nil,
+    retryableStatusCodes: Set<Int> = [],
     timeout: Seconds? = nil,
     isRetryingCallback: ((Int) -> Void)?,
     operation: @Sendable @escaping () async throws -> Success
@@ -33,7 +37,10 @@ extension Task where Failure == Error {
                 // A client error won't succeed on retry, so hand the response back
                 // for the caller to map rather than burning the whole backoff
                 // schedule on a request that can only fail the same way.
-                if TaskRetryLogic.isTerminal(statusCode: httpResponse.statusCode) {
+                if TaskRetryLogic.isTerminal(
+                  statusCode: httpResponse.statusCode,
+                  retryableStatusCodes: retryableStatusCodes
+                ) {
                   return result
                 }
                 throw URLError(.badServerResponse)

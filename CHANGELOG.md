@@ -7,6 +7,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 ### Fixes
 
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
+- Fixes Apple Search Ads attribution being missed for some installs, since 4.16.2. When Apple has no record of a new install yet, the SDK now asks again a few seconds later instead of waiting for the next app open.
 
 ## 4.19.2
 

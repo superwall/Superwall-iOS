@@ -38,8 +38,17 @@ enum TaskRetryLogic {
   /// again. Everything else outside the 2xx range returns the same result however
   /// many times it's sent, including a redirect that reached us because it couldn't
   /// be followed.
-  static func isTerminal(statusCode: Int) -> Bool {
+  ///
+  /// - Parameter retryableStatusCodes: Codes the endpoint sends again on top of
+  ///   those, because its server uses them for an answer that can change.
+  static func isTerminal(
+    statusCode: Int,
+    retryableStatusCodes: Set<Int> = []
+  ) -> Bool {
     if (200...299).contains(statusCode) {
+      return false
+    }
+    if retryableStatusCodes.contains(statusCode) {
       return false
     }
     if (500...599).contains(statusCode) {

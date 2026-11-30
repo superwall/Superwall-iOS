@@ -24,6 +24,9 @@ struct Endpoint<Kind: EndpointKind, Response: Decodable> {
   var retryCount = 6
   var timeout: Seconds?
   var retryInterval: Seconds?
+  /// Status codes this endpoint sends again on top of the usual ones, for a
+  /// server that uses one of them for an answer that can change.
+  var retryableStatusCodes: Set<Int> = []
   var components: Components?
   var url: URL?
   var method: HttpMethod = .get
@@ -344,9 +347,13 @@ extension Endpoint where
     let body = ["token": token]
     let bodyData = try? Kind.jsonEncoder.encode(body)
 
+    // Apple has no record for a token it has only just created. It says to ask
+    // again every 5 seconds, up to three times, and until then the server
+    // answers 400.
     return Endpoint(
       retryCount: 3,
       retryInterval: 5,
+      retryableStatusCodes: [400],
       components: Components(
         host: .base,
         path: "apple-search-ads/token",
