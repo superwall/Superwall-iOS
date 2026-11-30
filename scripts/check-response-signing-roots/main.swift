@@ -1,5 +1,7 @@
 // Compiled by scripts/check-response-signing-roots.sh together with the SDK's response-signing
-// sources, so the roots are checked by the same decoder the SDK trusts them with.
+// sources, so the roots are checked by the same decoder the SDK trusts them with. It's a
+// command-line program, so it prints rather than logging through the SDK's Logger.
+// swiftlint:disable disable_print
 import Foundation
 
 let problems = ResponseSigningRoots.releaseProblems(
