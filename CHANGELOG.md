@@ -4,9 +4,20 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ## 4.19.3
 
+### Enhancements
+
+- `localizedPeriod` and `periodAlt` now spell the period out in full (`1 month`, `2 weeks`, `1 year`) instead of abbreviating it (`1 mth`, `2 wks`, `1 yr`), matching Android.
+- Product variables now include `productIdentifier`, as on Android, so a paywall shared with Android reads it on iOS too.
+
 ### Fixes
 
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
+- Fixes `trialPeriodDailyPrice` and `trialPeriodWeeklyPrice` for introductory offers measured in weeks or days being a cent off. A week now counts as exactly 7 days, as it already did for the product's own computed prices.
+- `period`, `periodly`, `periodDays`, `periodWeeks`, `periodMonths`, `periodYears` and `localizedPeriod` now describe the same period the computed prices use, so a 12-month product reads as `year`/`yearly` with 365 days instead of `month`/`monthly` with 360. `periodly` for a period in days now reads `daily` instead of `dayly`.
+- A custom or test mode product that isn't a subscription now shows `n/a` for `dailyPrice`, `weeklyPrice`, `monthlyPrice` and `yearlyPrice`, as App Store products do, instead of `$0.00`. A `period_count` of 0 shows `n/a` too, instead of `NaN`, and negative trial days count as no trial.
+- Fixes a custom or test mode product's per-period trial prices rounding down a cent too far, such as a 7-day trial at $0.99 showing `$0.98` a week.
+- One malformed product from the products endpoint no longer loses every custom and test mode product, and a product missing `object`, `storefront`, `entitlements`, an entitlement's `type` or `period_count` now loads.
+- Custom and test mode product prices are now formatted for their storefront's country when it's sent as three letters (`DEU`), as the products endpoint sends it. They were always formatted as in the US.
 
 ## 4.19.2
 
