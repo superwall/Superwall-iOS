@@ -4,8 +4,14 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ## 4.19.3
 
+### Enhancements
+
+- `SuperwallOptions.logging.level` now defaults to `.warn`, as its documentation and the Android SDK say. It was `.info`, so apps printed the SDK's informational logs unless they changed it. Set it to `.info` to keep them.
+
 ### Fixes
 
+- Fixes the SDK staying without a configuration until the app restarted when it couldn't fetch one at launch, such as during a brief outage or while offline. The configuration is now fetched again when the app becomes active and when you call `register`, which waits for it, as on Android.
+- Fixes a crash when requesting a paywall with `SuperwallOptions.localeIdentifier` set to an empty string, or any locale made only of underscores, that isn't one of the paywall's locales. An empty `localeIdentifier` now means the device's locale.
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 
 ## 4.19.2
