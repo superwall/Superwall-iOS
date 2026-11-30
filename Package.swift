@@ -45,7 +45,9 @@ let package = Package(
     ),
     .testTarget(
       name: "SuperwallKitTests",
-      dependencies: ["SuperwallKit"]
+      dependencies: ["SuperwallKit"],
+      // Golden vectors shared with the Android SDK, read from the source tree.
+      exclude: ["Identity/Resources"]
     )
   ],
   swiftLanguageModes: [.v5]
