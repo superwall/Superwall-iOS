@@ -239,6 +239,9 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
   /// What the user sees of a teleport's waiting screen while leaving and coming back.
   private var existingTeleportReturnCover: TeleportReturnCover?
 
+  /// Opens a URL with the system and says whether it was opened. Replaced in tests.
+  var openURL: PaywallDeepLink.Opener = PaywallDeepLink.openWithSystem
+
   /// Ensures Stripe checkout callbacks are forwarded to WebEntitlementRedeemer in order.
   private let stripeCheckoutCoordinator = SerialTaskCoordinator()
 
@@ -1669,23 +1672,17 @@ extension PaywallViewController: PaywallMessageHandlerDelegate {
   }
 
   func openDeepLink(_ url: URL, shouldDismiss: Bool) {
-    let openUrl = { [weak self] in
-      self?.eventDidOccur(.openedDeepLink(url: url))
-      guard let sharedApplication = PlatformApplication.sharedApplication else {
-        return
+    PaywallDeepLink.open(
+      url,
+      shouldDismiss: shouldDismiss,
+      using: openURL,
+      didOpen: { [weak self] in
+        self?.eventDidOccur(.openedDeepLink(url: url))
+      },
+      dismiss: { [weak self] in
+        self?.dismiss(result: .declined, closeReason: .systemLogic)
       }
-      sharedApplication.open(url)
-    }
-
-    if shouldDismiss {
-      dismiss(
-        result: .declined,
-        closeReason: .systemLogic,
-        completion: openUrl
-      )
-    } else {
-      openUrl()
-    }
+    )
   }
 
   func requestReview(type: ReviewType) {
