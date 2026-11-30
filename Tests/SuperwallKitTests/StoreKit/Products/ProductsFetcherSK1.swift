@@ -23,7 +23,8 @@ final class ProductsFetcherSK1Mock: ProductsFetcherSK1 {
   override func products(
     identifiers: Set<String>,
     forPaywall paywall: Paywall?,
-    placement: PlacementData?
+    placement: PlacementData?,
+    retriesOnError: Bool
   ) async throws -> Set<StoreProduct> {
     return try productCompletionResult.get()
   }

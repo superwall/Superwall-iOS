@@ -48,6 +48,26 @@ final class NetworkMock: Network {
   var enrichmentResponse = Enrichment(user: JSON([:]), device: JSON(["demandScore": 42]))
   var enrichmentError: Error?
 
+  /// When set, `getPaywall` returns this instead of making a request.
+  var getPaywallResult: Result<Paywall, Error>?
+  var getPaywallCallCount = 0
+
+  override func getPaywall(
+    withId identifier: String? = nil,
+    fromPlacement placement: PlacementData? = nil,
+    retryCount: Int
+  ) async throws -> Paywall {
+    getPaywallCallCount += 1
+    guard let getPaywallResult = getPaywallResult else {
+      return try await super.getPaywall(
+        withId: identifier,
+        fromPlacement: placement,
+        retryCount: retryCount
+      )
+    }
+    return try getPaywallResult.get()
+  }
+
   override func sendEvents(events: EventsRequest) async {
     sentEvents.append(events)
   }
