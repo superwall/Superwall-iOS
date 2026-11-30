@@ -9,7 +9,7 @@
 #    CHANGELOG.md agree, and stops the run if that version is already tagged
 #    (a merge that doesn't bump the version releases nothing). A new version
 #    also needs both response-signing roots in ResponseSigningRoots.swift
-#    (scripts/check-response-signing-roots.sh).
+#    (`response-signing-roots`, scripts/check-response-signing-roots.sh).
 # 2. The unit tests run against this exact commit. The UI tests run too, in
 #    parallel, only if the pull request merged into master has the
 #    `uitests-required` label (or the manual run asks for them): add it for
@@ -98,12 +98,6 @@ jobs:
             release=true
           fi
 
-          # Response signing: a release must embed both roots, or no signed response can verify
-          # (apps that enforce signatures would reject every one).
-          if [[ "$release" == true ]] && ! scripts/check-response-signing-roots.sh; then
-            echo "::error::ResponseSigningRoots has no roots; $version can't be released without them."
-            exit 1
-          fi
 
           {
             echo "version=$version"
@@ -141,6 +135,22 @@ jobs:
     needs: version
     if: needs.version.outputs.release == 'true'
     uses: ./.github/workflows/tests.yml
+
+  # Response signing: a release must embed both roots, or no signed response can verify (apps
+  # that enforce signatures would reject every one). Checked by compiling the SDK's own decoder.
+  response-signing-roots:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: macos-26
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+      - name: Check both roots are embedded
+        run: scripts/check-response-signing-roots.sh
 
   ui-tests:
     needs: version
@@ -196,13 +206,14 @@ jobs:
           retention-days: 14
 
   release:
-    needs: [version, unit-tests, ui-tests]
+    needs: [version, unit-tests, response-signing-roots, ui-tests]
     # Runs when the UI tests passed or weren't needed (skipped), never when
     # they failed or were cancelled.
     if: >-
       !cancelled()
       && needs.version.outputs.release == 'true'
       && needs.unit-tests.result == 'success'
+      && needs.response-signing-roots.result == 'success'
       && (needs.ui-tests.result == 'success' || needs.ui-tests.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
@@ -392,7 +403,7 @@ jobs:
           curl -fsS -X POST -H 'Content-Type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL"
 
   report-failure:
-    needs: [version, unit-tests, ui-tests, release, cocoapods, docs, emerge, wrappers, announce]
+    needs: [version, unit-tests, response-signing-roots, ui-tests, release, cocoapods, docs, emerge, wrappers, announce]
     if: failure()
     runs-on: ubuntu-latest
     steps:

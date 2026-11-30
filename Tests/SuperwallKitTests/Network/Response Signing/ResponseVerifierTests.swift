@@ -222,4 +222,61 @@ struct ResponseVerifierTests {
     let rejected = ["AQID", "not base64", truncated, offCurve.base64EncodedString()]
     #expect(ResponseSigningRoots.decode(rejected).isEmpty)
   }
+
+  @Test("the release check refuses any root the SDK wouldn't trust")
+  func releaseCheck() throws {
+    let roots = Vectors.shared.roots.map(\.publicKey)
+    let active = roots[0]
+    let standby = roots[1]
+    #expect(ResponseSigningRoots.releaseProblems(active: active, standby: standby).isEmpty)
+
+    var offCurve = try #require(Data(base64Encoded: active))
+    offCurve[64] ^= 0x01
+    // The same 65 bytes with a non-zero unused bit in the character before the "=".
+    let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+    let lastIndex = try #require(alphabet.firstIndex(of: Array(active)[active.count - 2]))
+    let nonCanonical = String(active.dropLast(2)) + String(alphabet[lastIndex ^ 1]) + "="
+    #expect(SignatureEnvelope.canonicalBase64(nonCanonical) == nil)
+
+    #expect(ResponseSigningRoots.releaseProblems(active: nil, standby: standby).count == 1)
+    #expect(ResponseSigningRoots.releaseProblems(active: nil, standby: nil).count == 2)
+    #expect(ResponseSigningRoots.releaseProblems(active: active, standby: active).count == 1)
+    #expect(
+      ResponseSigningRoots.releaseProblems(active: active, standby: offCurve.base64EncodedString()).count == 1
+    )
+    #expect(ResponseSigningRoots.releaseProblems(active: nonCanonical, standby: standby).count == 1)
+  }
+
+  @Test("signatures must be strict DER")
+  func strictDer() {
+    let r = Data(repeating: 0x11, count: 32)
+    let s = Data(repeating: 0x22, count: 32)
+    func integer(_ content: Data) -> Data { Data([0x02, UInt8(content.count)]) + content }
+    func sequence(_ content: Data) -> Data { Data([0x30, UInt8(content.count)]) + content }
+    let strict = sequence(integer(r) + integer(s))
+    #expect(ResponseVerifier.isStrictDerSignature(strict))
+    // A leading zero is required before a byte with the top bit set.
+    let high = Data(repeating: 0x81, count: 32)
+    #expect(ResponseVerifier.isStrictDerSignature(sequence(integer(Data([0]) + high) + integer(s))))
+
+    let rejected: [Data] = [
+      // Long-form lengths below 128, with or without a leading zero byte.
+      Data([0x30, 0x81, strict[1]]) + strict.dropFirst(2),
+      Data([0x30, 0x82, 0x00, strict[1]]) + strict.dropFirst(2),
+      // An unneeded leading zero, a negative integer, an empty integer.
+      sequence(integer(Data([0]) + r) + integer(s)),
+      sequence(integer(Data([0x81]) + r.prefix(31)) + integer(s)),
+      sequence(Data([0x02, 0x00]) + integer(s)),
+      // 33 bytes of magnitude.
+      sequence(integer(Data([0x01]) + r) + integer(s)),
+      // Trailing bytes inside and after the sequence, a truncated one, nothing.
+      sequence(integer(r) + integer(s) + Data([0])),
+      strict + Data([0]),
+      strict.dropLast(),
+      Data()
+    ]
+    for der in rejected {
+      #expect(!ResponseVerifier.isStrictDerSignature(Data(der)))
+    }
+  }
 }

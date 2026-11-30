@@ -8,11 +8,10 @@
 // swiftlint:disable file_length line_length
 
 // Responses the Superwall services really sent when signing through emulated KMS (AWS Emulator
-// and moto), recorded by paywall-next's `script/e2b/response-signing-e2e.mjs`. Their roots are
-// throwaway emulator keys, never trusted outside tests.
+// and moto). Their roots are throwaway emulator keys, never trusted outside tests.
 let responseSigningLiveVectorsJSON = #"""
 {
-  "description": "Responses the real services signed through emulated KMS (script/e2b/response-signing-e2e.mjs): subscriptions-api entitlements and legacy-sdk-config static_config, once through AWS Emulator and once through moto. Recorded, not hand-written: each case verifies at its own 'now' with one of the roots.",
+  "description": "Responses the real services signed through emulated KMS: subscriptions-api entitlements and legacy-sdk-config static_config, once through AWS Emulator and once through moto. Recorded, not hand-written: each case verifies at its own 'now' with one of the roots.",
   "version": 1,
   "roots": [
     {

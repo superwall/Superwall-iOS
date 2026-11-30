@@ -7,6 +7,7 @@ on:
       - 'project.yml'
       - 'Package.swift'
       - '**/*.swift'
+      - 'scripts/check-response-signing-roots*'
       - '!Examples/**'
       - 'Examples/macOS/**'
   workflow_dispatch:
@@ -29,6 +30,13 @@ jobs:
       - uses: xavierLowmiller/xcodegen-action@0e613a1e117f20e244b21bf6b70c6f579d05fbdd # 1.2.3
       - name: Test native macOS
         run: xcodebuild -project SuperwallKit.xcodeproj -scheme SuperwallKitMac -destination 'platform=macOS' test CODE_SIGNING_ALLOWED=NO
+      # The release workflow runs it; this keeps it compiling until then (it fails until the
+      # response-signing roots are embedded, so it's only typechecked here).
+      - name: Typecheck the release check for response-signing roots
+        run: |
+          signing="Sources/SuperwallKit/Network/Response Signing"
+          xcrun swiftc -typecheck "$signing/ResponseSigningRoots.swift" "$signing/ResponseVerifier.swift" \
+            "$signing/SignatureEnvelope.swift" scripts/check-response-signing-roots/main.swift
       - name: Build native Mac example
         run: |
           cd Examples/macOS

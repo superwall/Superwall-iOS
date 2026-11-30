@@ -70,16 +70,23 @@ enum NetworkError: LocalizedError, Equatable {
 }
 
 class CustomURLSession {
-  private let urlSession = URLSession(configuration: .default)
+  private let urlSession: URLSession
   private let factory: ApiFactory
   /// Shared so verified signing keys are cached across requests.
-  private let responseVerifier = ResponseVerifier()
+  private let responseVerifier: ResponseVerifier
   /// Signature failures already reported this session, by endpoint and reason. Config is fetched
   /// often, and one report of each says enough; enforcement still applies every time.
   private let reportedSignatureFailures = ReportedSignatureFailures()
 
-  init(factory: ApiFactory) {
+  /// `urlSession` and `responseVerifier` are for tests: a stubbed session, and test roots.
+  init(
+    factory: ApiFactory,
+    urlSession: URLSession = URLSession(configuration: .default),
+    responseVerifier: ResponseVerifier = ResponseVerifier()
+  ) {
     self.factory = factory
+    self.urlSession = urlSession
+    self.responseVerifier = responseVerifier
   }
 
   /// Keys whose values are the device's public IP addresses. They're sent,

@@ -30,4 +30,25 @@ enum ResponseSigningRoots {
       .filter { ResponseVerifier.uncompressedPoint($0) != nil }
       .map { ResponseVerifier.TrustedRoot(publicKey: $0) }
   }
+
+  /// Why a release can't ship with these roots, or an empty list if it can: both must be set,
+  /// each must decode with the same decoder the SDK trusts roots with (canonical base64 of an
+  /// uncompressed point on P-256), and they must differ. The release workflow runs
+  /// `scripts/check-response-signing-roots.sh`, which compiles this with the roots as embedded.
+  static func releaseProblems(active: String?, standby: String?) -> [String] {
+    var problems: [String] = []
+    for (name, value) in [("active", active), ("standby", standby)] {
+      guard let value = value else {
+        problems.append("\(name) isn't set: paste the line export-root-key prints")
+        continue
+      }
+      if decode([value]).isEmpty {
+        problems.append("\(name) isn't canonical base64 of an uncompressed P-256 point")
+      }
+    }
+    if problems.isEmpty, active == standby {
+      problems.append("active and standby are the same key")
+    }
+    return problems
+  }
 }
