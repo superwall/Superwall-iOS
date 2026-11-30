@@ -320,6 +320,46 @@ struct EvaluationContextTests {
     #expect(context.value(ofProperty: "placementsSinceInstall", args: "[1]").isEmpty)
     #expect(context.value(ofProperty: "placementsSinceInstall", args: "not json").isEmpty)
   }
+
+  // MARK: - Floating-point values
+
+  private static func double(_ value: PassableValue) -> Double? {
+    if case let .float(double) = value {
+      return double
+    }
+    return nil
+  }
+
+  private static func int(_ value: PassableValue) -> Int? {
+    if case let .int(int) = value {
+      return int
+    }
+    return nil
+  }
+
+  /// A `Float` with a fraction used to be truncated to an integer, so
+  /// `params.price > 5` was false for a price of 5.5.
+  @Test func floatWithFractionStaysFloat() {
+    #expect(Self.double(toPassableValue(from: Float(5.5))) == 5.5)
+    #expect(Self.double(toPassableValue(from: 5.5)) == 5.5)
+  }
+
+  @Test func floatInPlacementParametersStaysFloat() {
+    let parameters = JSON(["price": Float(5.5), "count": 3, "whole": Float(2)])
+    guard case let .map(map) = toPassableValue(from: parameters) else {
+      Issue.record("Expected a map")
+      return
+    }
+    #expect(map["price"].flatMap(Self.double) == 5.5)
+    #expect(map["count"].flatMap(Self.int) == 3)
+    #expect(map["whole"].flatMap(Self.int) == 2)
+  }
+
+  @Test func wholeNumbersStayIntegers() {
+    #expect(Self.int(toPassableValue(from: 5)) == 5)
+    #expect(Self.int(toPassableValue(from: NSNumber(value: 5.0))) == 5)
+    #expect(Self.int(toPassableValue(from: JSON(5))) == 5)
+  }
 }
 
 private final class ResultCallbackFake: ResultCallback, @unchecked Sendable {

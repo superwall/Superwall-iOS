@@ -147,13 +147,18 @@ extension Dictionary where Key == String, Value == Any {
   }
 }
 
+// swiftlint:disable:next cyclomatic_complexity
 func toPassableValue(from anyValue: Any) -> PassableValue {
   if let number = anyValue as? NSNumber {
     // Check if it is a boolean
     if CFGetTypeID(number) == CFBooleanGetTypeID() {
       return .bool(number.boolValue)
     }
-    // If not a boolean, let the switch handle the rest
+    // A `Float` with a fraction would otherwise match `Int` below and lose it.
+    if hasFraction(number) {
+      return .float(number.doubleValue)
+    }
+    // If not a boolean or floating point, let the switch handle the rest
   }
 
   switch anyValue {
@@ -177,7 +182,12 @@ func toPassableValue(from anyValue: Any) -> PassableValue {
   case let value as [Any]:
     return .list(value.map { toPassableValue(from: $0) })
   case let value as JSON:
-    if let int = value.int {
+    if value.type == .number,
+      let number = value.number,
+      hasFraction(number) {
+      // SwiftyJSON's `int` truncates a number with a fraction.
+      return .float(number.doubleValue)
+    } else if let int = value.int {
       return .int(int)
     } else if let uint = value.uInt64 {
       return .uint(uint)
@@ -216,4 +226,14 @@ func toPassableValue(from anyValue: Any) -> PassableValue {
   default:
     return toPassableValue(from: JSON(anyValue))
   }
+}
+
+/// Whether `number` is floating point and not a whole number, such as `Float(5.5)`.
+/// Whole floating-point numbers still become integers, as they always have.
+private func hasFraction(_ number: NSNumber) -> Bool {
+  guard CFNumberIsFloatType(number) else {
+    return false
+  }
+  let value = number.doubleValue
+  return !value.isFinite || value.rounded(.towardZero) != value
 }
