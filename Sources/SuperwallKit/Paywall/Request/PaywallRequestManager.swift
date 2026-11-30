@@ -14,7 +14,14 @@ actor PaywallRequestManager {
   unowned let network: Network
   unowned let factory: Factory
 
-  private var activeTasks: [String: Task<Paywall, Error>] = [:]
+  /// A fetch in progress. The id lets it tell, once it finishes, whether
+  /// it's still the one requests are waiting on.
+  private struct ActiveTask {
+    let id: UUID
+    let task: Task<Paywall, Error>
+  }
+
+  private var activeTasks: [String: ActiveTask] = [:]
   private var paywallsByHash: [String: Paywall] = [:]
   typealias Factory = DeviceHelperFactory
     & ConfigManagerFactory
@@ -35,6 +42,9 @@ actor PaywallRequestManager {
   func removePaywalls(withIds ids: Set<String>) {
     for (hash, paywall) in paywallsByHash where ids.contains(paywall.identifier) {
       paywallsByHash.removeValue(forKey: hash)
+      // A fetch still running for it is loading products onto the removed
+      // paywall. Later requests don't wait on it, and fetch the new one.
+      activeTasks.removeValue(forKey: hash)
     }
   }
 
@@ -59,51 +69,68 @@ actor PaywallRequestManager {
     }
 
     if let existingTask = activeTasks[requestHash] {
-      var paywall = try await existingTask.value
+      var paywall = try await existingTask.task.value
       paywall = await updatePaywall(paywall, for: request)
       return paywall
     }
 
+    let taskId = UUID()
     let task = Task<Paywall, Error> {
-      do {
-        let rawPaywall: Paywall
-        if let cachedPaywall = cachedPaywall {
-          rawPaywall = resetForProductsReload(cachedPaywall, request: request)
-        } else {
-          rawPaywall = try await getRawPaywall(from: request)
-        }
-        let paywallWithProducts = try await addProducts(
-          to: rawPaywall,
-          request: request,
-          isReload: cachedPaywall != nil
-        )
-        if cachedPaywall != nil,
-          paywallsByHash[requestHash] == nil {
-          // The paywall was removed while its products loaded, because the
-          // config changed it. Saving this copy would bring the old one back.
-          activeTasks[requestHash] = nil
-          return paywallWithProducts
-        }
-        saveRequestHash(
-          requestHash,
-          paywall: paywallWithProducts,
-          isDebuggerLaunched: request.isDebuggerLaunched
-        )
-
-        return paywallWithProducts
-      } catch {
-        activeTasks[requestHash] = nil
-        throw error
-      }
+      try await loadPaywall(
+        for: request,
+        requestHash: requestHash,
+        cachedPaywall: cachedPaywall,
+        taskId: taskId
+      )
     }
 
-    activeTasks[requestHash] = task
+    activeTasks[requestHash] = ActiveTask(id: taskId, task: task)
 
     var paywall = try await task.value
     // The request that fetched the paywall keeps the id its response events were tracked with.
     paywall = await updatePaywall(paywall, for: request, isNewPresentation: false)
 
     return paywall
+  }
+
+  /// Fetches a paywall and its products, or only the products when
+  /// `cachedPaywall` is one whose products failed to load before.
+  private func loadPaywall(
+    for request: PaywallRequest,
+    requestHash: String,
+    cachedPaywall: Paywall?,
+    taskId: UUID
+  ) async throws -> Paywall {
+    do {
+      let rawPaywall: Paywall
+      if let cachedPaywall = cachedPaywall {
+        rawPaywall = resetForProductsReload(cachedPaywall, request: request)
+      } else {
+        rawPaywall = try await getRawPaywall(from: request)
+      }
+      let paywallWithProducts = try await addProducts(
+        to: rawPaywall,
+        request: request,
+        isReload: cachedPaywall != nil
+      )
+      if activeTasks[requestHash]?.id != taskId {
+        // The paywall was removed while its products loaded, because the
+        // config changed it. Saving this copy would bring the old one back.
+        return paywallWithProducts
+      }
+      saveRequestHash(
+        requestHash,
+        paywall: paywallWithProducts,
+        isDebuggerLaunched: request.isDebuggerLaunched
+      )
+
+      return paywallWithProducts
+    } catch {
+      if activeTasks[requestHash]?.id == taskId {
+        activeTasks[requestHash] = nil
+      }
+      throw error
+    }
   }
 
   /// The key a request's paywall is cached under.

@@ -45,9 +45,18 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
 	private var completionHandlers: [ProductRequest.Group: [ProductRequestCompletionBlock]] = [:]
   private static let numberOfRetries = 10
   private unowned let entitlementsInfo: EntitlementsInfo
+  private let makeRequest: (Set<String>) -> SKProductsRequest
 
-  init(entitlementsInfo: EntitlementsInfo) {
+  /// - Parameter makeRequest: Makes the store request for a set of product
+  ///   identifiers. Replaced in tests.
+  init(
+    entitlementsInfo: EntitlementsInfo,
+    makeRequest: @escaping (Set<String>) -> SKProductsRequest = { identifiers in
+      SKProductsRequest(productIdentifiers: identifiers)
+    }
+  ) {
     self.entitlementsInfo = entitlementsInfo
+    self.makeRequest = makeRequest
   }
 
   // MARK: - ProductsFetcher
@@ -157,7 +166,7 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
     retriesOnError: Bool,
     retriesLeft: Int
   ) {
-    let request = SKProductsRequest(productIdentifiers: identifiers)
+    let request = makeRequest(identifiers)
     request.delegate = self
     self.productsByRequest[request] = ProductRequest(
       identifiers: identifiers,

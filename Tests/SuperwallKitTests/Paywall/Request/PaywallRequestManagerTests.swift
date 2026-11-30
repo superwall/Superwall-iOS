@@ -18,7 +18,6 @@ private final actor ProductsFetcherSequenceMock: ProductFetchable {
   private(set) var retriesOnError: [Bool] = []
   private var isHolding = false
   private var heldRequests: [CheckedContinuation<Void, Never>] = []
-  private var callWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
   init(results: [Result<Set<StoreProduct>, Error>]) {
     self.results = results
@@ -34,14 +33,16 @@ private final actor ProductsFetcherSequenceMock: ProductFetchable {
     heldRequests = []
   }
 
-  /// Returns once `count` product requests have been made.
-  func waitForCalls(_ count: Int) async {
-    if callCount >= count {
-      return
+  /// Waits until `count` product requests have been made, for up to five
+  /// seconds, and says whether they were.
+  func waitForCalls(_ count: Int) async -> Bool {
+    for _ in 0..<500 {
+      if callCount >= count {
+        return true
+      }
+      try? await Task.sleep(nanoseconds: 10_000_000)
     }
-    await withCheckedContinuation { continuation in
-      callWaiters.append((count, continuation))
-    }
+    return callCount >= count
   }
 
   func products(
@@ -52,8 +53,6 @@ private final actor ProductsFetcherSequenceMock: ProductFetchable {
   ) async throws -> Set<StoreProduct> {
     callCount += 1
     self.retriesOnError.append(retriesOnError)
-    callWaiters.filter { $0.count <= callCount }.forEach { $0.continuation.resume() }
-    callWaiters.removeAll { $0.count <= callCount }
     let result = results.count > 1 ? results.removeFirst() : results[0]
     if isHolding {
       await withCheckedContinuation { continuation in
@@ -206,7 +205,7 @@ struct PaywallRequestManagerTests {
     let manager = setup.manager
     let request = makeRequest()
     let first = Task { try await manager.getPaywall(from: request) }
-    await setup.fetcher.waitForCalls(2)
+    try #require(await setup.fetcher.waitForCalls(2))
     let second = Task { try await manager.getPaywall(from: request) }
     // Gives the second request time to reach the fetch that's being held.
     try await Task.sleep(nanoseconds: 200_000_000)
@@ -227,13 +226,28 @@ struct PaywallRequestManagerTests {
     let manager = setup.manager
     let request = makeRequest()
     let reload = Task { try await manager.getPaywall(from: request) }
-    await setup.fetcher.waitForCalls(2)
-    await setup.manager.removePaywalls(withIds: [Paywall.stub().identifier])
-    await setup.fetcher.release()
-    _ = try await reload.value
+    try #require(await setup.fetcher.waitForCalls(2))
 
-    // The next request fetches the paywall again instead of finding the old one.
-    _ = try await setup.manager.getPaywall(from: makeRequest())
+    // The config changes the paywall while its products are loading again.
+    await setup.manager.removePaywalls(withIds: [Paywall.stub().identifier])
+    let newCacheKey = "new"
+    setup.network.getPaywallResult = setup.network.getPaywallResult?
+      .map { $0.setting(\.cacheKey, to: newCacheKey) }
+
+    // A request made after that fetches the new paywall instead of waiting on
+    // the load for the old one, which is why it makes a product request too.
+    let afterRemoval = Task { try await manager.getPaywall(from: request) }
+    try #require(await setup.fetcher.waitForCalls(3))
+    await setup.fetcher.release()
+
+    #expect(try await reload.value.cacheKey != newCacheKey)
+    #expect(try await afterRemoval.value.cacheKey == newCacheKey)
+
+    // The old paywall's load finishing didn't replace the new one.
+    let later = try await setup.manager.getPaywall(from: makeRequest())
+    #expect(later.cacheKey == newCacheKey)
+    #expect(later.productVariables?.map(\.id) == [Self.productId])
     #expect(setup.network.getPaywallCallCount == 2)
+    #expect(await setup.fetcher.callCount == 3)
   }
 }
