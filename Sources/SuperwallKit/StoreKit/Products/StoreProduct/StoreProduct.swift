@@ -170,6 +170,8 @@ public final class StoreProduct: NSObject, StoreProductType, Sendable {
       "currencyCode": currencyCode ?? "n/a",
       "currencySymbol": currencySymbol ?? "n/a",
       "identifier": productIdentifier,
+      // Android's key for the bare product ID, so a paywall shared with Android reads it here too.
+      "productIdentifier": productIdentifier,
       "billingPlanType": billingPlanTypeAttribute,
       "isBillingPlanAvailable": "\(isBillingPlanAvailable)"
     ]
