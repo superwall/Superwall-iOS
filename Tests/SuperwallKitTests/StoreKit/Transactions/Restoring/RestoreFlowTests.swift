@@ -213,6 +213,22 @@ struct RestoreFlowTests {
     #expect(context.alertTitles.isEmpty)
   }
 
+  @Test("with web restore on, a paywall offering no entitlements still needs an active entitlement")
+  @MainActor
+  func webRestoreWithPaywallOfferingNoEntitlements() async {
+    let (flow, context) = makeFlow()
+    context.restoreAccessURL = URL(string: "https://example.com/restore")
+    let paywall = FakePurchasingPaywall()
+
+    let result = await flow.restore(.internal(paywall))
+
+    #expect(result == .restored)
+    #expect(restoreStates(context.trackedEvents) == ["start", "fail"])
+    #expect(paywall.calls.contains("notify:restoreFail"))
+    #expect(paywall.alertTitles == [context.paywallOptions.restoreFailed.title])
+    #expect(context.dismissals == 0)
+  }
+
   @Test("a successful restore that leaves the paywall open keeps its spinner up")
   @MainActor
   func successfulPaywallRestoreWithoutDismiss() async {

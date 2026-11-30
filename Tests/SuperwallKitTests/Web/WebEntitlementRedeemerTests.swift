@@ -392,6 +392,134 @@ struct WebEntitlementRedeemerTests {
     #expect(!events.contains(SuperwallEventObjc.restoreFail))
   }
 
+  @Test("An expired web entitlement doesn't restore the paywall")
+  func testRedeem_withCode_paywallVisible_expiredWebEntitlement() async {
+    let cache = dependencyContainer.paywallManager.cache
+    let messageHandler = await PaywallMessageHandler(
+      receiptManager: dependencyContainer.receiptManager,
+      factory: dependencyContainer,
+      permissionHandler: FakePermissionHandler(),
+      customCallbackRegistry: dependencyContainer.customCallbackRegistry
+    )
+    let webView = await SWWebView(
+      isiOSAppOnMac: false,
+      messageHandler: messageHandler,
+      isOnDeviceCacheEnabled: true,
+      factory: dependencyContainer
+    )
+
+    // Create entitlement that will be restored
+    let entitlement = Entitlement(id: "premium", isActive: true)
+
+    // Create a product with the entitlement
+    let product = Product(
+      name: "Test Product",
+      type: .appStore(.init(id: "test_product")),
+      id: "test_product",
+      entitlements: [entitlement]
+    )
+
+    // Create paywall with the product
+    let paywall = Paywall.stub()
+      .setting(\.products, to: [product])
+
+    let paywallVc = await PaywallViewControllerMock(
+      paywall: paywall,
+      deviceHelper: dependencyContainer.deviceHelper,
+      factory: dependencyContainer,
+      storage: dependencyContainer.storage,
+      network: dependencyContainer.network,
+      webView: webView,
+      webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
+      cache: cache,
+      paywallArchiveManager: nil,
+      customCallbackRegistry: dependencyContainer.customCallbackRegistry
+    )
+    cache.save(paywallVc, forKey: "key")
+    cache.markPresented(paywallVc, forKey: "key")
+    let superwall = Superwall(dependencyContainer: dependencyContainer)
+
+    // Map the product ID to its entitlement so restore tracking works
+    dependencyContainer.entitlementsInfo.entitlementsByProductId["test_product"] = [entitlement]
+
+    let existingCode = "TESTCODE"
+    // The web only has an expired copy of the paywall's entitlement.
+    let expiredEntitlement = Entitlement(id: "premium", isActive: false)
+    let existingEntitlements: Set<Entitlement> = [expiredEntitlement]
+    let existingResult = RedemptionResult.success(
+      code: existingCode,
+      redemptionInfo: .init(ownership: .appUser(appUserId: "appUserId"), purchaserInfo: .init(appUserId: "appUserId", email: nil, storeIdentifiers: .stripe(customerId: "cus_123", subscriptionIds: ["sub_123"])), entitlements: existingEntitlements)
+    )
+    let existingResponse = RedeemResponse.stub()
+      .setting(\.customerInfo, to: CustomerInfo(subscriptions: [], nonSubscriptions: [], entitlements: Array(existingEntitlements)))
+      .setting(\.results, to: [existingResult])
+
+    // No existing redeem response, so is first redemption of code.
+    let mockStorage = StorageMock(internalRedeemResponse: existingResponse)
+    // Disable the popup
+    let options = dependencyContainer.makeSuperwallOptions()
+    options.paywalls.shouldShowWebPurchaseConfirmationAlert = false
+
+    let mockNetwork = NetworkMock(
+      options: options,
+      factory: dependencyContainer
+    )
+    let mockDelegate = MockSuperwallDelegate()
+    let delegateAdapter = SuperwallDelegateAdapter()
+    delegateAdapter.swiftDelegate = mockDelegate
+    superwall.delegate = mockDelegate
+    dependencyContainer.delegateAdapter = delegateAdapter
+
+    let mockPurchaseController = MockPurchaseController()
+
+    let redeemer = WebEntitlementRedeemer(
+      network: mockNetwork,
+      storage: mockStorage,
+      entitlementsInfo: dependencyContainer.entitlementsInfo,
+      delegate: dependencyContainer.delegateAdapter,
+      purchaseController: mockPurchaseController,
+      receiptManager: dependencyContainer.receiptManager,
+      factory: dependencyContainer,
+      superwall: superwall
+    )
+
+    // Set expectations - use the same entitlement created for the paywall
+    let code = "TESTCODE"
+    let entitlements: Set<Entitlement> = [expiredEntitlement]
+    let result = RedemptionResult.success(
+      code: code,
+      redemptionInfo: .init(ownership: .appUser(appUserId: "appUserId"), purchaserInfo: .init(appUserId: "appUserId", email: nil, storeIdentifiers: .stripe(customerId: "cus_123", subscriptionIds: ["sub_123"])), entitlements: entitlements)
+    )
+    mockNetwork.getWebEntitlementsResponse = RedeemResponse.stub()
+      .setting(\.customerInfo, to: CustomerInfo(subscriptions: [], nonSubscriptions: [], entitlements: Array(entitlements)))
+      .setting(\.results, to: [result])
+
+    let config = Config
+      .stub()
+      .setting(
+        \.web2appConfig,
+         to: .init(entitlementsMaxAge: 60, restoreAccessURL: URL("https://google.com")!)
+      )
+
+    await redeemer.redeem(
+      .code("TESTCODE"),
+      injectedConfig: config
+    )
+
+    #expect(mockStorage.saveCount == 2)
+    #expect(mockDelegate.receivedResult?.code == result.code)
+    #expect(mockNetwork.redeemRequest?.codes == [.init(code: code, isFirstRedemption: false)])
+    if case .success = mockDelegate.receivedResult {} else {
+      Issue.record("should have been a success")
+    }
+    let events = mockDelegate.eventsReceived.map { $0.backingData.objcEvent }
+    #expect(events.contains(SuperwallEventObjc.redemptionStart))
+    #expect(events.contains(SuperwallEventObjc.redemptionComplete))
+    #expect(events.contains(SuperwallEventObjc.restoreStart))
+    #expect(!events.contains(SuperwallEventObjc.restoreComplete))
+    #expect(events.contains(SuperwallEventObjc.restoreFail))
+  }
+
   @Test("Fails to get code while restoring")
   func testRedeem_withCode_fails_paywallVisible() async {
     guard #available(iOS 16.0, *) else {

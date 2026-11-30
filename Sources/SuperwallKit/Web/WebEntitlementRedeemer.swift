@@ -934,7 +934,8 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
       await handleCodeRedemptionCompletion(
         code: code,
         response: response,
-        allEntitlementIds: Set(allEntitlements.map { $0.id }),
+        // An expired web entitlement restores nothing, so only active ones count.
+        allEntitlementIds: Set(allEntitlements.filter { $0.isActive }.map { $0.id }),
         paywallEntitlementIds: paywallEntitlementIds,
         superwall: superwall,
         callbackMode: callbackMode,
@@ -964,7 +965,8 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
         paywallEntitlementIds.formUnion(entitlements.map { $0.id })
       }
 
-      let allEntitlementIds = Set(allEntitlements.map { $0.id })
+      // An expired web entitlement restores nothing, so only active ones count.
+      let allEntitlementIds = Set(allEntitlements.filter { $0.isActive }.map { $0.id })
       // Need to check that entitlements aren't empty because if they are then
       // it can't be claimed that you've restored the entitlements.
       if !paywallEntitlementIds.isEmpty {
