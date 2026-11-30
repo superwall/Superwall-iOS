@@ -83,7 +83,8 @@ public final class AppStoreProduct: NSObject, Codable, Sendable {
         )
       )
     }
-    if let raw = try container.decodeIfPresent(
+    // A billing plan this SDK doesn't know falls back to nil rather than dropping the product.
+    if let raw = try? container.decodeIfPresent(
       BillingPlanType.StringValue.self,
       forKey: .billingPlanType
     ) {

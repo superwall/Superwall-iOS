@@ -97,7 +97,15 @@ struct TriggerRule: Codable, Hashable, Equatable {
     init(from decoder: Decoder) throws {
       let values = try decoder.container(keyedBy: CodingKeys.self)
 
-      let behavior = try values.decode(TriggerPreloadBehavior.self, forKey: .behavior)
+      // Matched case-insensitively, as on Android.
+      let rawBehavior = try values.decode(String.self, forKey: .behavior)
+      guard let behavior = TriggerPreloadBehavior(rawValue: rawBehavior.uppercased()) else {
+        throw DecodingError.dataCorruptedError(
+          forKey: .behavior,
+          in: values,
+          debugDescription: "Unknown preload behavior \(rawBehavior)"
+        )
+      }
       let requiresReevaluation =
         try values.decodeIfPresent(Bool.self, forKey: .requiresReEvaluation) ?? false
       if requiresReevaluation {

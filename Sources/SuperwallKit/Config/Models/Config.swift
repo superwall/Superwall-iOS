@@ -94,14 +94,17 @@ struct Config: Codable, Equatable {
     let values = try decoder.container(keyedBy: CodingKeys.self)
 
     buildId = try values.decode(String.self, forKey: .buildId)
-    triggers = try values.decode(Set<Trigger>.self, forKey: .triggers)
+    // A trigger that can't be decoded is dropped whole (never one of its audiences, which could
+    // let a later, broader audience match) rather than failing the config.
+    let throwableTriggers = try values.decode([Throwable<Trigger>].self, forKey: .triggers)
+    triggers = Set(throwableTriggers.compactMap { try? $0.result.get() })
     paywalls = try values.decode([Paywall].self, forKey: .paywalls)
     logLevel = try values.decode(Int.self, forKey: .logLevel)
     appSessionTimeout = try values.decode(Milliseconds.self, forKey: .appSessionTimeout)
     featureFlags = try FeatureFlags(from: decoder)
     preloadingDisabled = try values.decode(PreloadingDisabled.self, forKey: .preloadingDisabled)
     attribution = try values.decodeIfPresent(Attribution.self, forKey: .attribution)
-    web2appConfig = try values.decodeIfPresent(Web2AppConfig.self, forKey: .web2appConfig)
+    web2appConfig = try? values.decodeIfPresent(Web2AppConfig.self, forKey: .web2appConfig)
     prioritizedCampaignId = try values.decodeIfPresent(String.self, forKey: .prioritizedCampaignId)
     iosAppId = try values.decodeIfPresent(String.self, forKey: .iosAppId)
     bundleIdConfig = try values.decodeIfPresent(String.self, forKey: .bundleIdConfig)

@@ -341,7 +341,9 @@ struct Paywall: Codable {
     ) ?? []
     computedPropertyRequests = throwableComputedPropertyRequests.compactMap { try? $0.result.get() }
 
-    manifest = try values.decodeIfPresent(ArchiveManifest.self, forKey: .manifest)
+    // The manifest is an optional optimisation, so one that can't be decoded is ignored
+    // rather than failing the paywall.
+    manifest = try? values.decodeIfPresent(ArchiveManifest.self, forKey: .manifest)
     isScrollEnabled = try values.decodeIfPresent(Bool.self, forKey: .isScrollEnabled) ?? true
     isLocal = try values.decodeIfPresent(Bool.self, forKey: .isLocal) ?? false
     introOfferEligibility = try values
