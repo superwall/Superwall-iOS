@@ -31,8 +31,8 @@ enum ConfigLogic {
     // Calculate the total sum of variant percentages.
     let variantSum = variants.reduce(0) { $0 + $1.percentage }
 
-    // If all variants have 0% set, choose a random one.
-    if variantSum == 0 {
+    // If all variants have 0% set (or the percentages are invalid), choose a random one.
+    if variantSum <= 0 {
       let randomIndex = randomiser(0..<variants.count)
       return variants[randomIndex].toExperimentVariant()
     }
@@ -216,29 +216,41 @@ enum ConfigLogic {
   ) async -> Set<String> {
     var assignments = assignments
 
-    let audienceFilters = getAudienceFiltersPerCampaign(from: triggers).flatMap { $0 }
+    let audienceFiltersPerCampaign = getAudienceFiltersPerCampaign(from: triggers)
 
     // Collect all experiment IDs and determine which ones should be skipped.
     var allExperimentIds = Set<String>()
     var skippedExperimentIds = Set<String>()
 
-    for audienceFilter in audienceFilters {
-      let experimentId = audienceFilter.experiment.id
-      allExperimentIds.insert(experimentId)
+    for campaignAudienceFilters in audienceFiltersPerCampaign {
+      // Within a campaign only the first matching IF_TRUE audience is preloaded, since a
+      // placement shows the first audience that matches. The same as Android.
+      var foundIfTrueMatch = false
 
-      switch audienceFilter.preload.behavior {
-      case .ifTrue:
-        let outcome = await expressionEvaluator.evaluateExpression(
-          fromAudienceFilter: audienceFilter,
-          placementData: nil
-        )
-        if case .noMatch = outcome {
+      for audienceFilter in campaignAudienceFilters {
+        let experimentId = audienceFilter.experiment.id
+        allExperimentIds.insert(experimentId)
+
+        switch audienceFilter.preload.behavior {
+        case .ifTrue:
+          if foundIfTrueMatch {
+            skippedExperimentIds.insert(experimentId)
+            continue
+          }
+          let outcome = await expressionEvaluator.evaluateExpression(
+            fromAudienceFilter: audienceFilter,
+            placementData: nil
+          )
+          if case .noMatch = outcome {
+            skippedExperimentIds.insert(experimentId)
+          } else {
+            foundIfTrueMatch = true
+          }
+        case .never:
           skippedExperimentIds.insert(experimentId)
+        case .always:
+          break
         }
-      case .never:
-        skippedExperimentIds.insert(experimentId)
-      case .always:
-        break
       }
     }
 
@@ -281,8 +293,10 @@ enum ConfigLogic {
     let newPaywallIds = Set(newPaywalls.map { $0.identifier })
 
     // Create dictionary for quick lookup of cacheKeys
+    // An identifier listed twice keeps its last cache key, rather than trapping.
     let oldPaywallCacheKeys = Dictionary(
-      uniqueKeysWithValues: oldPaywalls.map { ($0.identifier, $0.cacheKey) })
+      oldPaywalls.map { ($0.identifier, $0.cacheKey) }
+    ) { _, new in new }
 
     let removedPaywallIds = oldPaywallIds.subtracting(newPaywallIds)
 

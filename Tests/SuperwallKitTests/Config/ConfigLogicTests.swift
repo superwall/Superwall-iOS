@@ -1484,4 +1484,91 @@ struct ConfigLogicTests {
 
     #expect(entitlements[productId] == [entitlement])
   }
+
+  // MARK: - Parity with Android
+
+  @Test func chooseVariant_negativeSum_choosesARandomVariant() throws {
+    // Used to trap in Int.random(in: 0..<negative).
+    let variants: [VariantOption] = [
+      .stub().setting(\.percentage, to: -10).setting(\.id, to: "a"),
+      .stub().setting(\.percentage, to: 5).setting(\.id, to: "b")
+    ]
+    let variant = try ConfigLogic.chooseVariant(from: variants, randomiser: { range in range.upperBound - 1 })
+    #expect(variant.id == "b")
+  }
+
+  @Test func getRemovedOrChangedPaywallIds_duplicateIdentifiersInOldConfig() {
+    // Used to trap in Dictionary(uniqueKeysWithValues:).
+    let oldConfig = Config.stub()
+      .setting(\.paywalls, to: [
+        Paywall.stub().setting(\.cacheKey, to: "1"),
+        Paywall.stub().setting(\.cacheKey, to: "2")
+      ])
+    let newConfig = Config.stub()
+      .setting(\.paywalls, to: [Paywall.stub().setting(\.cacheKey, to: "2")])
+
+    let result = ConfigLogic.getRemovedOrChangedPaywallIds(
+      oldConfig: oldConfig,
+      newConfig: newConfig
+    )
+
+    #expect(result.isEmpty)
+  }
+
+  private struct MatchingEvaluator: ExpressionEvaluating {
+    let matchingExperimentIds: Set<String>
+
+    func evaluateExpression(
+      fromAudienceFilter rule: TriggerRule,
+      placementData: PlacementData?
+    ) async -> TriggerAudienceOutcome {
+      if matchingExperimentIds.contains(rule.experiment.id) {
+        return .match(audience: rule)
+      }
+      return .noMatch(.stub())
+    }
+  }
+
+  @Test func getActiveTreatmentPaywallIds_onlyFirstMatchingIfTrueAudiencePerCampaign() async {
+    // Same vector as Android's test_getAllActiveTreatmentPaywallIds_sixRuleCombo_onlyFirstIfTrueMatchPlusAlways:
+    // [IF_TRUE ✓, IF_TRUE ✓, IF_TRUE ✗, ALWAYS, IF_TRUE ✓, NEVER] preloads the first IF_TRUE and the ALWAYS.
+    let behaviors: [(String, TriggerRule.TriggerPreload.TriggerPreloadBehavior)] = [
+      ("ift1", .ifTrue), ("ift2", .ifTrue), ("ift3", .ifTrue),
+      ("always", .always), ("ift5", .ifTrue), ("never", .never)
+    ]
+    let audiences: [TriggerRule] = behaviors.map { id, behavior in
+      .stub()
+        .setting(\.experiment, to: .stub().setting(\.id, to: id).setting(\.groupId, to: "g"))
+        .setting(\.preload, to: .init(behavior: behavior))
+    }
+    let triggers: Set<Trigger> = [.stub().setting(\.audiences, to: audiences)]
+    let assignments = Set(behaviors.map { id, _ in
+      Assignment(
+        experimentId: id,
+        variant: .init(id: "v_\(id)", type: .treatment, paywallId: "pw_\(id)"),
+        isSentToServer: true
+      )
+    })
+
+    let ids = await ConfigLogic.getActiveTreatmentPaywallIds(
+      fromTriggers: triggers,
+      assignments: assignments,
+      expressionEvaluator: MatchingEvaluator(matchingExperimentIds: ["ift1", "ift2", "ift5"])
+    )
+
+    #expect(ids == ["pw_ift1", "pw_always"])
+  }
+
+  @Test func extractEntitlements_unionsDuplicateProductIds() {
+    // Golden vector shared with Android (test_extractEntitlementsByProductId_unionsDuplicateProductIds).
+    let pro = Entitlement(id: "pro")
+    let plus = Entitlement(id: "plus")
+    let config = Config.stub()
+      .setting(\.products, to: [
+        .init(name: nil, type: .appStore(.init(id: "com.app.annual")), id: "com.app.annual", entitlements: [pro]),
+        .init(name: nil, type: .appStore(.init(id: "com.app.annual")), id: "com.app.annual", entitlements: [plus])
+      ])
+
+    #expect(ConfigLogic.extractEntitlements(from: config)["com.app.annual"] == [pro, plus])
+  }
 }
