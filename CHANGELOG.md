@@ -13,7 +13,6 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 - Fixes a purchase button doing nothing when the paywall had no product loaded for it and so sent only the product's name. The SDK now finds the product by that name on the paywall, as the Android SDK does.
 - Fixes a paywall that asked for a permission the SDK doesn't know waiting forever. The SDK now answers `unsupported` right away, so the paywall runs what it does when the permission isn't granted.
-- Fixes a paywall closing when it opened a deep link that nothing on the device could open, leaving the user with neither the paywall nor the link's screen. The link is now opened first, and the paywall closes only once it has, as on Android.
 - Fixes every message a paywall sent at once being dropped when one of them couldn't be read, such as a message from a newer paywall. The others now still run. Messages without a version are read as version 1, and a message that can't be read is no longer printed in full to the console.
 
 ## 4.19.2
