@@ -6,6 +6,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ### Fixes
 
+- Fixes `Superwall.shared.entitlements.active`, and the `activeEntitlements` device attribute used by audience filters, listing entitlements that aren't active when the subscription status is active. They now only hold active entitlements, matching `SubscriptionStatus.isActive`.
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 
 ## 4.19.2
