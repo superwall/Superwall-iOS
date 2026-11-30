@@ -35,12 +35,14 @@ final class ResponseVerifier: @unchecked Sendable {
 
   /// What the response must be about, from the request this SDK sent:
   /// - `apiKey`: the public API key the request used.
-  /// - `subject`: entitlements only, the user ID in the path (not URL-encoded); empty for config.
-  /// - `deviceId`: entitlements only, the `deviceId` query value; empty for config.
-  /// - `nonce`: the `X-Superwall-Nonce` this request sent; empty for config.
+  /// - `subject`: entitlements, the user ID in the path (not URL-encoded); redemption, the request
+  ///   body's SHA-256 in lowercase hex; empty for config.
+  /// - `deviceId`: entitlements only, the `deviceId` query value; empty otherwise.
+  /// - `nonce`: the `X-Superwall-Nonce` the answered attempt sent; empty for config.
   ///
-  /// Callers that enforce must also treat ``Result/unsigned`` as a failure, always send a fresh
-  /// nonce for entitlements, and reject a response with more than one signature header.
+  /// Callers that enforce must also treat ``Result/unsigned`` as a failure and send a fresh nonce
+  /// with every attempt. Several signature header lines arrive joined by ", ", which HTTP defines
+  /// as the same value; two complete signatures then repeat members and are malformed.
   struct Context: Equatable {
     let endpoint: Endpoint
     let apiKey: String
