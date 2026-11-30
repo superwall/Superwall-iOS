@@ -6,6 +6,8 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ### Fixes
 
+- Fixes audience filters truncating a `Float` placement parameter or user attribute with a fraction to a whole number, so a price of `5.5` was `5`.
+- Placement counts in audience filters, such as `device.placementsInDay_<name>`, are now the number of times the placement happened, as `device.placementsInDay("<name>")` already was. They were missing.
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 
 ## 4.19.2
