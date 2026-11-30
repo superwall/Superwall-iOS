@@ -531,4 +531,79 @@ struct TrackingLogicTests {
     )
     #expect(result)
   }
+
+  // MARK: - Parity with Android
+
+  @Test func processParameters_dropsNonFiniteNumbersAtAnyDepth() async {
+    let event = UserInitiatedPlacement.Track(
+      rawName: "evt",
+      canImplicitlyTriggerPaywall: false,
+      audienceFilterParams: [
+        "nan": Double.nan,
+        "inf": Double.infinity,
+        "negInf": -Double.infinity,
+        "finite": 1.5,
+        "int": 2,
+        "bool": true,
+        "nested": ["nan": Double.nan, "ok": 2, "deeper": ["inf": -Double.infinity]] as [String: Any]
+      ],
+      isFeatureGatable: false
+    )
+
+    let parameters = await TrackingLogic.processParameters(fromTrackableEvent: event, appSessionId: "s")
+
+    #expect(parameters.audienceFilterParams["nan"] == nil)
+    #expect(parameters.audienceFilterParams["inf"] == nil)
+    #expect(parameters.delegateParams["negInf"] == nil)
+    #expect(parameters.audienceFilterParams["finite"] as? Double == 1.5)
+    #expect(parameters.audienceFilterParams["int"] as? Int == 2)
+    #expect(parameters.audienceFilterParams["bool"] as? Bool == true)
+    let nested = parameters.audienceFilterParams["nested"] as? [String: Any]
+    #expect(nested?["nan"] == nil)
+    #expect(nested?["ok"] as? Int == 2)
+    #expect((nested?["deeper"] as? [String: Any])?.isEmpty == true)
+
+    // The event can now be encoded for /events, so it no longer empties its batch.
+    var data = PlacementData(name: "evt", parameters: JSON(parameters.audienceFilterParams), createdAt: Date())
+    data.id = "id"
+    let endpoint = Endpoint<EndpointKinds.Superwall, EventsResponse>.events(
+      eventsRequest: EventsRequest(events: [data.jsonData])
+    )
+    #expect(endpoint.components?.bodyData != nil)
+  }
+
+  @Test func eventsEndpoint_dropsOnlyTheEventThatCantBeEncoded() throws {
+    let good = JSON(["event_id": "good", "parameters": ["k": 1]])
+    let bad = JSON(["event_id": "bad", "parameters": ["k": Double.nan]])
+    let good2 = JSON(["event_id": "good2"])
+
+    let endpoint = Endpoint<EndpointKinds.Superwall, EventsResponse>.events(
+      eventsRequest: EventsRequest(events: [good, bad, good2])
+    )
+
+    let body = try #require(endpoint.components?.bodyData)
+    let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+    let ids = (json?["events"] as? [[String: Any]])?.compactMap { $0["event_id"] as? String }
+    #expect(ids == ["good", "good2"])
+  }
+
+  /// Golden values shared with Android's TrackingLogicTest.processParameters_sendsDatesAndUrlsAsIosDoes.
+  @Test func processParameters_dates_matchAndroid() async {
+    let event = UserInitiatedPlacement.Track(
+      rawName: "evt",
+      canImplicitlyTriggerPaywall: false,
+      audienceFilterParams: [
+        "date": Date(timeIntervalSince1970: 1_700_000_000.123),
+        "epoch": Date(timeIntervalSince1970: 0),
+        "url": URL(string: "https://x.com/a?b=1")!
+      ],
+      isFeatureGatable: false
+    )
+
+    let parameters = await TrackingLogic.processParameters(fromTrackableEvent: event, appSessionId: "s")
+
+    #expect(parameters.audienceFilterParams["date"] as? String == "2023-11-14T22:13:20.123Z")
+    #expect(parameters.audienceFilterParams["epoch"] as? String == "1970-01-01T00:00:00.000Z")
+    #expect(parameters.audienceFilterParams["url"] as? String == "https://x.com/a?b=1")
+  }
 }

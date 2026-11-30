@@ -140,6 +140,8 @@ enum TrackingLogic {
   }
 
   /// Makes optional variables non-optional. Removes `nil`, `NSArray`, `NSDictionary`, and anything that can't be `JSON`, `Date` or `URL`.
+  /// Also removes NaN and infinite numbers, at any depth: JSON can't hold them, so one would stop the whole
+  /// batch of events it's sent with from being encoded.
   private static func clean(input: Any?) -> Any? {
     guard let input = input else {
       return nil
@@ -147,7 +149,9 @@ enum TrackingLogic {
     if input is NSArray {
       return nil
     } else if input is NSDictionary {
-      return input
+      return removingNonFiniteNumbers(from: input)
+    } else if let number = input as? Double, !number.isFinite {
+      return nil
     } else {
       let json = JSON(input)
       if json.error == nil {
@@ -162,6 +166,24 @@ enum TrackingLogic {
         }
       }
     }
+  }
+
+  /// Returns the value without any NaN or infinite numbers, removing them from nested
+  /// dictionaries and arrays, or `nil` if the value itself is one.
+  static func removingNonFiniteNumbers(from value: Any) -> Any? {
+    if let number = value as? NSNumber {
+      // Leaves Bools and Ints untouched; only a Double can be non-finite.
+      return number.doubleValue.isFinite ? value : nil
+    } else if let number = value as? Double {
+      return number.isFinite ? value : nil
+    } else if let dictionary = value as? [String: Any] {
+      return dictionary.compactMapValues { removingNonFiniteNumbers(from: $0) }
+    } else if let dictionary = value as? [AnyHashable: Any] {
+      return dictionary.compactMapValues { removingNonFiniteNumbers(from: $0) }
+    } else if let array = value as? [Any] {
+      return array.compactMap { removingNonFiniteNumbers(from: $0) }
+    }
+    return value
   }
 
   /// Checks whether the user is registering a placement with the same name as a superwall event.

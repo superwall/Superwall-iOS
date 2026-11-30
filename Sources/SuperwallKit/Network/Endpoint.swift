@@ -94,7 +94,7 @@ extension Endpoint where
   Kind == EndpointKinds.Superwall,
   Response == EventsResponse {
   static func events(eventsRequest: EventsRequest) -> Self {
-    let bodyData = try? Kind.jsonEncoder.encode(eventsRequest)
+    let bodyData = encodedEvents(eventsRequest)
 
     return Endpoint(
       components: Components(
@@ -104,6 +104,27 @@ extension Endpoint where
       ),
       method: .post
     )
+  }
+
+  /// Encodes the batch, leaving out any event that can't be encoded rather than
+  /// sending a request with no body and losing every event in the batch with it.
+  static func encodedEvents(_ eventsRequest: EventsRequest) -> Data? {
+    if let data = try? Kind.jsonEncoder.encode(eventsRequest) {
+      return data
+    }
+    let encodable = eventsRequest.events.filter { event in
+      if (try? Kind.jsonEncoder.encode(EventsRequest(events: [event]))) != nil {
+        return true
+      }
+      Logger.debug(
+        logLevel: .warn,
+        scope: .network,
+        message: "Dropped an event that couldn't be encoded",
+        info: ["event_name": event["event_name"].stringValue]
+      )
+      return false
+    }
+    return try? Kind.jsonEncoder.encode(EventsRequest(events: encodable))
   }
 
   static func sessionEvents(_ session: SessionEventsRequest) -> Self {
