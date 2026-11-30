@@ -86,7 +86,7 @@ final class PermissionHandler: PermissionHandling {
       return checkLocationPermission()
     case .backgroundLocation:
       return checkBackgroundLocationPermission()
-    case .readImages:
+    case .readImages, .readVideo:
       return checkPhotosPermission()
     case .contacts:
       return checkContactsPermission()
@@ -107,7 +107,7 @@ final class PermissionHandler: PermissionHandling {
       return await requestLocationPermission()
     case .backgroundLocation:
       return await requestBackgroundLocationPermission()
-    case .readImages:
+    case .readImages, .readVideo:
       return await requestPhotosPermission()
     case .contacts:
       return await requestContactsPermission()
