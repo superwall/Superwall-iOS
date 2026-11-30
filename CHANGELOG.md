@@ -4,9 +4,14 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ## 4.19.3
 
+### Enhancements
+
+- A `Date` passed to `setUserAttributes(_:)` is now stored as an ISO 8601 string in UTC, and a `URL` as its absolute string, including inside arrays and dictionaries, as the documentation says they can be set and as on Android. They used to be dropped.
+
 ### Fixes
 
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
+- Fixes `appVersionPadded` and `sdkVersionPadded` turning a version number above 2147483647 into a negative or wrong number, and a crash working them out for a version with a suffix of only dots, such as `1-.`.
 
 ## 4.19.2
 
