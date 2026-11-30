@@ -67,7 +67,7 @@ extension Superwall {
     request: PresentationRequest,
     audienceOutcome: AudienceFilterEvaluationOutcome
   ) async {
-    guard request.flags.type.shouldConfirmAssignments else {
+    guard request.flags.type.shouldTrackTriggerFire else {
       return
     }
 

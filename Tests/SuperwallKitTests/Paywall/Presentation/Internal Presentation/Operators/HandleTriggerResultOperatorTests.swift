@@ -243,4 +243,71 @@ final class HandleTriggerResultOperatorTests {
       }
     }
   }
+
+  /// Records the `trigger_fire` results tracked while a check runs.
+  private final class TriggerFireCapture: SuperwallDelegate {
+    private let lock = NSLock()
+    private var _results: [String] = []
+    var results: [String] {
+      lock.lock(); defer { lock.unlock() }
+      return _results
+    }
+    func handleSuperwallEvent(withInfo eventInfo: SuperwallEventInfo) {
+      guard case let .triggerFire(_, result) = eventInfo.event else {
+        return
+      }
+      let name: String
+      switch result {
+      case .holdout: name = "holdout"
+      case .noAudienceMatch: name = "no_rule_match"
+      default: name = "other"
+      }
+      lock.lock(); _results.append(name); lock.unlock()
+    }
+  }
+
+  private func triggerFires(
+    for type: PresentationRequestType,
+    result: InternalTriggerResult
+  ) async -> [String] {
+    let capture = TriggerFireCapture()
+    Superwall.shared.delegate = capture
+    defer { Superwall.shared.delegate = nil }
+
+    let placement = PlacementData(name: "a_placement", parameters: [:], createdAt: Date())
+    let request = Superwall.shared.dependencyContainer.makePresentationRequest(
+      .explicitTrigger(placement),
+      isDebuggerLaunched: false,
+      isPaywallPresented: false,
+      type: type
+    )
+    _ = try? await Superwall.shared.getExperiment(
+      request: request,
+      audienceOutcome: AudienceFilterEvaluationOutcome(triggerResult: result),
+      debugInfo: [:],
+      storage: StorageMock()
+    )
+    // Tracking hands the event to the delegate asynchronously.
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    return capture.results
+  }
+
+  /// `getPresentationResult` is a query: it doesn't track `trigger_fire` for a holdout or no
+  /// match, just as it doesn't for a paywall, which matches Android.
+  @Test func getExperiment_getPresentationResult_doesNotTrackTriggerFire() async {
+    let holdout: InternalTriggerResult = .holdout(
+      .init(id: "abc", groupId: "", variant: .init(id: "", type: .holdout, paywallId: ""))
+    )
+    #expect(await triggerFires(for: .getPresentationResult, result: holdout).isEmpty)
+    #expect(await triggerFires(for: .getPresentationResult, result: .noAudienceMatch([])).isEmpty)
+    #expect(await triggerFires(for: .paywallDeclineCheck, result: holdout).isEmpty)
+  }
+
+  @Test func getExperiment_presentationsTrackTriggerFire() async {
+    let holdout: InternalTriggerResult = .holdout(
+      .init(id: "abc", groupId: "", variant: .init(id: "", type: .holdout, paywallId: ""))
+    )
+    #expect(await triggerFires(for: .presentation, result: holdout) == ["holdout"])
+    #expect(await triggerFires(for: .handleImplicitTrigger, result: .noAudienceMatch([])) == ["no_rule_match"])
+  }
 }

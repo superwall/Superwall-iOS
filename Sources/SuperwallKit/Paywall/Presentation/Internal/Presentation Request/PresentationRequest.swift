@@ -64,6 +64,23 @@ enum PresentationRequestType: Equatable, CustomStringConvertible {
     }
   }
 
+  /// Whether a holdout or no-match result tracks `trigger_fire`.
+  ///
+  /// `getPresentationResult` is a query, so it confirms assignments but doesn't record a
+  /// trigger fire, matching how it skips the fire for a paywall result.
+  var shouldTrackTriggerFire: Bool {
+    switch self {
+    case .presentation,
+      .getPaywall,
+      .handleImplicitTrigger,
+      .confirmAllAssignments:
+      return true
+    case .getPresentationResult,
+      .paywallDeclineCheck:
+      return false
+    }
+  }
+
   var description: String {
     switch self {
     case .presentation:

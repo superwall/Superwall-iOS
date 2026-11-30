@@ -7,6 +7,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 ### Fixes
 
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
+- `getPresentationResult(forPlacement:)` no longer tracks `trigger_fire` when the user is in a holdout or matches no audience. It's a query and already didn't track one for a paywall result, and the Android SDK never did.
 
 ## 4.19.2
 
