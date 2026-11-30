@@ -176,9 +176,10 @@ extension Endpoint where
 
     // In the config endpoint we return all the locales, this code will check if:
     // 1. The device locale (ex: en_US) exists in the locales list
-    // 2. The shortend device locale (ex: en) exists in the locale list
-    // If either exist (preferring the most specific) include the locale in the
-    // the url as a query param.
+    // 2. The shortend device locale (ex: en, or sr-Latn for sr-Latn_RS) exists in it
+    // 3. For a locale with a script, its language alone (ex: sr) exists in it
+    // If any exist (preferring the most specific) include the locale in the
+    // the url as a query param. Android checks the same three.
     if let config = config {
       if config.locales.contains(locale) {
         let localeQuery = URLQueryItem(
@@ -186,9 +187,7 @@ extension Endpoint where
           value: locale
         )
         queryItems.append(localeQuery)
-      } else if let shortLocale = locale.split(separator: "_").first.map(String.init),
-        config.locales.contains(shortLocale) {
-        // `split` drops empty parts, so a locale of "" or "_" has no short form.
+      } else if let shortLocale = Self.shortLocale(of: locale, in: config.locales) {
         let localeQuery = URLQueryItem(
           name: "locale",
           value: shortLocale
@@ -206,6 +205,27 @@ extension Endpoint where
       ),
       method: .get
     )
+  }
+}
+
+extension Endpoint {
+  /// The listed locale a paywall request falls back to when `locale` itself
+  /// isn't listed: its part before the first `_` (`sr-Latn` for `sr-Latn_RS`),
+  /// else, for a locale with a script, the language before the `-` (`sr`).
+  /// `split` drops empty parts, so a locale of "" or "_" has none.
+  static func shortLocale(of locale: String, in locales: Set<String>) -> String? {
+    guard let short = locale.split(separator: "_").first.map(String.init) else {
+      return nil
+    }
+    if locales.contains(short) {
+      return short
+    }
+    if let language = short.split(separator: "-").first.map(String.init),
+      language != short,
+      locales.contains(language) {
+      return language
+    }
+    return nil
   }
 }
 

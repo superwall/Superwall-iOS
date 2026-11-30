@@ -321,6 +321,15 @@ struct NetworkTests {
     #expect(await paywallLocaleQuery(locale: "_US", configLocales: ["", "en_GB"]) == nil)
   }
 
+  @Test("A paywall locale with a script falls back to its language, as on Android")
+  func paywallLocaleScriptFallsBackToLanguage() async {
+    #expect(await paywallLocaleQuery(locale: "sr-Latn_RS", configLocales: ["sr"]) == "sr")
+    #expect(await paywallLocaleQuery(locale: "sr-Latn_RS", configLocales: ["sr", "sr-Latn"]) == "sr-Latn")
+    #expect(await paywallLocaleQuery(locale: "sr-Latn_RS", configLocales: ["sr", "sr-Latn", "sr-Latn_RS"]) == "sr-Latn_RS")
+    #expect(await paywallLocaleQuery(locale: "zh-Hans_CN", configLocales: ["zh", "en"]) == "zh")
+    #expect(await paywallLocaleQuery(locale: "zh-Hans_CN", configLocales: ["en"]) == nil)
+  }
+
   @Test("An empty localeIdentifier option means the device's locale")
   func emptyLocaleIdentifierOverride() {
     let dependencyContainer = DependencyContainer()
