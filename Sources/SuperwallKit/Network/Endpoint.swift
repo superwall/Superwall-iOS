@@ -186,15 +186,14 @@ extension Endpoint where
           value: locale
         )
         queryItems.append(localeQuery)
-      } else {
-        let shortLocale = locale.split(separator: "_")[0]
-        if config.locales.contains(String(shortLocale)) {
-          let localeQuery = URLQueryItem(
-            name: "locale",
-            value: String(shortLocale)
-          )
-          queryItems.append(localeQuery)
-        }
+      } else if let shortLocale = locale.split(separator: "_").first.map(String.init),
+        config.locales.contains(shortLocale) {
+        // `split` drops empty parts, so a locale of "" or "_" has no short form.
+        let localeQuery = URLQueryItem(
+          name: "locale",
+          value: shortLocale
+        )
+        queryItems.append(localeQuery)
       }
     }
 
