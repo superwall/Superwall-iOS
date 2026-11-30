@@ -796,6 +796,10 @@ extension DependencyContainer: ConfigStateFactory {
     return configManager.configState
   }
 
+  func waitForConfig() async throws -> Config {
+    return try await configManager.configOrThrow()
+  }
+
   func currentConfig() -> Config? {
     return configManager.config
   }

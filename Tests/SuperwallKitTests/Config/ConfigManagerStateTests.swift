@@ -142,7 +142,7 @@ struct ConfigManagerStoreTests {
     configManager.store.update(ConfigUpdate.failed(TestError("offline")))
 
     await #expect(throws: TestError.self) {
-      _ = try await configManager.configState.configOrThrow()
+      _ = try await configManager.configOrThrow()
     }
   }
 
@@ -238,10 +238,92 @@ struct ConfigManagerStoreTests {
     #expect(configManager.store.state.configState.failure == nil)
     #expect(!configManager.fetchConfigurationIfFailed())
 
-    let config = try? await configManager.configState.configOrThrow()
+    let config = try? await configManager.configOrThrow()
     #expect(config?.buildId == "recovered")
     #expect(lock.withLock { calls } == 2)
     #expect(!configManager.fetchConfigurationIfFailed())
+  }
+
+  @Test(
+    "A recovery fetch isn't failed by the earlier failure still being delivered",
+    .timeLimit(.minutes(1))
+  )
+  func recoveryIgnoresFailureStillBeingDelivered() async throws {
+    let container = DependencyContainer()
+    defer { withExtendedLifetime(container) {} }
+    let storage = StorageMock()
+    let network = NetworkMock(options: SuperwallOptions(), factory: container)
+    let deviceHelper = DeviceHelperMock(
+      api: container.api,
+      storage: storage,
+      network: network,
+      entitlementsInfo: container.entitlementsInfo,
+      receiptManager: container.receiptManager,
+      factory: container
+    )
+    let configManager = ConfigManager(
+      options: SuperwallOptions(),
+      storeKitManager: container.storeKitManager,
+      storage: storage,
+      network: network,
+      paywallManager: container.paywallManager,
+      deviceHelper: deviceHelper,
+      entitlementsInfo: container.entitlementsInfo,
+      webEntitlementRedeemer: container.webEntitlementRedeemer,
+      factory: container
+    )
+    network.getConfigHandler = {
+      Config.stub().setting(\.buildId, to: "recovered")
+    }
+
+    // A subscriber holds up the delivery of the first failure, on another thread.
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let holdLock = NSLock()
+    var didHold = false
+    let holder = configManager.configState.sink(
+      receiveCompletion: { _ in },
+      receiveValue: { state in
+        guard state.failure != nil else {
+          return
+        }
+        let shouldHold = holdLock.withLock { () -> Bool in
+          defer { didHold = true }
+          return !didHold
+        }
+        guard shouldHold else {
+          return
+        }
+        entered.signal()
+        release.wait()
+      }
+    )
+    defer { holder.cancel() }
+    Thread {
+      configManager.store.update(ConfigUpdate.failed(TestError("offline")))
+    }.start()
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global().async {
+        entered.wait()
+        continuation.resume()
+      }
+    }
+
+    // The recovery starts while the failure is being delivered, so its
+    // `.retrieving` is queued behind it and subscribers still see the failure.
+    #expect(configManager.fetchConfigurationIfFailed())
+    #expect(configManager.store.state.configState.failure == nil)
+    #expect(configManager.configState.value.failure != nil)
+
+    let waiter = Task {
+      try await configManager.configOrThrow()
+    }
+    // Lets the waiter subscribe and receive the failure before it's released.
+    try await Task.sleep(nanoseconds: 300_000_000)
+    release.signal()
+
+    let config = try await waiter.value
+    #expect(config.buildId == "recovered")
   }
 
   @Test("configurationStatus becomes failed when the config can't be fetched")

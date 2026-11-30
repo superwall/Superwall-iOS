@@ -30,7 +30,7 @@ extension Superwall {
     // First try to get config. If no config, wait for it.
     if dependencyContainer.configManager.config == nil {
       do {
-        try await dependencyContainer.configManager.configState.configOrThrow()
+        try await dependencyContainer.configManager.configOrThrow()
       } catch {
         // If config completely dies, then throw an error
         let error = InternalPresentationLogic.presentationError(

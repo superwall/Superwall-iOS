@@ -18,8 +18,11 @@ class ConfigManager {
   /// fails if the config can't be fetched.
   var hasConfig: AnyPublisher<Config, Error> {
     configState
-      .tryCompactMap { state -> Config? in
-        if let error = state.failure {
+      .tryCompactMap { [store] state -> Config? in
+        // A failure from an earlier fetch can arrive after a new fetch has
+        // started. See `configOrThrow()`.
+        if let error = state.failure,
+          store.state.configState.failure != nil {
           throw error
         }
         return state.getConfig()
@@ -211,6 +214,16 @@ class ConfigManager {
         info: nil,
         error: error
       )
+    }
+  }
+
+  /// Waits for a config, and throws the error of the fetch if it fails or has
+  /// already failed. A failure published by a fetch that a newer one has
+  /// replaced is ignored, so a caller that starts a fetch with
+  /// ``fetchConfigurationIfFailed()`` waits for that fetch.
+  func configOrThrow() async throws -> Config {
+    try await configState.configOrThrow { [store] in
+      store.state.configState
     }
   }
 
@@ -675,7 +688,7 @@ class ConfigManager {
   /// Reassigns variants and preloads paywalls again.
   func reset() async {
     do {
-      let config = try await self.configState.configOrThrow()
+      let config = try await self.configOrThrow()
 
       choosePaywallVariants(from: config.triggers)
 
@@ -719,7 +732,7 @@ class ConfigManager {
   /// Gets the assignments from the server and saves them to disk, overwriting any that already exist on disk/in memory.
   func getAssignments() async throws {
     let config =
-      try await configState.configOrThrow()
+      try await configOrThrow()
 
     let triggers = config.triggers
 
@@ -807,7 +820,7 @@ class ConfigManager {
         return
       }
       guard
-        let config = try? await self.configState.configOrThrow()
+        let config = try? await self.configOrThrow()
       else {
         return
       }
@@ -849,7 +862,7 @@ class ConfigManager {
     #if canImport(WebKit)
     guard
       let config =
-        try? await configState.configOrThrow()
+        try? await configOrThrow()
     else {
       return
     }

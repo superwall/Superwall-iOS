@@ -159,9 +159,8 @@ actor ReceiptManager {
     if let config = config {
       resolvedConfig = config
     } else {
-      let configState = factory.makeConfigState()
       do {
-        resolvedConfig = try await configState.configOrThrow()
+        resolvedConfig = try await factory.waitForConfig()
       } catch {
         return
       }

@@ -43,7 +43,7 @@ final class AppSdkContext: SdkContext {
     guard let configManager = configManager else {
       return nil
     }
-    return try? await configManager.configState.configOrThrow()
+    return try? await configManager.configOrThrow()
   }
 
   func fetchAssignments() async {

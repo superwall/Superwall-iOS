@@ -214,6 +214,10 @@ protocol ConfigStateFactory: AnyObject {
 
   /// The config right now, or `nil` if it hasn't arrived.
   func currentConfig() -> Config?
+
+  /// Waits for the config, and throws if its fetch fails. See
+  /// `ConfigManager.configOrThrow()`.
+  func waitForConfig() async throws -> Config
 }
 
 protocol AppIdFactory: AnyObject {
