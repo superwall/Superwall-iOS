@@ -606,4 +606,26 @@ struct TrackingLogicTests {
     #expect(parameters.audienceFilterParams["epoch"] as? String == "1970-01-01T00:00:00.000Z")
     #expect(parameters.audienceFilterParams["url"] as? String == "https://x.com/a?b=1")
   }
+
+  /// Golden vectors shared with Android's InternalSuperwallEventTest.deepLink_matchesIosParameters.
+  @Test func deepLink_queryValues_matchAndroid() {
+    let url = URL(string: "myapp://h/p?j=1f&k=1d&o=0x10&n=inf&l=NaN&p=99999999999&q=+5&u=007&x=1.&y=.5&r=1e5&c=FALSE&e=&=x")!
+    let params = InternalSuperwallEvent.DeepLink(url: url).audienceFilterParams
+
+    // Hex, inf, NaN and f/d suffixes stay strings on both platforms.
+    #expect(params["j"] as? String == "1f")
+    #expect(params["k"] as? String == "1d")
+    #expect(params["o"] as? String == "0x10")
+    #expect(params["n"] as? String == "inf")
+    #expect(params["l"] as? String == "NaN")
+    #expect(params["p"] as? Int == 99_999_999_999)
+    #expect(params["q"] as? Int == 5)
+    #expect(params["u"] as? Int == 7)
+    #expect(params["x"] as? Double == 1.0)
+    #expect(params["y"] as? Double == 0.5)
+    #expect(params["r"] as? Double == 100_000)
+    #expect(params["c"] as? Bool == false)
+    #expect(params["e"] == nil)
+    #expect(params[""] == nil)
+  }
 }
