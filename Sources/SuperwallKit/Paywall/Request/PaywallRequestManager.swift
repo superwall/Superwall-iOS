@@ -46,33 +46,16 @@ actor PaywallRequestManager {
   ///     - request: A request to get a paywall.
   ///  - Returns A paywall.
   func getPaywall(from request: PaywallRequest) async throws -> Paywall {
-    let deviceInfo = factory.makeDeviceInfo()
-    let joinedSubstituteProductIds = request.overrides.products?.values
-      .map { product in
-        let id: String
-        switch product {
-        case .byId(let identifier):
-          id = identifier
-        case .byProduct(let product):
-          id = product.productIdentifier
-        }
+    let requestHash = self.requestHash(for: request)
 
-        return id
-      }
-      .sorted { $0 < $1 }
-      .joined()
+    let cachedPaywall = request.isDebuggerLaunched ? nil : paywallsByHash[requestHash]
 
-    let requestHash = PaywallLogic.requestHash(
-      identifier: request.responseIdentifiers.paywallId,
-      placement: request.placementData,
-      locale: deviceInfo.locale,
-      joinedSubstituteProductIds: joinedSubstituteProductIds
-    )
-
-    if var paywall = paywallsByHash[requestHash],
-      !request.isDebuggerLaunched {
-      paywall = await updatePaywall(paywall, for: request)
-      return paywall
+    // A paywall whose products didn't load stays cached, but isn't served as
+    // it is: it would have no prices and couldn't be bought from for as long
+    // as the app runs. Its products are fetched again below instead.
+    if let cachedPaywall = cachedPaywall,
+      cachedPaywall.productsLoadingInfo.failAt == nil {
+      return await updatePaywall(cachedPaywall, for: request)
     }
 
     if let existingTask = activeTasks[requestHash] {
@@ -83,8 +66,24 @@ actor PaywallRequestManager {
 
     let task = Task<Paywall, Error> {
       do {
-        let rawPaywall = try await getRawPaywall(from: request)
-        let paywallWithProducts = try await addProducts(to: rawPaywall, request: request)
+        let rawPaywall: Paywall
+        if let cachedPaywall = cachedPaywall {
+          rawPaywall = resetForProductsReload(cachedPaywall, request: request)
+        } else {
+          rawPaywall = try await getRawPaywall(from: request)
+        }
+        let paywallWithProducts = try await addProducts(
+          to: rawPaywall,
+          request: request,
+          isReload: cachedPaywall != nil
+        )
+        if cachedPaywall != nil,
+          paywallsByHash[requestHash] == nil {
+          // The paywall was removed while its products loaded, because the
+          // config changed it. Saving this copy would bring the old one back.
+          activeTasks[requestHash] = nil
+          return paywallWithProducts
+        }
         saveRequestHash(
           requestHash,
           paywall: paywallWithProducts,
@@ -104,6 +103,46 @@ actor PaywallRequestManager {
     // The request that fetched the paywall keeps the id its response events were tracked with.
     paywall = await updatePaywall(paywall, for: request, isNewPresentation: false)
 
+    return paywall
+  }
+
+  /// The key a request's paywall is cached under.
+  private func requestHash(for request: PaywallRequest) -> String {
+    let deviceInfo = factory.makeDeviceInfo()
+    let joinedSubstituteProductIds = request.overrides.products?.values
+      .map { product in
+        let id: String
+        switch product {
+        case .byId(let identifier):
+          id = identifier
+        case .byProduct(let product):
+          id = product.productIdentifier
+        }
+
+        return id
+      }
+      .sorted { $0 < $1 }
+      .joined()
+
+    return PaywallLogic.requestHash(
+      identifier: request.responseIdentifiers.paywallId,
+      placement: request.placementData,
+      locale: deviceInfo.locale,
+      joinedSubstituteProductIds: joinedSubstituteProductIds
+    )
+  }
+
+  /// Puts a cached paywall whose products didn't load back to how it was when
+  /// its response arrived, as the request now fetching its products would
+  /// have received it.
+  private func resetForProductsReload(
+    _ paywall: Paywall,
+    request: PaywallRequest
+  ) -> Paywall {
+    var paywall = paywall
+    paywall.presentationId = UUID().uuidString
+    paywall.experiment = request.responseIdentifiers.experiment
+    paywall.productsLoadingInfo = LoadingInfo()
     return paywall
   }
 

@@ -47,10 +47,16 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
   func products(
     identifiers: Set<String>,
     forPaywall paywall: Paywall?,
-    placement: PlacementData?
+    placement: PlacementData?,
+    retriesOnError: Bool
   ) async throws -> Set<StoreProduct> {
     let sk1Products = try await withCheckedThrowingContinuation { [weak self] continuation in
-      self?.products(withIdentifiers: identifiers, forPaywall: paywall, placement: placement) { result in
+      self?.products(
+        withIdentifiers: identifiers,
+        forPaywall: paywall,
+        placement: placement,
+        retries: retriesOnError ? Self.numberOfRetries : 0
+      ) { result in
         continuation.resume(with: result)
       }
     }
@@ -65,6 +71,7 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
     withIdentifiers identifiers: Set<String>,
     forPaywall paywall: Paywall?,
     placement: PlacementData?,
+    retries: Int,
     completion: @escaping ProductRequestCompletionBlock
   ) {
     // Return if there aren't any product IDs.
@@ -122,7 +129,7 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
         forIdentifiers: identifiers,
         paywall: paywall,
         placement: placement,
-        retriesLeft: Self.numberOfRetries
+        retriesLeft: retries
       )
 		}
 	}

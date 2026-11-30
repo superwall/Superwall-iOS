@@ -65,7 +65,8 @@ struct ProductsFetcherSK2Tests {
       _ = try await fetcher.products(
         identifiers: nonExistentIdentifiers,
         forPaywall: paywall,
-        placement: nil
+        placement: nil,
+        retriesOnError: true
       )
       #expect(Bool(false), "Expected error to be thrown for non-existent products")
     } catch let error as ProductFetchingError {
@@ -95,7 +96,8 @@ struct ProductsFetcherSK2Tests {
       let result = try await fetcher.products(
         identifiers: identifiers,
         forPaywall: paywall,
-        placement: nil
+        placement: nil,
+        retriesOnError: true
       )
       #expect(result.isEmpty)
     } catch {

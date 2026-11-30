@@ -34,13 +34,14 @@ final actor ProductsFetcherSK2: ProductFetchable {
   func products(
     identifiers: Set<String>,
     forPaywall paywall: Paywall?,
-    placement: PlacementData?
+    placement: PlacementData?,
+    retriesOnError: Bool
   ) async throws -> Set<StoreProduct> {
     return try await fetchProducts(
       identifiers: identifiers,
       paywall: paywall,
       placement: placement,
-      retriesLeft: numberOfRetries
+      retriesLeft: retriesOnError ? numberOfRetries : 0
     )
   }
 

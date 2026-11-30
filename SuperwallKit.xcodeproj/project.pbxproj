@@ -927,6 +927,7 @@
 		AEB9D461AF5103FB7257AD25 /* SwiftyJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19F010DC597017F5BEAEDE86 /* SwiftyJSON.swift */; };
 		AECD80682E1909735CCDAA78 /* AdServicesAttributionAttempts.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9D538EA68425ECB218BA3CA /* AdServicesAttributionAttempts.swift */; };
 		AEE3A61B9682A599541D55E2 /* MockSKPaymentTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F6416F74B5ADBD66986E3F1 /* MockSKPaymentTransaction.swift */; };
+		AF1AA9C169CF9547054DF39E /* PaywallRequestManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DA635DE6B160B1CC8EEC7E5 /* PaywallRequestManagerTests.swift */; };
 		AF3ECF5525C81E4F76F343F6 /* FeatureGatingBehaviour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24B8D7F537204EAB13BB7F10 /* FeatureGatingBehaviour.swift */; };
 		AFE2765E569DAB3FF2B41720 /* CustomStoreCheckoutMessageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1823CD699DD87F7832EFAA84 /* CustomStoreCheckoutMessageTests.swift */; };
 		AFFD94CCAC8718BE2435B4B4 /* EvaluateRulesOperatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A626AB82B518F0B119C620 /* EvaluateRulesOperatorTests.swift */; };
@@ -1805,6 +1806,7 @@
 		7CF0668C27EEEF9505006818 /* CustomerCenterDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomerCenterDelegate.swift; sourceTree = "<group>"; };
 		7D672DB1BB0AFC32C1DA3148 /* CustomerCenterViewModel+Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CustomerCenterViewModel+Support.swift"; sourceTree = "<group>"; };
 		7D8C4EB5A45CC2089AFC6A08 /* IdentityResetHandlingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityResetHandlingTests.swift; sourceTree = "<group>"; };
+		7DA635DE6B160B1CC8EEC7E5 /* PaywallRequestManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallRequestManagerTests.swift; sourceTree = "<group>"; };
 		7E27997BBCEAC330E4FB3718 /* pt_BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pt_BR; path = pt_BR.lproj/Localizable.strings; sourceTree = "<group>"; };
 		7F1A0245C520D0396FFB46BD /* PurchaseStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PurchaseStateTests.swift; sourceTree = "<group>"; };
 		7F4DF88A26D5943D24A3B53E /* ConfigManagerMock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigManagerMock.swift; sourceTree = "<group>"; };
@@ -4618,6 +4620,7 @@
 			children = (
 				125F840D8421EFBFDFB3F23B /* CustomProductTests.swift */,
 				35E10598AB90206AAD25F703 /* PaywallLogicTests.swift */,
+				7DA635DE6B160B1CC8EEC7E5 /* PaywallRequestManagerTests.swift */,
 				19D5C91BA51B4A021F12843B /* StripeTrialEligibilityTests.swift */,
 				C68852309CFD8FD25F2655A4 /* Mocks */,
 			);
@@ -4957,6 +4960,7 @@
 				D8167396EBDE22C8C4EF2AE4 /* PaywallPreloadingTests.swift in Sources */,
 				CBECEC30477E01FFA3377DD4 /* PaywallPresentationInfoTests.swift in Sources */,
 				C2FB4D9A0320946B3FEA1BC7 /* PaywallPresentationStyleTests.swift in Sources */,
+				AF1AA9C169CF9547054DF39E /* PaywallRequestManagerTests.swift in Sources */,
 				CF624740E48D2F122AE72B14 /* PaywallSharedControllerAttributionTests.swift in Sources */,
 				3046B6A4A12EE71880105642 /* PaywallShownAgainWhileDismissingTests.swift in Sources */,
 				FC81BE18C72ECEE62A52BBE7 /* PaywallViewControllerCacheStateTests.swift in Sources */,
