@@ -52,6 +52,9 @@ enum ConfigUpdate: Reducer {
   case initialPurchasesLoad(Task<Void, Never>)
   case retrieved(Config)
   case failed(Error)
+  /// The config is fetched again after a failure. Leaves any other state as it
+  /// was, so only one caller gets to start the fetch.
+  case retrievingAfterFailure
 
   func reduce(_ state: ConfigManagerState) -> ConfigManagerState {
     var state = state
@@ -71,6 +74,13 @@ enum ConfigUpdate: Reducer {
       state.publications += 1
     case .failed(let error):
       state.configState = .failed(error)
+      state.publications += 1
+    case .retrievingAfterFailure:
+      guard state.configState.failure != nil else {
+        break
+      }
+      state.retryCount = 0
+      state.configState = .retrieving
       state.publications += 1
     }
     return state

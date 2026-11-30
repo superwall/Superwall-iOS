@@ -161,9 +161,7 @@ actor ReceiptManager {
     } else {
       let configState = factory.makeConfigState()
       do {
-        resolvedConfig = try await configState
-          .compactMap { $0.getConfig() }
-          .throwableAsync()
+        resolvedConfig = try await configState.configOrThrow()
       } catch {
         return
       }

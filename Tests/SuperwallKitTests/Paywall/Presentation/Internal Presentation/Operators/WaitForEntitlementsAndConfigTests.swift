@@ -207,7 +207,20 @@ final class WaitForEntitlementsAndConfigTests: XCTestCase {
       expectation1.fulfill()
     }
 
-    wait(for: [expectation1, stateExpectation], timeout: 0.1)
+    // The failed config is fetched again and waited for, rather than failing
+    // straight away. The presentation fails once that fetch fails too.
+    let refetchStarted = expectation(description: "Config fetched again")
+    Task {
+      for _ in 0..<100 where dependencyContainer.configManager.store.state.configState.failure != nil {
+        try? await Task.sleep(nanoseconds: 1_000_000)
+      }
+      if dependencyContainer.configManager.store.state.configState.failure == nil {
+        refetchStarted.fulfill()
+      }
+      dependencyContainer.configManager.store.update(ConfigUpdate.failed(error))
+    }
+
+    wait(for: [refetchStarted, expectation1, stateExpectation], timeout: 1)
   }
 
   func test_waitForEntitlementsAndConfig_inactiveStatus_hasConfig_noIdentity() {

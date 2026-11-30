@@ -14,10 +14,16 @@ import UIKit
 #endif
 
 class ConfigManager {
-  /// A publisher that emits just once only when `config` is non-`nil`.
+  /// A publisher that emits just once only when `config` is non-`nil`, and
+  /// fails if the config can't be fetched.
   var hasConfig: AnyPublisher<Config, Error> {
     configState
-      .compactMap { $0.getConfig() }
+      .tryCompactMap { state -> Config? in
+        if let error = state.failure {
+          throw error
+        }
+        return state.getConfig()
+      }
       .first()
       .eraseToAnyPublisher()
   }
@@ -109,15 +115,12 @@ class ConfigManager {
     )
 
     // Subscribers can take other locks, so they're sent changes once the
-    // store is unlocked, in the order the changes were applied.
+    // store is unlocked, in the order the changes were applied. A failure is
+    // sent as a value and doesn't complete `configState`, so subscribers hear
+    // about the config when it's fetched again. Code that waits for a config
+    // uses `configOrThrow()`, which throws on a failure.
     let publications = OrderedDelivery<ConfigState> { [weak self] state in
       self?.configState.send(state)
-      // A failure is sent as a value too, so `configurationStatus` sees it,
-      // then completes `configState`. Once completed it sends nothing more,
-      // though the store can still change.
-      if let error = state.failure {
-        self?.configState.send(completion: .failure(error))
-      }
     }
     store.observe { [weak store] before, after in
       guard after.publications != before.publications else {
@@ -209,6 +212,34 @@ class ConfigManager {
         error: error
       )
     }
+  }
+
+  /// Fetches the config again if the last fetch failed, as Android does.
+  ///
+  /// Called when the app becomes active and when `register` needs the config,
+  /// so a temporary outage at launch doesn't leave the SDK without a config
+  /// until the app restarts. The state is `.retrieving` again before this
+  /// returns, so a caller can wait on the fetch straight away. The fetch is
+  /// queued rather than awaited, so this can be called from anywhere, including
+  /// work running on `configTaskCoordinator`.
+  ///
+  /// - Returns: Whether it started a fetch.
+  @discardableResult
+  func fetchConfigurationIfFailed() -> Bool {
+    let didClaimFetch = store.read { state -> Bool in
+      guard state.configState.failure != nil else {
+        return false
+      }
+      store.update(ConfigUpdate.retrievingAfterFailure)
+      return true
+    }
+    guard didClaimFetch else {
+      return false
+    }
+    configTaskCoordinator.enqueue { [weak self] in
+      await self?.performFetchConfiguration()
+    }
+    return true
   }
 
   /// Fetches the config and applies it. Waits for any fetch or refresh
@@ -644,9 +675,7 @@ class ConfigManager {
   /// Reassigns variants and preloads paywalls again.
   func reset() async {
     do {
-      let config = try await self.configState
-        .compactMap { $0.getConfig() }
-        .throwableAsync()
+      let config = try await self.configState.configOrThrow()
 
       choosePaywallVariants(from: config.triggers)
 
@@ -690,9 +719,7 @@ class ConfigManager {
   /// Gets the assignments from the server and saves them to disk, overwriting any that already exist on disk/in memory.
   func getAssignments() async throws {
     let config =
-      try await configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+      try await configState.configOrThrow()
 
     let triggers = config.triggers
 
@@ -780,9 +807,7 @@ class ConfigManager {
         return
       }
       guard
-        let config = try? await self.configState
-          .compactMap({ $0.getConfig() })
-          .throwableAsync()
+        let config = try? await self.configState.configOrThrow()
       else {
         return
       }
@@ -824,9 +849,7 @@ class ConfigManager {
     #if canImport(WebKit)
     guard
       let config =
-        try? await configState
-        .compactMap({ $0.getConfig() })
-        .throwableAsync()
+        try? await configState.configOrThrow()
     else {
       return
     }

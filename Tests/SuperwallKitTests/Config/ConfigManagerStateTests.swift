@@ -61,6 +61,23 @@ struct ConfigUpdateTests {
     #expect(withLoad.configState == .retrieving)
   }
 
+  @Test("retrievingAfterFailure moves only a failed state back to retrieving")
+  func retrievingAfterFailure() {
+    var failed = ConfigManagerState()
+    failed.configState = .failed(TestError("offline"))
+    failed.retryCount = 4
+    let retried = ConfigUpdate.retrievingAfterFailure.reduce(failed)
+    #expect(retried.configState == .retrieving)
+    #expect(retried.retryCount == 0)
+    #expect(retried.publications == failed.publications + 1)
+
+    var retrieved = ConfigManagerState()
+    retrieved.configState = .retrieved(.stub())
+    let unchanged = ConfigUpdate.retrievingAfterFailure.reduce(retrieved)
+    #expect(unchanged.config != nil)
+    #expect(unchanged.publications == retrieved.publications)
+  }
+
   @Test("Only config state updates count as publications")
   func publications() {
     let start = ConfigManagerState()
@@ -118,16 +135,14 @@ struct ConfigManagerStoreTests {
     #expect(configManager.configRetryCount == 1)
   }
 
-  @Test("A failure completes configState with the error")
-  func failureCompletesConfigState() async {
+  @Test("Waiting for a config throws the error of a failed fetch")
+  func failureThrowsToWaiters() async {
     let (configManager, _, container) = makeConfigManager()
     defer { withExtendedLifetime(container) {} }
     configManager.store.update(ConfigUpdate.failed(TestError("offline")))
 
     await #expect(throws: TestError.self) {
-      _ = try await configManager.configState
-        .compactMap { $0.getConfig() }
-        .throwableAsync()
+      _ = try await configManager.configState.configOrThrow()
     }
   }
 
@@ -149,8 +164,8 @@ struct ConfigManagerStoreTests {
     #expect(received == [.retrieving, .retrieved(config), .retrieved(config)])
   }
 
-  @Test("A failure is sent, then completes configState, and nothing is sent after")
-  func setFailedCompletes() {
+  @Test("A failure is sent without completing configState, so a later config is sent too")
+  func setFailedDoesNotComplete() {
     let (configManager, _, container) = makeConfigManager()
     defer { withExtendedLifetime(container) {} }
     var received: [ConfigState] = []
@@ -161,18 +176,72 @@ struct ConfigManagerStoreTests {
     )
     defer { cancellable.cancel() }
 
+    let config = Config.stub()
     configManager.store.update(ConfigUpdate.failed(TestError("offline")))
-    configManager.store.update(ConfigUpdate.retrieved(.stub()))
+    configManager.store.update(ConfigUpdate.retrievingAfterFailure)
+    configManager.store.update(ConfigUpdate.retrieved(config))
 
-    #expect(received == [.retrieving, .failed(TestError("offline"))])
-    #expect((received.last?.failure as? TestError)?.message == "offline")
-    if case .failure(let error)? = completion {
-      #expect((error as? TestError)?.message == "offline")
-    } else {
-      Issue.record("configState should have completed with the error")
+    #expect(received == [.retrieving, .failed(TestError("offline")), .retrieving, .retrieved(config)])
+    #expect(completion == nil)
+  }
+
+  @Test(
+    "A failed fetch is fetched again by fetchConfigurationIfFailed, and only then",
+    .timeLimit(.minutes(1))
+  )
+  func fetchConfigurationIfFailed() async {
+    let container = DependencyContainer()
+    defer { withExtendedLifetime(container) {} }
+    let storage = StorageMock()
+    let network = NetworkMock(options: SuperwallOptions(), factory: container)
+    let deviceHelper = DeviceHelperMock(
+      api: container.api,
+      storage: storage,
+      network: network,
+      entitlementsInfo: container.entitlementsInfo,
+      receiptManager: container.receiptManager,
+      factory: container
+    )
+    let configManager = ConfigManager(
+      options: SuperwallOptions(),
+      storeKitManager: container.storeKitManager,
+      storage: storage,
+      network: network,
+      paywallManager: container.paywallManager,
+      deviceHelper: deviceHelper,
+      entitlementsInfo: container.entitlementsInfo,
+      webEntitlementRedeemer: container.webEntitlementRedeemer,
+      factory: container
+    )
+    let lock = NSLock()
+    var calls = 0
+    var failures: [Bool] = [true, false]
+    network.getConfigHandler = {
+      let shouldFail = lock.withLock { () -> Bool in
+        calls += 1
+        return failures.removeFirst()
+      }
+      if shouldFail {
+        throw TestError("offline")
+      }
+      return Config.stub().setting(\.buildId, to: "recovered")
     }
-    // The store still changes.
-    #expect(configManager.config != nil)
+
+    await configManager.fetchConfiguration()
+    #expect(configManager.store.state.configState.failure != nil)
+    // Nothing fetches again on its own.
+    await configManager.configTaskCoordinator.flush()
+    #expect(lock.withLock { calls } == 1)
+
+    #expect(configManager.fetchConfigurationIfFailed())
+    // Waiters see the new fetch straight away, not the failure.
+    #expect(configManager.store.state.configState.failure == nil)
+    #expect(!configManager.fetchConfigurationIfFailed())
+
+    let config = try? await configManager.configState.configOrThrow()
+    #expect(config?.buildId == "recovered")
+    #expect(lock.withLock { calls } == 2)
+    #expect(!configManager.fetchConfigurationIfFailed())
   }
 
   @Test("configurationStatus becomes failed when the config can't be fetched")

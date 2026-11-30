@@ -23,12 +23,14 @@ extension Superwall {
   ) async throws {
     let dependencyContainer = dependencyContainer ?? self.dependencyContainer
 
+    // A config that failed to load is fetched again now, as on Android, and
+    // waited for.
+    dependencyContainer.configManager.fetchConfigurationIfFailed()
+
     // First try to get config. If no config, wait for it.
     if dependencyContainer.configManager.config == nil {
       do {
-        try await dependencyContainer.configManager.configState
-          .compactMap { $0.getConfig() }
-          .throwableAsync()
+        try await dependencyContainer.configManager.configState.configOrThrow()
       } catch {
         // If config completely dies, then throw an error
         let error = InternalPresentationLogic.presentationError(
