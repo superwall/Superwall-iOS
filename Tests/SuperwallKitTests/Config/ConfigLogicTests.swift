@@ -1485,23 +1485,77 @@ struct ConfigLogicTests {
     #expect(entitlements[productId] == [entitlement])
   }
 
-  // MARK: - Parity with Android
+  // MARK: - Invalid or repeated config values
 
-  @Test func chooseVariant_negativeSum_choosesARandomVariant() throws {
-    // Used to trap in Int.random(in: 0..<negative).
+  @Test func chooseVariant_negativeSum_choosesTheVariantWithAPositivePercentage() throws {
     let variants: [VariantOption] = [
       .stub().setting(\.percentage, to: -10).setting(\.id, to: "a"),
       .stub().setting(\.percentage, to: 5).setting(\.id, to: "b")
     ]
-    let variant = try ConfigLogic.chooseVariant(from: variants, randomiser: { range in range.upperBound - 1 })
+    let first = try ConfigLogic.chooseVariant(from: variants, randomiser: { $0.lowerBound })
+    #expect(first.id == "b")
+    let last = try ConfigLogic.chooseVariant(from: variants, randomiser: { $0.upperBound - 1 })
+    #expect(last.id == "b")
+  }
+
+  @Test func chooseVariant_negativePercentage_countsAsZero() throws {
+    let variants: [VariantOption] = [
+      .stub().setting(\.percentage, to: 10).setting(\.id, to: "a"),
+      .stub().setting(\.percentage, to: -10).setting(\.id, to: "b"),
+      .stub().setting(\.percentage, to: 5).setting(\.id, to: "c")
+    ]
+    var ranges: [Range<Int>] = []
+    let first = try ConfigLogic.chooseVariant(from: variants, randomiser: { range in
+      ranges.append(range)
+      return range.lowerBound
+    })
+    let last = try ConfigLogic.chooseVariant(from: variants, randomiser: { range in
+      ranges.append(range)
+      return range.upperBound - 1
+    })
+
+    #expect(ranges == [0..<15, 0..<15])
+    #expect(first.id == "a")
+    #expect(last.id == "c")
+  }
+
+  @Test func chooseVariant_allPercentagesZeroOrNegative_choosesARandomVariant() throws {
+    let variants: [VariantOption] = [
+      .stub().setting(\.percentage, to: -10).setting(\.id, to: "a"),
+      .stub().setting(\.percentage, to: 0).setting(\.id, to: "b")
+    ]
+    var ranges: [Range<Int>] = []
+    let variant = try ConfigLogic.chooseVariant(from: variants, randomiser: { range in
+      ranges.append(range)
+      return 1
+    })
+
+    #expect(ranges == [0..<2])
     #expect(variant.id == "b")
   }
 
-  @Test func getRemovedOrChangedPaywallIds_duplicateIdentifiersInOldConfig() {
-    // Used to trap in Dictionary(uniqueKeysWithValues:).
+  @Test func getRemovedOrChangedPaywallIds_duplicateIdentifiersWithDifferentCacheKeys_countAsChanged() {
+    // The cached paywall may have come from either old entry, so it's reloaded.
     let oldConfig = Config.stub()
       .setting(\.paywalls, to: [
         Paywall.stub().setting(\.cacheKey, to: "1"),
+        Paywall.stub().setting(\.cacheKey, to: "2")
+      ])
+    let newConfig = Config.stub()
+      .setting(\.paywalls, to: [Paywall.stub().setting(\.cacheKey, to: "2")])
+
+    let result = ConfigLogic.getRemovedOrChangedPaywallIds(
+      oldConfig: oldConfig,
+      newConfig: newConfig
+    )
+
+    #expect(result == [Paywall.stub().identifier])
+  }
+
+  @Test func getRemovedOrChangedPaywallIds_duplicateIdentifiersWithTheSameCacheKey_areUnchanged() {
+    let oldConfig = Config.stub()
+      .setting(\.paywalls, to: [
+        Paywall.stub().setting(\.cacheKey, to: "2"),
         Paywall.stub().setting(\.cacheKey, to: "2")
       ])
     let newConfig = Config.stub()
@@ -1530,7 +1584,6 @@ struct ConfigLogicTests {
   }
 
   @Test func getActiveTreatmentPaywallIds_onlyFirstMatchingIfTrueAudiencePerCampaign() async {
-    // Same vector as Android's test_getAllActiveTreatmentPaywallIds_sixRuleCombo_onlyFirstIfTrueMatchPlusAlways:
     // [IF_TRUE ✓, IF_TRUE ✓, IF_TRUE ✗, ALWAYS, IF_TRUE ✓, NEVER] preloads the first IF_TRUE and the ALWAYS.
     let behaviors: [(String, TriggerRule.TriggerPreload.TriggerPreloadBehavior)] = [
       ("ift1", .ifTrue), ("ift2", .ifTrue), ("ift3", .ifTrue),
@@ -1560,7 +1613,6 @@ struct ConfigLogicTests {
   }
 
   @Test func extractEntitlements_unionsDuplicateProductIds() {
-    // Golden vector shared with Android (test_extractEntitlementsByProductId_unionsDuplicateProductIds).
     let pro = Entitlement(id: "pro")
     let plus = Entitlement(id: "plus")
     let config = Config.stub()
