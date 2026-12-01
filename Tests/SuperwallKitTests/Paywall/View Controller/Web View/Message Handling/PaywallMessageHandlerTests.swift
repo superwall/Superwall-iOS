@@ -978,6 +978,48 @@ struct PaywallMessageHandlerTests {
     #expect(didHandleJs == true) // Should have sent permission_result back
   }
 
+  // MARK: - Batch Decoding Tests
+
+  @Test
+  func decodeBatch_skipsOnlyTheMessagesThatCantBeDecoded() throws {
+    let json = """
+    {
+      "version": 1,
+      "payload": {
+        "events": [
+          { "event_name": "restore" },
+          { "event_name": "a_message_from_a_newer_page" },
+          { "event_name": "open_url" },
+          { "event_name": "custom", "data": "hi" },
+          { "event_name": "close" }
+        ]
+      }
+    }
+    """
+    let data = json.data(using: .utf8)!
+    let wrapped = try JSONDecoder.fromSnakeCase.decode(WrappedPaywallMessages.self, from: data)
+
+    #expect(wrapped.payload.messages == [.restore, .custom(data: "hi"), .close])
+  }
+
+  @Test
+  func decodeBatch_noDecodableMessages_isEmpty() throws {
+    let json = """
+    {
+      "version": 1,
+      "payload": {
+        "events": [
+          { "event_name": "a_message_from_a_newer_page" }
+        ]
+      }
+    }
+    """
+    let data = json.data(using: .utf8)!
+    let wrapped = try JSONDecoder.fromSnakeCase.decode(WrappedPaywallMessages.self, from: data)
+
+    #expect(wrapped.payload.messages.isEmpty)
+  }
+
   // MARK: - Purchase Message Decoding Tests
 
   @Test

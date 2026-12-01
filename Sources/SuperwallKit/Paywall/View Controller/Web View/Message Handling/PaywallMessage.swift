@@ -38,6 +38,36 @@ struct PayloadMessages: Decodable {
   }
 }
 
+extension PayloadMessages {
+  /// Decodes each message on its own, so one the SDK can't read costs only itself.
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let results = try container.decode([DecodedMessage].self, forKey: .messages)
+    messages = results.compactMap { result in
+      switch result.message {
+      case .success(let message):
+        return message
+      case .failure(let error):
+        Logger.debug(
+          logLevel: .warn,
+          scope: .paywallViewController,
+          message: "Skipped a paywall message that couldn't be decoded",
+          error: error
+        )
+        return nil
+      }
+    }
+  }
+
+  private struct DecodedMessage: Decodable {
+    let message: Result<PaywallMessage, Error>
+
+    init(from decoder: Decoder) {
+      message = Result { try PaywallMessage(from: decoder) }
+    }
+  }
+}
+
 /// What a page says about the teleport it opens with `open_url_external`, from pages that send it.
 struct TeleportOpening: Equatable {
   let teleportId: String?
