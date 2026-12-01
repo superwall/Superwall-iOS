@@ -147,10 +147,11 @@ enum SDKEnvironmentLogic {
       excludedModules: mainModules,
       systemModules: sources.systemModules()
     )
-    // The hash only looks at what a build always gives. Which embedded frameworks
-    // and system frameworks are loaded can differ from one launch to the next.
+    // The hash only looks at what a build always gives. Which system frameworks
+    // are loaded, and which embedded frameworks the app has loaded itself, can
+    // differ from one launch to the next.
     let alwaysLinked = LinkedCodeLogic.modulesAndObjCClassNames(
-      in: classNames.executable,
+      in: classNames.linkedAtLaunch,
       excludedModules: mainModules,
       systemModules: []
     )
@@ -175,16 +176,17 @@ enum SDKEnvironmentLogic {
   }
 
   /// The SHA-256 of what tells the app's SDKs apart, over the full lists before any
-  /// cap: the Swift modules and Objective-C class prefixes in the app's executable,
-  /// and the embedded frameworks and resource bundles on disk.
+  /// cap: the Swift modules and Objective-C class prefixes in the app's executable
+  /// and the embedded frameworks it links, and the embedded frameworks and
+  /// resource bundles on disk.
   ///
   /// It changes when an SDK is added or removed, or when an embedded framework's
   /// version changes. It doesn't change when the app only gains classes of its
-  /// own, which it does in most releases, or with which frameworks happen to be
-  /// loaded. Nothing else goes in: no app version or build, none of the build
-  /// settings, and no paths, since the Simulator moves the app on every install.
-  /// Each list is deduplicated and sorted by UTF-8 bytes, so the hash doesn't
-  /// depend on the order things were found in.
+  /// own, which it does in most releases, or with which frameworks the app happens
+  /// to have loaded itself. Nothing else goes in: no app version or build, none of
+  /// the build settings, and no paths, since the Simulator moves the app on every
+  /// install. Each list is deduplicated and sorted by UTF-8 bytes, so the hash
+  /// doesn't depend on the order things were found in.
   static func sdkHash(
     modules: [String],
     objcClassPrefixes: [String],

@@ -7,7 +7,6 @@
 
 import Foundation
 import MachO
-import ObjectiveC
 
 /// Finds the third-party SDKs linked into the app's own code, from the names of
 /// the Objective-C runtime classes in it.
@@ -20,18 +19,19 @@ import ObjectiveC
 /// conflict with Superwall. Apple's Objective-C classes live outside the app, so
 /// they're never in the images that are read.
 enum LinkedCodeLogic {
-  /// The class names in the app's images, by where they were found.
+  /// The class names in the app's images, by when the images were loaded.
   struct AppClassNames: Equatable {
-    /// From the app's executable and, in a debug build, the `<App>.debug.dylib`
-    /// that holds the app's code. They're loaded before the app runs, so a build
+    /// From the images that are loaded before the app runs: its executable, in a
+    /// debug build the `<App>.debug.dylib` that holds the app's code, and the
+    /// embedded frameworks they link, directly or through each other. A build
     /// gives the same names every time.
-    var executable: [String] = []
-    /// From the embedded frameworks and other images that were loaded when the
-    /// names were read. One the app loads later on isn't in it.
-    var embedded: [String] = []
+    var linkedAtLaunch: [String] = []
+    /// From the embedded frameworks the app loaded itself before the names were
+    /// read. One it loads later on isn't in it.
+    var loadedLater: [String] = []
 
     var all: [String] {
-      return executable + embedded
+      return linkedAtLaunch + loadedLater
     }
   }
 
@@ -45,76 +45,6 @@ enum LinkedCodeLogic {
   /// What the mangling uses for the standard library and imported C and
   /// Objective-C types.
   private static let runtimeModules: Set<String> = ["Swift", "__C"]
-
-  // MARK: - Class names
-
-  /// The runtime names of the classes in the images inside `bundleURL`.
-  ///
-  /// That's the main executable, in a debug build the `<App>.debug.dylib` that holds
-  /// the app's code, and the embedded frameworks, which can hold SDKs too: CocoaPods
-  /// builds each pod as one, and an app split into its own frameworks can link SDKs
-  /// into them. See ``isThirdPartyImage(atRelativePath:)`` for what's skipped.
-  ///
-  /// `objc_copyClassNamesForImage` reads the names without realizing the classes,
-  /// unlike `objc_getClassList`. Swift classes that don't inherit from `NSObject`
-  /// aren't Objective-C runtime classes, so a module made only of those isn't seen.
-  static func appClassNames(bundleURL: URL) -> AppClassNames {
-    let bundlePrefixes = pathPrefixes(of: bundleURL)
-
-    var names = AppClassNames()
-    for index in 0..<_dyld_image_count() {
-      guard let imageName = _dyld_get_image_name(index) else {
-        continue
-      }
-      // Only a string compare per image: most images are in the shared cache,
-      // and resolving every path would touch the disk hundreds of times.
-      guard
-        let path = relativePath(of: String(cString: imageName), in: bundlePrefixes),
-        isThirdPartyImage(atRelativePath: path)
-      else {
-        continue
-      }
-      // Each call scans the loaded images for this one by path. That's about half
-      // a millisecond natively, but tens of milliseconds in the Simulator.
-      var count: UInt32 = 0
-      guard let classNames = objc_copyClassNamesForImage(imageName, &count) else {
-        continue
-      }
-      defer { free(classNames) }
-      let imageNames = (0..<Int(count)).map { String(cString: classNames[$0]) }
-      if isExecutableImage(atRelativePath: path) {
-        names.executable += imageNames
-      } else {
-        names.embedded += imageNames
-      }
-    }
-    return names
-  }
-
-  /// Whether the image at `path`, relative to the app bundle, is the app's
-  /// executable or the `<App>.debug.dylib` beside it: at the top of the bundle on
-  /// iOS, and in `Contents/MacOS` on a Mac.
-  static func isExecutableImage(atRelativePath path: String) -> Bool {
-    let components = path.split(separator: "/")
-    return components.count == 1
-      || (components.count == 3 && components.starts(with: ["Contents", "MacOS"]))
-  }
-
-  /// Whether to read the classes of the image at `path`, relative to the app bundle.
-  ///
-  /// Skips the Swift back-deployment `libswift*` dylibs Apple embeds, and
-  /// SuperwallKit's own frameworks when they're embedded.
-  static func isThirdPartyImage(atRelativePath path: String) -> Bool {
-    let components = path.split(separator: "/")
-    if let file = components.last,
-      file.hasPrefix("libswift") {
-      return false
-    }
-    return !components.contains { component in
-      component.hasSuffix(".framework")
-        && superwallModules.contains(String(component.dropLast(".framework".count)))
-    }
-  }
 
   /// The modules of Apple's frameworks and Swift libraries loaded in the process.
   static func loadedSystemModules() -> Set<String> {
@@ -151,21 +81,6 @@ enum LinkedCodeLogic {
       return module == "Core" ? "Swift" : module
     }
     return nil
-  }
-
-  /// The bundle's path, and the same path with and without `/private`, since dyld
-  /// and `Bundle` can disagree on it.
-  private static func pathPrefixes(of url: URL) -> [String] {
-    let path = url.path
-    let resolved = url.resolvingSymlinksInPath().path
-    return Array(Set([path, resolved, "/private" + resolved])).map { $0 + "/" }
-  }
-
-  private static func relativePath(of path: String, in prefixes: [String]) -> String? {
-    guard let prefix = prefixes.first(where: { path.hasPrefix($0) }) else {
-      return nil
-    }
-    return String(path.dropFirst(prefix.count))
   }
 
   // MARK: - Modules and Objective-C classes

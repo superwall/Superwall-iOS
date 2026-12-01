@@ -333,13 +333,39 @@ struct SDKEnvironmentTests {
     #expect(nextRelease.objcClassNames.count == 4)
   }
 
-  // An app can load an embedded framework later on, so whether its classes are
-  // there on app open depends on how the app was opened.
-  @Test func sdkHash_ignoresWhichEmbeddedFrameworksAreLoaded() {
+  // An app split into its own frameworks links its SDKs into those, so its
+  // executable alone never shows them.
+  @Test func sdkHash_changesWhenAnSDKIsLinkedIntoAnEmbeddedFramework() {
+    func hash(featureClasses: [String]) -> String {
+      let images = [
+        LinkedCodeLogic.LoadedImage(
+          relativePath: "MyApp",
+          classNames: ["MyApp.AppDelegate"],
+          linkedLibraries: ["@rpath/Features.framework/Features"]
+        ),
+        LinkedCodeLogic.LoadedImage(
+          relativePath: "Frameworks/Features.framework/Features",
+          classNames: ["Features.HomeModel", "XYZHomeViewController"] + featureClasses
+        )
+      ]
+      var appSources = sources(info: ["CFBundleExecutable": "MyApp"])
+      appSources.classNames = { LinkedCodeLogic.classNames(in: images) }
+      return SDKEnvironmentLogic.scan(from: appSources).sdkHash
+    }
+    let original = hash(featureClasses: [])
+
+    #expect(hash(featureClasses: ["Mixpanel.MixpanelInstance"]) != original)
+    #expect(hash(featureClasses: ["GADBannerView"]) != original)
+    #expect(hash(featureClasses: ["Features.SettingsModel", "XYZSettingsViewController"]) == original)
+  }
+
+  // An app can load an embedded framework itself later on, so whether its
+  // classes are there on app open depends on how the app was opened.
+  @Test func sdkHash_ignoresWhichEmbeddedFrameworksTheAppHasLoaded() {
     let classNames = ["Mixpanel.MixpanelInstance", "FIRApp"]
     let notLoaded = SDKEnvironmentLogic.scan(from: sources(classNames: classNames))
     let loaded = SDKEnvironmentLogic.scan(
-      from: sources(classNames: classNames, embeddedClassNames: ["Checkout.Session", "CKOCardView"])
+      from: sources(classNames: classNames, laterLoadedClassNames: ["Checkout.Session", "CKOCardView"])
     )
     var loadedSystemFramework = sources(classNames: classNames + ["Charts.Renderer"])
     loadedSystemFramework.systemModules = { ["Charts"] }
@@ -542,7 +568,7 @@ struct SDKEnvironmentTests {
     var sources = sources()
     sources.classNames = {
       lookups.increment()
-      return LinkedCodeLogic.AppClassNames(executable: ["RevenueCat.PurchasesOrchestrator"])
+      return LinkedCodeLogic.AppClassNames(linkedAtLaunch: ["RevenueCat.PurchasesOrchestrator"])
     }
     let collector = SDKEnvironmentCollector(sources: sources)
 
@@ -669,13 +695,15 @@ struct SDKEnvironmentTests {
     frameworks: URL? = nil,
     info: [String: Any] = [:],
     classNames: [String] = [],
-    embeddedClassNames: [String] = []
+    laterLoadedClassNames: [String] = []
   ) -> SDKEnvironmentSources {
     return SDKEnvironmentSources(
       frameworksDirectory: frameworks,
       resourcesDirectory: nil,
       infoDictionary: info,
-      classNames: { LinkedCodeLogic.AppClassNames(executable: classNames, embedded: embeddedClassNames) },
+      classNames: {
+        LinkedCodeLogic.AppClassNames(linkedAtLaunch: classNames, loadedLater: laterLoadedClassNames)
+      },
       systemModules: { [] }
     )
   }

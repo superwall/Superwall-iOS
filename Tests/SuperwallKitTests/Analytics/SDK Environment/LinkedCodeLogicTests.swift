@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MachO
 import Testing
 @testable import SuperwallKit
 
@@ -164,8 +165,8 @@ struct LinkedCodeLogicTests {
 
     let names = LinkedCodeLogic.appClassNames(bundleURL: testBundle)
 
-    #expect(names.executable.contains("SuperwallKitTests.AppSessionManagerTests"))
-    #expect(!names.embedded.contains("SuperwallKitTests.AppSessionManagerTests"))
+    #expect(names.linkedAtLaunch.contains("SuperwallKitTests.AppSessionManagerTests"))
+    #expect(!names.loadedLater.contains("SuperwallKitTests.AppSessionManagerTests"))
   }
 
   @Test func appClassNames_readImagesNestedInTheBundle() {
@@ -174,8 +175,114 @@ struct LinkedCodeLogicTests {
     // The test bundle sits inside its parent like an embedded framework.
     let names = LinkedCodeLogic.appClassNames(bundleURL: testBundle.deletingLastPathComponent())
 
-    #expect(names.embedded.contains("SuperwallKitTests.AppSessionManagerTests"))
-    #expect(!names.executable.contains("SuperwallKitTests.AppSessionManagerTests"))
+    #expect(names.loadedLater.contains("SuperwallKitTests.AppSessionManagerTests"))
+    #expect(!names.linkedAtLaunch.contains("SuperwallKitTests.AppSessionManagerTests"))
+  }
+
+  // An app split into its own frameworks links its SDKs into those.
+  @Test func classNames_countFrameworksTheExecutableLinksAsLinkedAtLaunch() {
+    let images = [
+      LinkedCodeLogic.LoadedImage(
+        relativePath: "MyApp",
+        classNames: ["MyApp.AppDelegate"],
+        linkedLibraries: ["@rpath/MyApp.debug.dylib"]
+      ),
+      LinkedCodeLogic.LoadedImage(
+        relativePath: "MyApp.debug.dylib",
+        classNames: ["MyApp.HomeModel"],
+        linkedLibraries: ["@rpath/Features.framework/Features", "@rpath/NotEmbedded.framework/NotEmbedded"]
+      ),
+      LinkedCodeLogic.LoadedImage(
+        relativePath: "Frameworks/Features.framework/Features",
+        classNames: ["Mixpanel.MixpanelInstance"],
+        // Links the executable's dylib back, which mustn't go round forever.
+        linkedLibraries: ["@rpath/Core.framework/Core", "@rpath/MyApp.debug.dylib"]
+      ),
+      LinkedCodeLogic.LoadedImage(
+        relativePath: "Frameworks/Core.framework/Core",
+        classNames: ["FIRApp"]
+      ),
+      LinkedCodeLogic.LoadedImage(
+        relativePath: "Frameworks/Plugin.framework/Plugin",
+        classNames: ["Checkout.Session"],
+        linkedLibraries: ["@rpath/PluginSupport.framework/PluginSupport"]
+      ),
+      LinkedCodeLogic.LoadedImage(
+        relativePath: "Frameworks/PluginSupport.framework/PluginSupport",
+        classNames: ["CKOCardView"]
+      )
+    ]
+
+    let names = LinkedCodeLogic.classNames(in: images)
+
+    #expect(
+      Set(names.linkedAtLaunch) == ["MyApp.AppDelegate", "MyApp.HomeModel", "Mixpanel.MixpanelInstance", "FIRApp"]
+    )
+    // Nothing the executable links leads to these, so the app loaded them itself.
+    #expect(Set(names.loadedLater) == ["Checkout.Session", "CKOCardView"])
+  }
+
+  @Test(arguments: [
+    ("Frameworks/Mixpanel.framework/Mixpanel", "Mixpanel.framework/Mixpanel"),
+    ("@rpath/Mixpanel.framework/Mixpanel", "Mixpanel.framework/Mixpanel"),
+    ("@executable_path/Frameworks/Mixpanel.framework/Mixpanel", "Mixpanel.framework/Mixpanel"),
+    ("@loader_path/../Mixpanel.framework/Mixpanel", "Mixpanel.framework/Mixpanel"),
+    ("Contents/Frameworks/Mixpanel.framework/Versions/A/Mixpanel", "Mixpanel.framework/Mixpanel"),
+    ("@rpath/Mixpanel.framework/Versions/A/Mixpanel", "Mixpanel.framework/Mixpanel"),
+    ("Frameworks/libFeatures.dylib", "libFeatures.dylib"),
+    ("@rpath/libFeatures.dylib", "libFeatures.dylib"),
+    ("MyApp.debug.dylib", "MyApp.debug.dylib")
+  ])
+  func imageKey_matchesAnImagesPathToItsInstallName(path: String, key: String) {
+    #expect(LinkedCodeLogic.imageKey(ofPath: path) == key)
+  }
+
+  @Test func linkedLibraries_readTheLibrariesALoadedImageLinks() throws {
+    let testBinary = try #require(Bundle(for: AppSessionManagerTests.self).executableURL).lastPathComponent
+    let index = try #require(
+      (0..<_dyld_image_count()).first { index in
+        _dyld_get_image_name(index).map { String(cString: $0).hasSuffix("/" + testBinary) } == true
+      }
+    )
+
+    let libraries = LinkedCodeLogic.linkedLibraries(ofImageAt: index)
+
+    // This file imports Testing, so the test bundle links it.
+    #expect(libraries.map(LinkedCodeLogic.imageKey).contains("Testing.framework/Testing"))
+    // The system's libraries are left out.
+    #expect(libraries.allSatisfy { $0.hasPrefix("@") })
+  }
+
+  @Test(arguments: [
+    (UInt32(0xc), "@rpath/Mixpanel.framework/Mixpanel"),
+    (UInt32(0x8000_0018), "@rpath/Weak.framework/Weak"),
+    (UInt32(0x8000_001f), "@rpath/Reexported.framework/Reexported"),
+    (UInt32(0x8000_0023), "@rpath/Upward.framework/Upward")
+  ])
+  func linkedLibrary_readsTheNameFromALinkingLoadCommand(command: UInt32, name: String) {
+    let bytes = dylibCommand(command, name: name)
+
+    #expect(bytes.withUnsafeBytes(LinkedCodeLogic.linkedLibrary(inLoadCommand:)) == name)
+  }
+
+  @Test func linkedLibrary_isNilForOtherLoadCommands() {
+    // `LC_ID_DYLIB` has the same layout, and names the image itself.
+    let ownName = dylibCommand(0xd, name: "@rpath/Mixpanel.framework/Mixpanel")
+    // `LC_LAZY_LOAD_DYLIB` is only loaded when it's first used.
+    let lazy = dylibCommand(0x20, name: "@rpath/Lazy.framework/Lazy")
+    let tooShort = Array(dylibCommand(0xc, name: "").prefix(8))
+
+    #expect(ownName.withUnsafeBytes(LinkedCodeLogic.linkedLibrary(inLoadCommand:)) == nil)
+    #expect(lazy.withUnsafeBytes(LinkedCodeLogic.linkedLibrary(inLoadCommand:)) == nil)
+    #expect(tooShort.withUnsafeBytes(LinkedCodeLogic.linkedLibrary(inLoadCommand:)) == nil)
+  }
+
+  @Test func linkedLibrary_neverReadsPastTheCommand() {
+    let unterminated = dylibCommand(0xc, name: "@rpath/A.framework/A", terminated: false)
+    let nameOutside = dylibCommand(0xc, name: "@rpath/A.framework/A", nameOffset: 4096)
+
+    #expect(unterminated.withUnsafeBytes(LinkedCodeLogic.linkedLibrary(inLoadCommand:)) == "@rpath/A.framework/A")
+    #expect(nameOutside.withUnsafeBytes(LinkedCodeLogic.linkedLibrary(inLoadCommand:)) == nil)
   }
 
   @Test(arguments: [
@@ -232,5 +339,20 @@ struct LinkedCodeLogicTests {
 
     #expect(modules == ["Brand_A", "Storefront", "App"])
     #expect(LinkedCodeLogic.mainModuleNames(infoDictionary: [:]).isEmpty)
+  }
+
+  /// The bytes of a `dylib_command`: the command, its size, where the name starts,
+  /// a timestamp and two versions, then the name.
+  private func dylibCommand(
+    _ command: UInt32,
+    name: String,
+    nameOffset: UInt32 = 24,
+    terminated: Bool = true
+  ) -> [UInt8] {
+    let nameBytes = Array(name.utf8) + (terminated ? [0] : [])
+    let fields: [UInt32] = [command, UInt32(24 + nameBytes.count), nameOffset, 0, 0, 0]
+    return fields.flatMap { field in
+      withUnsafeBytes(of: field.littleEndian) { Array($0) }
+    } + nameBytes
   }
 }
