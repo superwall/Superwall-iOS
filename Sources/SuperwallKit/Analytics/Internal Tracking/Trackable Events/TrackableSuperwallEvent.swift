@@ -207,6 +207,7 @@ enum InternalSuperwallEvent {
     /// Types a query value: `true`/`false` in any case, then a whole number, then a plain
     /// decimal number, else the string. Hex (`0x10`), `inf` and `nan` stay strings: JSON
     /// can't hold the last two, and none look like numbers to the person writing the link.
+    /// A whole number with too many digits to hold exactly, such as a long id, stays a string too.
     static func typedQueryValue(_ value: String) -> Any {
       let lowerCaseValue = value.lowercased()
       if lowerCaseValue == "true" {
@@ -215,6 +216,12 @@ enum InternalSuperwallEvent {
         return false
       } else if let int = Int(value) {
         return int
+      } else if value.range(of: #"^[+-]?[0-9]+$"#, options: .regularExpression) != nil {
+        // Too long for an `Int`, which is 32 bits on some Apple Watches.
+        if let int = Int64(value) {
+          return int
+        }
+        return value
       } else if
         value.range(of: #"^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil,
         let double = Double(value),

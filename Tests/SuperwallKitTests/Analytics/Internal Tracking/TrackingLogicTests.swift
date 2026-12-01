@@ -606,6 +606,42 @@ struct TrackingLogicTests {
     #expect((try? JSONEncoder().encode(EventsRequest(events: [data.jsonData]))) != nil)
   }
 
+  @Test func processParameters_keepsArrayPositionsWhenANumberIsNonFinite() async throws {
+    let event = UserInitiatedPlacement.Track(
+      rawName: "evt",
+      canImplicitlyTriggerPaywall: false,
+      audienceFilterParams: [
+        "location": [
+          "coords": [Double.nan, 51.5, CGFloat.infinity, 3] as [Any],
+          "rows": [[1, Double.infinity], [2.5]] as [[Any]]
+        ] as [String: Any]
+      ],
+      isFeatureGatable: false
+    )
+
+    let parameters = await TrackingLogic.processParameters(fromTrackableEvent: event, appSessionId: "s")
+
+    let location = try #require(parameters.audienceFilterParams["location"] as? [String: Any])
+    let coords = try #require(location["coords"] as? [Any])
+    #expect(coords.count == 4)
+    #expect(coords[0] is NSNull)
+    #expect(coords[1] as? Double == 51.5)
+    #expect(coords[2] is NSNull)
+    #expect(coords[3] as? Int == 3)
+    let rows = try #require(location["rows"] as? [[Any]])
+    #expect(rows[0][0] as? Int == 1)
+    #expect(rows[0][1] is NSNull)
+    #expect(rows[1][0] as? Double == 2.5)
+
+    var data = PlacementData(name: "evt", parameters: JSON(parameters.audienceFilterParams), createdAt: Date())
+    data.id = "id"
+    let body = try JSONEncoder().encode(EventsRequest(events: [data.jsonData]))
+    let sent = try JSON(data: body)["events"][0]["parameters"]["location"]["coords"].arrayObject
+    #expect(sent?.count == 4)
+    #expect(sent?[0] is NSNull)
+    #expect(sent?[1] as? Double == 51.5)
+  }
+
   @Test func eventsEndpoint_dropsOnlyTheEventThatCantBeEncoded() throws {
     let good = JSON(["event_id": "good", "parameters": ["k": 1]])
     let bad = JSON(["event_id": "bad", "parameters": ["k": Double.nan]])
@@ -669,5 +705,16 @@ struct TrackingLogicTests {
     #expect(params["c"] as? Bool == false)
     #expect(params["e"] == nil)
     #expect(params[""] == nil)
+  }
+
+  @Test func deepLink_keepsAWholeNumberThatIsTooLongAsAString() {
+    let url = URL(string: "myapp://h/p?max=9223372036854775807&over=9223372036854775808&id=12345678901234567890&neg=-99999999999999999999&dec=12345678901234567890.5")!
+    let params = InternalSuperwallEvent.DeepLink(url: url).audienceFilterParams
+
+    #expect(params["max"] as? Int == Int.max)
+    #expect(params["over"] as? String == "9223372036854775808")
+    #expect(params["id"] as? String == "12345678901234567890")
+    #expect(params["neg"] as? String == "-99999999999999999999")
+    #expect(params["dec"] as? Double == 12_345_678_901_234_567_890.5)
   }
 }
