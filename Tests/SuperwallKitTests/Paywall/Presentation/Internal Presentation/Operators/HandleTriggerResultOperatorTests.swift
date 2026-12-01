@@ -244,16 +244,26 @@ final class HandleTriggerResultOperatorTests {
     }
   }
 
-  /// Records the `trigger_fire` results tracked while a check runs.
+  /// Records the `trigger_fire` results tracked for one placement while a check runs.
   private final class TriggerFireCapture: SuperwallDelegate {
+    private let placementName: String
     private let lock = NSLock()
     private var _results: [String] = []
     var results: [String] {
       lock.lock(); defer { lock.unlock() }
       return _results
     }
+
+    init(placementName: String) {
+      self.placementName = placementName
+    }
+
     func handleSuperwallEvent(withInfo eventInfo: SuperwallEventInfo) {
-      guard case let .triggerFire(_, result) = eventInfo.event else {
+      guard case let .triggerFire(placementName, result) = eventInfo.event else {
+        return
+      }
+      // Other suites track trigger fires through the same shared instance.
+      if placementName != self.placementName {
         return
       }
       let name: String
@@ -270,30 +280,31 @@ final class HandleTriggerResultOperatorTests {
     for type: PresentationRequestType,
     result: InternalTriggerResult
   ) async -> [String] {
-    let capture = TriggerFireCapture()
+    let placementName = "trigger_fire_check_\(UUID().uuidString)"
+    let capture = TriggerFireCapture(placementName: placementName)
+    let previousDelegate = Superwall.shared.delegate
     Superwall.shared.delegate = capture
-    defer { Superwall.shared.delegate = nil }
+    defer { Superwall.shared.delegate = previousDelegate }
 
-    let placement = PlacementData(name: "a_placement", parameters: [:], createdAt: Date())
+    let placement = PlacementData(name: placementName, parameters: [:], createdAt: Date())
     let request = Superwall.shared.dependencyContainer.makePresentationRequest(
       .explicitTrigger(placement),
       isDebuggerLaunched: false,
       isPaywallPresented: false,
       type: type
     )
+    // Tracking awaits the delegate call, so the fire has arrived once this returns.
     _ = try? await Superwall.shared.getExperiment(
       request: request,
       audienceOutcome: AudienceFilterEvaluationOutcome(triggerResult: result),
       debugInfo: [:],
       storage: StorageMock()
     )
-    // Tracking hands the event to the delegate asynchronously.
-    try? await Task.sleep(nanoseconds: 300_000_000)
     return capture.results
   }
 
   /// `getPresentationResult` is a query: it doesn't track `trigger_fire` for a holdout or no
-  /// match, just as it doesn't for a paywall, which matches Android.
+  /// match, just as it doesn't for a paywall.
   @Test func getExperiment_getPresentationResult_doesNotTrackTriggerFire() async {
     let holdout: InternalTriggerResult = .holdout(
       .init(id: "abc", groupId: "", variant: .init(id: "", type: .holdout, paywallId: ""))
