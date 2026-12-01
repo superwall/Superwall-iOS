@@ -46,7 +46,7 @@ let package = Package(
     .testTarget(
       name: "SuperwallKitTests",
       dependencies: ["SuperwallKit"],
-      // Golden vectors shared with the Android SDK, read from the source tree.
+      // Shared user id test vectors, read from the source tree.
       exclude: ["Identity/Resources"]
     )
   ],

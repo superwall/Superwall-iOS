@@ -1024,9 +1024,8 @@ class DeviceHelper {
     return newVersion
   }
 
-  /// The number padded to three digits, or `000` if it isn't one. `%03ld`
-  /// rather than `%03d`, which took only the low 32 bits of the number and
-  /// turned `2147483648` into `-2147483648`.
+  /// The number padded to at least three digits, or `000` if it isn't one.
+  /// Numbers of any size that fit in an `Int` are kept whole.
   private static func paddedVersionNumber(_ component: Substring) -> String {
     return String(format: "%03ld", Int(component) ?? 0)
   }

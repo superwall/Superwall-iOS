@@ -62,8 +62,8 @@ struct DeviceHelperTests {
     #expect(paddedVersion == "003.010.001")
   }
 
-  /// The same cases as Android's `PaddedVersionTest`.
-  @Test func makePaddedVersion_matchesAndroid() {
+  /// Cases shared with the other Superwall SDKs, which must pad versions the same way.
+  @Test func makePaddedVersion_matchesSharedCases() {
     let cases: [String: String] = [
       "1.2.3": "001.002.003",
       "1.2.3-beta.4": "001.002.003-beta.004",

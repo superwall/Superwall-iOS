@@ -261,11 +261,14 @@ struct UserIdSeedTests {
     #expect(options.enableUserIdSeed)
   }
 
-  /// Golden vectors shared with the Android SDK, which must give the same
-  /// `appUserId` and seed for an id, so a user who signs in on both platforms
-  /// lands in the same buckets. Regenerate both copies together.
+  /// Test vectors shared with the other Superwall SDKs, which must give the
+  /// same `appUserId` and seed for an id, so a user who signs in on more than
+  /// one platform lands in the same buckets. Regenerate every copy together.
+  /// Read from the test bundle when the Xcode project copied them there, so
+  /// they load on a device too, and otherwise from the source tree.
   private static func goldenVectors(_ name: String) throws -> [[String: Any]] {
-    let url = URL(fileURLWithPath: #filePath)
+    let bundled = Bundle(for: VectorsBundleToken.self).url(forResource: name, withExtension: nil)
+    let url = bundled ?? URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .appendingPathComponent("Resources")
       .appendingPathComponent(name)
@@ -274,7 +277,7 @@ struct UserIdSeedTests {
   }
 
   @Test
-  func seedsMatchTheVectorsSharedWithAndroid() throws {
+  func seedsMatchTheSharedVectors() throws {
     let vectors = try Self.goldenVectors("user_id_seed_vectors.json")
     #expect(vectors.count > 500)
     for vector in vectors {
@@ -285,7 +288,7 @@ struct UserIdSeedTests {
   }
 
   @Test
-  func sanitizedIdsMatchTheVectorsSharedWithAndroid() throws {
+  func sanitizedIdsMatchTheSharedVectors() throws {
     let vectors = try Self.goldenVectors("user_id_sanitize_vectors.json")
     for vector in vectors {
       let input = try #require(vector["input"] as? String)
@@ -294,3 +297,5 @@ struct UserIdSeedTests {
     }
   }
 }
+
+private final class VectorsBundleToken {}
