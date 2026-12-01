@@ -799,6 +799,48 @@ struct ConfigLogicTests {
     #expect(response == nil)
   }
 
+  @Test func getStaticPaywall_scriptLocaleLanguageContainedInConfig() {
+    let paywallId = "abc"
+    let config: Config = .stub()
+      .setting(\.locales, to: ["sr"])
+      .setting(
+        \.paywalls,
+        to: [
+          .stub(),
+          .stub()
+            .setting(\.identifier, to: paywallId),
+        ])
+
+    let response = ConfigLogic.getStaticPaywall(
+      withId: paywallId,
+      config: config,
+      deviceLocale: "sr-Latn_RS"
+    )
+
+    #expect(response == nil)
+  }
+
+  @Test func getStaticPaywall_scriptLocaleLanguageNotContainedInConfig() {
+    let paywallId = "abc"
+    let config: Config = .stub()
+      .setting(\.locales, to: ["de"])
+      .setting(
+        \.paywalls,
+        to: [
+          .stub(),
+          .stub()
+            .setting(\.identifier, to: paywallId),
+        ])
+
+    let response = ConfigLogic.getStaticPaywall(
+      withId: paywallId,
+      config: config,
+      deviceLocale: "sr-Latn_RS"
+    )
+
+    #expect(response == config.paywalls[1])
+  }
+
   // MARK: - getAllActiveTreatmentPaywallIds
   @Test func getAllActiveTreatmentPaywallIds_onlyConfirmedAssignments_treatment_alwaysPreload() async
   {

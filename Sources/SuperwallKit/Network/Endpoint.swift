@@ -215,7 +215,7 @@ extension Endpoint where
           value: locale
         )
         queryItems.append(localeQuery)
-      } else if let shortLocale = Self.shortLocale(of: locale, in: config.locales) {
+      } else if let shortLocale = ConfigLogic.shortLocale(of: locale, in: config.locales) {
         let localeQuery = URLQueryItem(
           name: "locale",
           value: shortLocale
@@ -233,27 +233,6 @@ extension Endpoint where
       ),
       method: .get
     )
-  }
-}
-
-extension Endpoint {
-  /// The listed locale a paywall request falls back to when `locale` itself
-  /// isn't listed: its part before the first `_` (`sr-Latn` for `sr-Latn_RS`),
-  /// else, for a locale with a script, the language before the `-` (`sr`).
-  /// `split` drops empty parts, so a locale of "" or "_" has none.
-  static func shortLocale(of locale: String, in locales: Set<String>) -> String? {
-    guard let short = locale.split(separator: "_").first.map(String.init) else {
-      return nil
-    }
-    if locales.contains(short) {
-      return short
-    }
-    if let language = short.split(separator: "-").first.map(String.init),
-      language != short,
-      locales.contains(language) {
-      return language
-    }
-    return nil
   }
 }
 
