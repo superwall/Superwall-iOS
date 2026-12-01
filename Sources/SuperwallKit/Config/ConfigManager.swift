@@ -249,8 +249,10 @@ class ConfigManager {
     guard didClaimFetch else {
       return false
     }
+    // One attempt, without the retries of the launch fetch: `register` waits
+    // for this fetch, and each later call can start another.
     configTaskCoordinator.enqueue { [weak self] in
-      await self?.performFetchConfiguration()
+      await self?.performFetchConfiguration(maxRetry: 0)
     }
     return true
   }
@@ -264,7 +266,10 @@ class ConfigManager {
   }
 
   /// Runs on `configTaskCoordinator`. See ``fetchConfiguration()``.
-  private func performFetchConfiguration() async {
+  ///
+  /// - Parameter maxRetry: How many times a failed request is retried, or `nil`
+  ///   for `SuperwallOptions.maxConfigRetryCount`.
+  private func performFetchConfiguration(maxRetry: Int? = nil) async {
     do {
       let startAt = Date()
 
@@ -278,6 +283,7 @@ class ConfigManager {
       let fetchResult = try await fetchConfig(
         cachedConfig: cachedConfig,
         shouldFetchAsync: shouldFetchAsync,
+        maxRetry: maxRetry,
         startAt: startAt
       )
       let config = fetchResult.config
@@ -390,6 +396,7 @@ class ConfigManager {
   private func fetchConfig(
     cachedConfig: Config?,
     shouldFetchAsync: Bool,
+    maxRetry: Int?,
     startAt: Date
   ) async throws -> ConfigFetchResult {
     if shouldFetchAsync {
@@ -430,7 +437,7 @@ class ConfigManager {
           )
         }
       } else {
-        let config = try await network.getConfig { [weak self] attempt in
+        let config = try await network.getConfig(maxRetry: maxRetry) { [weak self] attempt in
           self?.store.update(ConfigUpdate.retrying(attempt: attempt))
         }
         return ConfigFetchResult(

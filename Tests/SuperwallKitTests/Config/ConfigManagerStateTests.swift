@@ -247,6 +247,24 @@ struct ConfigManagerStoreTests {
 
   @available(iOS 16.0, macOS 13.0, watchOS 9.0, *)
   @Test(
+    "A fetch after a failure makes one attempt, so a caller waiting on it isn't held up by retries",
+    .timeLimit(.minutes(1))
+  )
+  func recoveryFetchMakesOneAttempt() async {
+    let (configManager, network, container) = makeConfigManager()
+    defer { withExtendedLifetime(container) {} }
+    network.configReturnValue = .failure(TestError("offline"))
+    configManager.store.update(ConfigUpdate.failed(TestError("offline")))
+
+    #expect(configManager.fetchConfigurationIfFailed())
+    await #expect(throws: TestError.self) {
+      _ = try await configManager.configOrThrow()
+    }
+    #expect(network.getConfigMaxRetries == [0])
+  }
+
+  @available(iOS 16.0, macOS 13.0, watchOS 9.0, *)
+  @Test(
     "A recovery fetch isn't failed by the earlier failure still being delivered",
     .timeLimit(.minutes(1))
   )
