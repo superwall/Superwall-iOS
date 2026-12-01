@@ -6,6 +6,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ### Enhancements
 
+- Sends Superwall the list of third-party SDKs your app includes, on app open when that list has changed since it was last sent, so the dashboard can suggest integrations for SDKs you already use and support can spot conflicts with other SDKs. It covers the Swift modules and Objective-C classes linked into your app and its embedded frameworks and resource bundles, without Apple's frameworks or your app's main module, and sends their names only as hashes. It describes your app's build, not your users, isn't passed to `SuperwallDelegate`, and isn't sent when `eventTrackingBehavior` is `.none`.
 - `SuperwallOptions.logging.level` now defaults to `.warn`, as its documentation and the Android SDK say. It was `.info`, so apps printed the SDK's informational logs unless they changed it. Set it to `.info` to keep them.
 
 ### Fixes
@@ -13,6 +14,8 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes the SDK staying without a configuration until the app restarted when it couldn't fetch one at launch, such as during a brief outage or while offline. The configuration is now fetched again when the app becomes active and when you call `register`, which waits for it, as on Android.
 - Fixes a crash when requesting a paywall with `SuperwallOptions.localeIdentifier` set to an empty string, or any locale made only of underscores, that isn't one of the paywall's locales. An empty `localeIdentifier` now means the device's locale.
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
+- Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
+- Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
 
 ## 4.19.2
 

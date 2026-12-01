@@ -34,6 +34,22 @@ struct NetworkTests {
     }
   }
 
+  // MARK: - Events
+  @Test func sendEvents_sendsNothingWhenNoEventCanBeEncoded() async {
+    let dependencyContainer = DependencyContainer()
+    let urlSession = CustomURLSessionMock(factory: dependencyContainer)
+    let network = Network(
+      urlSession: urlSession,
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    let bad = JSON(["event_id": "bad", "parameters": ["k": Double.nan]])
+
+    await network.sendEvents(events: EventsRequest(events: [bad]))
+
+    #expect(!urlSession.didRequest)
+  }
+
   // MARK: - Config
   @Test func config_inBackground() async {
     let dependencyContainer = DependencyContainer()
