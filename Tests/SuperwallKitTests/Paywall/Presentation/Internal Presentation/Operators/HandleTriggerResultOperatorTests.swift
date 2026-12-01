@@ -321,4 +321,39 @@ final class HandleTriggerResultOperatorTests {
     #expect(await triggerFires(for: .presentation, result: holdout) == ["holdout"])
     #expect(await triggerFires(for: .handleImplicitTrigger, result: .noAudienceMatch([])) == ["no_rule_match"])
   }
+
+  private func savedOccurrences(for type: PresentationRequestType) async -> [TriggerAudienceOccurrence] {
+    let coreDataManager = CoreDataManagerFakeDataMock()
+    let request = Superwall.shared.dependencyContainer.makePresentationRequest(
+      .explicitTrigger(PlacementData(name: "occurrence_check", parameters: [:], createdAt: Date())),
+      isDebuggerLaunched: false,
+      isPaywallPresented: false,
+      type: type
+    )
+    var outcome = AudienceFilterEvaluationOutcome(
+      triggerResult: .holdout(
+        .init(id: "abc", groupId: "", variant: .init(id: "", type: .holdout, paywallId: ""))
+      )
+    )
+    outcome.unsavedOccurrence = .stub()
+    _ = try? await Superwall.shared.getExperiment(
+      request: request,
+      audienceOutcome: outcome,
+      debugInfo: [:],
+      storage: StorageMock(coreDataManager: coreDataManager)
+    )
+    return coreDataManager.savedOccurrences
+  }
+
+  /// Asking for the result doesn't use up a holdout audience's occurrence limit, so a later
+  /// `register` still matches it.
+  @Test func getExperiment_holdoutQueriesDoNotSaveOccurrence() async {
+    #expect(await savedOccurrences(for: .getPresentationResult).isEmpty)
+    #expect(await savedOccurrences(for: .paywallDeclineCheck).isEmpty)
+  }
+
+  @Test func getExperiment_holdoutPresentationsSaveOccurrence() async {
+    #expect(await savedOccurrences(for: .presentation) == [.stub()])
+    #expect(await savedOccurrences(for: .handleImplicitTrigger) == [.stub()])
+  }
 }

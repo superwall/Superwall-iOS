@@ -33,7 +33,9 @@ extension Superwall {
       return experiment
     case .holdout(let experiment):
       await attemptTriggerFire(request: request, audienceOutcome: audienceOutcome)
-      if let unsavedOccurrence = audienceOutcome.unsavedOccurrence {
+      // A check that only asks for the result doesn't use up the audience's limit.
+      if request.flags.type.shouldTrackTriggerFire,
+        let unsavedOccurrence = audienceOutcome.unsavedOccurrence {
         storage.coreDataManager.save(triggerAudienceOccurrence: unsavedOccurrence)
       }
       errorType = .holdout(experiment)
