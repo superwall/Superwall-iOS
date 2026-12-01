@@ -6,12 +6,15 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ### Enhancements
 
+- Sends Superwall the list of third-party SDKs your app includes, on app open when that list has changed since it was last sent, so the dashboard can suggest integrations for SDKs you already use and support can spot conflicts with other SDKs. It covers the Swift modules and Objective-C classes linked into your app and its embedded frameworks and resource bundles, without Apple's frameworks or your app's main module, and sends their names only as hashes. It describes your app's build, not your users, isn't passed to `SuperwallDelegate`, and isn't sent when `eventTrackingBehavior` is `.none`.
 - `localizedPeriod` and `periodAlt` now spell the period out in full (`1 month`, `2 weeks`, `1 year`) instead of abbreviating it (`1 mth`, `2 wks`, `1 yr`), matching Android.
 - Product variables now include `productIdentifier`, as on Android, so a paywall shared with Android reads it on iOS too.
 
 ### Fixes
 
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
+- Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
+- Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
 - Fixes `trialPeriodDailyPrice` and `trialPeriodWeeklyPrice` for introductory offers measured in weeks or days being a cent off. A week now counts as exactly 7 days, as it already did for the product's own computed prices.
 - `period`, `periodly`, `periodDays`, `periodWeeks`, `periodMonths`, `periodYears` and `localizedPeriod` now describe the same period the computed prices use, so a 12-month product reads as `year`/`yearly` with 365 days instead of `month`/`monthly` with 360. `periodly` for a period in days now reads `daily` instead of `dayly`.
 - A custom or test mode product that isn't a subscription now shows `n/a` for `dailyPrice`, `weeklyPrice`, `monthlyPrice` and `yearlyPrice`, as App Store products do, instead of `$0.00`. A `period_count` of 0 shows `n/a` too, instead of `NaN`, and negative trial days count as no trial.

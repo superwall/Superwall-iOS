@@ -36,6 +36,7 @@ enum TrackingLogic {
 
     // Add a special property if it's a superwall placement
     let isSuperwallEvent = trackablePlacement is TrackableSuperwallEvent
+      || trackablePlacement is TrackablePrivateEvent
 
     var audienceFilterParams: [String: Any] = [
       "$is_standard_event": isSuperwallEvent,
@@ -140,13 +141,19 @@ enum TrackingLogic {
   }
 
   /// Makes optional variables non-optional. Removes `nil`, `NSArray`, `NSDictionary`, and anything that can't be `JSON`, `Date` or `URL`.
+  /// Also takes out NaN and infinite numbers, at any depth: JSON can't hold them, so one would stop the whole
+  /// batch of events it's sent with from being encoded.
   private static func clean(input: Any?) -> Any? {
     guard let input = input else {
       return nil
     }
     if input is NSArray {
       return nil
-    } else if input is NSDictionary {
+    }
+    guard let input = removingNonFiniteNumbers(from: input) else {
+      return nil
+    }
+    if input is NSDictionary {
       return input
     } else {
       let json = JSON(input)
@@ -164,9 +171,28 @@ enum TrackingLogic {
     }
   }
 
+  /// Returns the value without any NaN or infinite numbers, or `nil` if the value itself is one.
+  /// A nested dictionary loses the key. A nested array gets a null in the number's place, so the
+  /// values after it keep their positions.
+  static func removingNonFiniteNumbers(from value: Any) -> Any? {
+    if let number = value as? NSNumber {
+      // Covers every number type, such as `Float`, `CGFloat` and `Decimal`. Bools and Ints
+      // are always finite.
+      return number.doubleValue.isFinite ? value : nil
+    } else if let dictionary = value as? [String: Any] {
+      return dictionary.compactMapValues { removingNonFiniteNumbers(from: $0) }
+    } else if let dictionary = value as? [AnyHashable: Any] {
+      return dictionary.compactMapValues { removingNonFiniteNumbers(from: $0) }
+    } else if let array = value as? [Any] {
+      return array.map { removingNonFiniteNumbers(from: $0) ?? NSNull() }
+    }
+    return value
+  }
+
   /// Checks whether the user is registering a placement with the same name as a superwall event.
   static func checkNotSuperwallEvent(_ event: String) throws {
     let isSuperwallEvent = SuperwallEventObjc.allCases.contains { $0.description == event }
+      || PrivateSuperwallEvent.names.contains(event)
     guard isSuperwallEvent else {
       return
     }
