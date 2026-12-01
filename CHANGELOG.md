@@ -7,20 +7,20 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 ### Enhancements
 
 - Sends Superwall the list of third-party SDKs your app includes, on app open when that list has changed since it was last sent, so the dashboard can suggest integrations for SDKs you already use and support can spot conflicts with other SDKs. It covers the Swift modules and Objective-C classes linked into your app and its embedded frameworks and resource bundles, without Apple's frameworks or your app's main module, and sends their names only as hashes. It describes your app's build, not your users, isn't passed to `SuperwallDelegate`, and isn't sent when `eventTrackingBehavior` is `.none`.
-- `localizedPeriod` and `periodAlt` now spell the period out in full (`1 month`, `2 weeks`, `1 year`) instead of abbreviating it (`1 mth`, `2 wks`, `1 yr`), matching Android.
-- Product variables now include `productIdentifier`, as on Android, so a paywall shared with Android reads it on iOS too.
+- Spells out `localizedPeriod`, `periodAlt` and the period in purchase events in full, such as `1 month` instead of `1 mth`.
+- Adds `productIdentifier` to the product variables a paywall can use.
 
 ### Fixes
 
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 - Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
 - Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
-- Fixes `trialPeriodDailyPrice` and `trialPeriodWeeklyPrice` for introductory offers measured in weeks or days being a cent off. A week now counts as exactly 7 days, as it already did for the product's own computed prices.
-- `period`, `periodly`, `periodDays`, `periodWeeks`, `periodMonths`, `periodYears` and `localizedPeriod` now describe the same period the computed prices use, so a 12-month product reads as `year`/`yearly` with 365 days instead of `month`/`monthly` with 360. `periodly` for a period in days now reads `daily` instead of `dayly`.
-- A custom or test mode product that isn't a subscription now shows `n/a` for `dailyPrice`, `weeklyPrice`, `monthlyPrice` and `yearlyPrice`, as App Store products do, instead of `$0.00`. A `period_count` of 0 shows `n/a` too, instead of `NaN`, and negative trial days count as no trial.
+- Fixes the daily and weekly trial prices of introductory offers measured in weeks or days being a cent off.
+- Fixes a 12-month product's period variables reading as a month of 360 days instead of a year, and `periodly` reading `dayly` instead of `daily`, in paywalls and purchase events.
+- Fixes a custom or test mode product's daily, weekly, monthly and yearly prices showing `$0.00` or `NaN` instead of `n/a` when it isn't a subscription or has no period, and negative trial days counting as a trial.
 - Fixes a custom or test mode product's per-period trial prices rounding down a cent too far, such as a 7-day trial at $0.99 showing `$0.98` a week.
-- One malformed product from the products endpoint no longer loses every custom and test mode product, and a product missing `object`, `storefront`, `entitlements`, an entitlement's `type` or `period_count` now loads.
-- Custom and test mode product prices are now formatted for their storefront's country when it's sent as three letters (`DEU`), as the products endpoint sends it. They were always formatted as in the US.
+- Fixes one unreadable custom or test mode product losing all the others, and products with optional fields left out failing to load.
+- Fixes custom and test mode product prices always being formatted as in the US, instead of for their store's country.
 
 ## 4.19.2
 

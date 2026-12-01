@@ -203,7 +203,7 @@ extension SubscriptionPeriod {
 
 // MARK: - Template values
 // Shared by every product type, so App Store, Stripe and API products describe the same
-// (normalized) period the same way, and the same way as the Android SDK.
+// (normalized) period the same way.
 extension SubscriptionPeriod {
   /// `period`: "day", "week", "month", "2 months", "quarter", "6 months" or "year".
   var periodName: String {

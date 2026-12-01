@@ -86,8 +86,8 @@ extension SuperwallProduct {
     case storefront
   }
 
-  /// Decodes leniently, as Android does: `object`, `entitlements` and `storefront` fall back to
-  /// defaults when they're missing, instead of failing the product.
+  /// Decodes leniently: `object`, `entitlements` and `storefront` fall back to defaults when
+  /// they're missing, instead of failing the product.
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     object = try container.decodeIfPresent(String.self, forKey: .object) ?? "product"
@@ -116,7 +116,7 @@ extension SuperwallEntitlementRef {
     case type
   }
 
-  /// A missing `type` decodes as empty, as on Android, instead of failing the product.
+  /// A missing `type` decodes as empty instead of failing the product.
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     identifier = try container.decode(String.self, forKey: .identifier)
@@ -166,7 +166,7 @@ public struct SuperwallProductSubscription: Decodable, Sendable {
 }
 
 extension SuperwallProductSubscription {
-  /// A missing `period_count` means one period, as on Android.
+  /// A missing `period_count` means one period.
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     period = try container.decode(SuperwallSubscriptionPeriod.self, forKey: .period)

@@ -751,7 +751,7 @@ struct CustomProductTests {
   }
 }
 
-/// Golden vectors shared with the Android SDK's `ProductVariablesParityTest`.
+/// Expected values shared with the other Superwall SDKs.
 @Suite("Custom product variables parity")
 struct CustomProductVariablesParityTests {
   private func product(
@@ -798,7 +798,7 @@ struct CustomProductVariablesParityTests {
     #expect(product.hasFreeTrial == false)
   }
 
-  // products-11: 12 months reads as a year, as on Android.
+  // products-11: 12 months reads as a year.
   @Test
   func twelveMonthsIsAYear() throws {
     let attributes = try product(subscription: #"{"period":"month","period_count":12}"#).attributes
@@ -807,7 +807,7 @@ struct CustomProductVariablesParityTests {
     #expect(attributes["periodDays"] == "365")
   }
 
-  // products-13: Android's productIdentifier key exists on iOS too.
+  // products-13: the product ID is also under productIdentifier.
   @Test
   func productIdentifierKeyIsPresent() throws {
     #expect(try product().attributes["productIdentifier"] == "custom")

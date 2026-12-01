@@ -314,7 +314,7 @@ struct SubscriptionPeriodPriceTests {
   }
 }
 
-// MARK: - iOS ⇄ Android parity
+// MARK: - Product variables parity
 
 private final class ParityPeriod: SKProductSubscriptionPeriod {
   let units: Int
@@ -345,7 +345,7 @@ private final class ParityDiscount: SKProductDiscount {
   override var identifier: String? { nil }
 }
 
-/// Golden vectors shared with the Android SDK's `ProductVariablesParityTest`.
+/// Expected values shared with the other Superwall SDKs.
 @Suite("Product variables parity")
 struct ProductVariablesParityPeriodTests {
   // products-5: the yearly price of a weekly product is exactly price × 52.
