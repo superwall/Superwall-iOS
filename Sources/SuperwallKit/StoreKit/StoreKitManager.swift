@@ -79,7 +79,8 @@ actor StoreKitManager {
     forPaywall paywall: Paywall?,
     placement: PlacementData?,
     substituting substituteProductsByLabel: [String: ProductOverride]? = nil,
-    isTestMode: Bool = false
+    isTestMode: Bool = false,
+    retriesOnError: Bool = true
   ) async throws -> (
     productsByCompositeId: [String: StoreProduct],
     productItems: [Product]
@@ -160,7 +161,8 @@ actor StoreKitManager {
     let fetchedProducts = try await productsManager.products(
       identifiers: idsToFetch,
       forPaywall: paywall,
-      placement: placement
+      placement: placement,
+      retriesOnError: retriesOnError
     )
 
     // 3. Build lookup from Apple identifier → StoreProduct

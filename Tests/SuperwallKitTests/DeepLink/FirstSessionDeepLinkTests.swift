@@ -233,6 +233,102 @@ struct FirstSessionDeepLinkRouterTests {
     #expect(enrichmentFetches.count == 1)
   }
 
+  @Test("A deep link received before configure is captured before a later one")
+  func captureBeforeRouting_earlierLink_capturesEarlierLink() async throws {
+    let earlierUrl = try #require(URL(string: "myapp://home?promo=\(UUID().uuidString)"))
+    let laterUrl = try #require(URL(string: "myapp://home?promo=\(UUID().uuidString)"))
+
+    router.captureFirstSessionDeepLink(beforeRouting: laterUrl, after: earlierUrl)
+
+    #expect(storage.get(FirstSessionDeepLinkURL.self) == earlierUrl.absoluteString)
+    #expect(storage.get(FirstSessionDeepLinkLookup.self)?.originalUrl == earlierUrl.absoluteString)
+    #expect(storedAttribute == earlierUrl.absoluteString)
+    await enrichmentFetches.waitForCount(1)
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(enrichmentFetches.count == 1)
+  }
+
+  @Test("A later deep link is captured when the earlier one is a redemption link")
+  func captureBeforeRouting_earlierRedemptionLink_capturesLaterLink() throws {
+    let earlierUrl = try #require(URL(string: "myapp://superwall/redeem?code=TESTCODE"))
+    let laterUrl = try #require(URL(string: "myapp://home?promo=\(UUID().uuidString)"))
+
+    router.captureFirstSessionDeepLink(beforeRouting: laterUrl, after: earlierUrl)
+
+    #expect(storage.get(FirstSessionDeepLinkURL.self) == laterUrl.absoluteString)
+    #expect(storedAttribute == laterUrl.absoluteString)
+  }
+
+  @Test("A deep link received before configure is captured at startup, without a fetch of its own")
+  func captureReceivedBeforeConfigure_capturesWithoutFetching() async throws {
+    let url = try #require(
+      URL(string: "https://myapp.superwall.app/app-link/home?promo=\(UUID().uuidString)")
+    )
+
+    router.captureFirstSessionDeepLink(receivedBeforeConfigure: url)
+
+    // Saved for the enrichment request the first config fetch makes.
+    #expect(storage.get(FirstSessionDeepLinkLookup.self)?.originalUrl == url.absoluteString)
+    #expect(storedAttribute == storage.get(FirstSessionDeepLinkURL.self))
+    #expect(storedAttribute != nil)
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(enrichmentFetches.count == 0)
+
+    // Routing it once config arrives doesn't capture it a second time.
+    router.route(url: url)
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(enrichmentFetches.count == 0)
+  }
+
+  @Test("A first deep link the server hasn't answered is asked about again once the config is in")
+  func unansweredLookup_fetchesEnrichment() async throws {
+    let url = try #require(URL(string: "myapp://home?promo=\(UUID().uuidString)"))
+
+    // Nothing to ask about yet.
+    router.fetchEnrichmentIfFirstDeepLinkIsUnanswered()
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(enrichmentFetches.count == 0)
+
+    router.captureFirstSessionDeepLink(receivedBeforeConfigure: url)
+    router.fetchEnrichmentIfFirstDeepLinkIsUnanswered()
+    await enrichmentFetches.waitForCount(1)
+
+    // The server answered, so it isn't asked again.
+    storage.finishFirstSessionDeepLinkLookup(page: nil)
+    router.fetchEnrichmentIfFirstDeepLinkIsUnanswered()
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(enrichmentFetches.count == 1)
+  }
+
+  @Test("The earliest deep link that could be an install's first is the one kept")
+  func earliestDeepLink_keepsTheFirstEligibleLink() throws {
+    let first = try #require(URL(string: "myapp://home?promo=first"))
+    let second = try #require(URL(string: "myapp://home?promo=second"))
+    let returnLink = try #require(URL(string: "myapp://superwall/return"))
+    let redemption = try #require(URL(string: "myapp://superwall/redeem?code=TESTCODE"))
+
+    #expect(DeepLinkRouter.earliestDeepLink(keeping: nil, receiving: first) == first)
+    // A second link before the SDK is configured doesn't replace it.
+    #expect(DeepLinkRouter.earliestDeepLink(keeping: first, receiving: second) == first)
+    // A return or redemption link is never the install's first.
+    #expect(DeepLinkRouter.earliestDeepLink(keeping: nil, receiving: returnLink) == nil)
+    #expect(DeepLinkRouter.earliestDeepLink(keeping: nil, receiving: redemption) == nil)
+    #expect(DeepLinkRouter.earliestDeepLink(keeping: first, receiving: returnLink) == first)
+  }
+
+  @Test(
+    "Nothing is captured at startup without a deep link, or for a return or redemption link",
+    arguments: [nil, "myapp://superwall/return", "myapp://superwall/redeem?code=TESTCODE"]
+  )
+  func captureReceivedBeforeConfigure_nothingToCapture(urlString: String?) throws {
+    let url = try urlString.map { try #require(URL(string: $0)) }
+
+    router.captureFirstSessionDeepLink(receivedBeforeConfigure: url)
+
+    #expect(storage.get(FirstSessionDeepLinkURL.self) == nil)
+    #expect(storage.get(FirstSessionDeepLinkLookup.self) == nil)
+  }
+
   @Test(
     "Return and redemption links that arrive before config aren't captured",
     arguments: ["myapp://superwall/return", "myapp://superwall/redeem?code=TESTCODE"]

@@ -91,6 +91,7 @@ When bumping the version, update all three files:
 - To pick that number, compare the version on `develop` with the version on `master`:
   - If develop's version is **above** master's, a release is already staged — add your entries to that existing top section. Do not bump again.
   - If develop's version **equals** master's, start the next release: add a new version section and bump all three files together (patch/minor/major per the change).
+- A release pull request (into `master`) carries the `uitests-required` label, which makes the release run the UI tests first. `label-release-pr.yml` adds it when the pull request is opened; add it yourself if it's missing, and only take it off when asked.
 
 ### Testing
 
@@ -193,6 +194,31 @@ matching Android `*State.kt` when changing one):
   `SequentialActor`. Don't use a Swift `actor` for this: it lets other calls in at every `await`.
 - Read part of the state with `store.read { }` when a copy of the whole state could outlive a
   removal and become the last owner of something that must be released in a certain place.
+- **Other parts of the SDK** are reached through the Context too, reads included, so a test can
+  answer for them. A flow with a separate real context (`AppTransactionContext`,
+  `AppRestoreContext`) keeps its managers there. An owner that is its own context, as
+  `IdentityManager` is, asks other managers through `SdkContext`, whose real implementation holds
+  them weakly; add a method there as more parts need each other. Give each method one meaning
+  ("wait for the config", not "the config manager") and expose only what's read (`paywallOptions`,
+  not all the options). Not everything has moved yet: `IdentityManager` still holds storage and the
+  web entitlement redeemer, and `TransactionManager` the factory it gets the purchase store from.
+
+### Moving a part of the SDK onto a store
+
+Go one part at a time, and keep the public API the same so the change can be undone on its own.
+
+1. Before changing anything, write tests for that part's current behavior through its public
+   methods, and get them passing against the old code.
+2. Gather its state into one struct, its changes into `Reducer` cases, its side effects into a
+   Context protocol, and hook the old public methods up to the store.
+3. Run the tests from step 1 without changing what they check, then add tests for each reducer,
+   each action and the context fake. A test may only change where the move forces it to, such as
+   a test hook that moved onto the context.
+4. Don't fix bugs in the same pull request. A bug the move turns up goes in a pull request of its
+   own, before or after, so undoing the move doesn't bring the bug back. A test from step 1 that
+   only passes because of a bug is marked with `withKnownIssue` and fixed in that pull request.
+5. Leave the parts that drive UI (paywall views, alerts, presentation) until the parts they depend
+   on have moved.
 
 ### Identity store
 
@@ -210,6 +236,16 @@ deferred cleanup (wiping storage and caches) has finished, so user changes on di
 one after another. That cleanup waits on other objects' queues, so nothing those queues run, and no
 action or observer, may call `identify` or `reset`: that would wait on the lock it's already behind.
 
+### User seeds
+
+`user.seed` is derived from the user ID when `SuperwallOptions.enableUserIdSeed` is on or, with it
+off, when the remote `enable_userid_seed` flag is. With the option on, `identify` sets the seed in
+the same update as the user ID, so the two are saved and tracked together. With it off, the seed
+waits on the config: `IdentityState.seedAwaitsConfig` is saved until the config has answered, and
+if it doesn't arrive, `configure()` asks again on the next launch (`.resumeSeed`). Keep the SHA256
+bucket algorithm and the same-user identify early return: a user identified before either switch
+was on keeps their seed. Anonymous and reset seeds stay random.
+
 ### Config store
 
 `ConfigManager` keeps the config in a `StateStore` too, changed only by `ConfigUpdate` reducers.
@@ -226,12 +262,17 @@ behind itself. Use `enqueue` for follow-up work, as the fetch does for its refre
 changed only by `PaywallViewControllerCacheUpdate` reducers, applied by
 `PaywallViewControllerCacheAction`s (save, remove, `removeAll`, presented, dismissed). The reducers
 keep the on-screen key pointing at a cached controller: removing or replacing that controller clears
-it, and marking an uncached key as presented sets nothing. Otherwise a controller saved later under
-the key would be taken for the one on screen and survive `removeAll`. An action that drops a
+it, and marking a controller that isn't the one cached under its key as presented sets nothing.
+Otherwise a controller saved later under the key would be taken for the one on screen and survive
+`removeAll`. An action that drops a
 controller hands it to `release` with `deferUntilUnlocked`, which lets go of it on the main thread.
 Never let a controller's last reference go with the store locked or off the main thread, since that
 tears down its views. Read the cache through `store.read`, never `store.state`: a copy of the
 controllers can outlive a removal on main and become a controller's last owner on another thread.
+A paywall reports its own appearing and dismissal with itself (`markPresented`, `markDismissed`);
+there's no way to mark one by key alone. One that finishes closing after another appeared leaves the
+other marked as on screen, and a controller the app still holds after a newer one replaced it in the
+cache isn't taken for the new one.
 
 ### Purchase and restore stores
 
@@ -247,19 +288,35 @@ and `RestoreFlow.restore` each run on their own `SerialTaskCoordinator`. A call 
 (the app's purchase controller calling `Superwall.purchase` or `restorePurchases` from its own
 purchase or restore) runs straight away, through a task-local flag and the "purchase function with a
 purchase controller" check. Don't make that inner call wait on the queue, or it deadlocks.
-`RestoreFlow` has no state; everything it causes goes through `RestoreContext`. Observer-mode
-tracking stays in `TransactionManager`.
+`RestoreFlow` has no state; everything it causes goes through `RestoreContext`. Everything
+`TransactionManager` reads from or causes in the rest of the SDK (product lookups, trial checks,
+buying, tracking, alerts, redeeming) goes through `TransactionContext`; add a method there rather
+than calling `Superwall.shared` or a manager from `TransactionManager`. The paywall a purchase or
+restore came from is a `PurchasingPaywall`, the short list of what both flows ask of it (loading
+state, page messages, alerts, marking a purchase complete). `PurchaseSource.internal` and
+`RestoreSource.internal` carry it, so tests pass a fake; add to that protocol rather than casting
+to `PaywallViewController`. Dismissing stays on the contexts, since it goes through the SDK. The one
+thing `TransactionManager` reaches directly is the `PurchasingCoordinator`, which is the purchase
+store itself. `TransactionManager.init(context:restoreContext:factory:)` takes both contexts; the
+other init builds the real ones. Tests watch what the real ones track by replacing their
+`trackEvent`.
 
 ### Paywall view store
 
 `PaywallViewController` is the `PaywallViewContext` of a `PaywallViewStore`. Its state
 (`PaywallViewState`) holds the paywall, the claims (`currentClaim` and `HandedOut`), the
 presentation `Phase` (idle, requested, appearing, presented, dismissing), the `Browser` (with the
-`CheckoutSheet` and what settled it) and the loading state. Request and occurrence are read from the
+`CheckoutSheet` and what settled it), the teleport its page has still to report on (`unsettledTeleportId`)
+and the loading state. Request and occurrence are read from the
 claim; `isPresented`, `isBrowserOpen`, macOS `isClosing` and friends are computed from the phase.
 Publishers, dismiss completions, views, timers and tasks stay on the view controller. Safari doesn't
 always report it closed (never on visionOS), so a link or checkout is only refused while a browser
 is really on screen (`isBrowserOnScreen`); a browser the state has open that isn't is forgotten.
+The same check decides whether the paywall's view going away is a browser covering it or a
+dismissal to report. When the paywall or a view controller it's inside is being dismissed
+(`isLeavingScreen`), it's a dismissal even with the browser still presented: UIKit keeps Safari as
+the presented view controller while both go, and an embedded paywall isn't itself the one being
+dismissed.
 
 - Change the state only by dispatching a `PaywallViewAction`: `.event(update)` for a plain
   `PaywallViewUpdate`, or a named action for anything with side effects. A store observer
@@ -288,7 +345,8 @@ by earlier versions once, then saves `savedPlacementsTrimVersion` in the store's
 number when adding to the unsaved names, so stores are cleaned again. The trim works in small steps
 on the context that saves placements, each queued behind whatever is waiting, because the whole of it
 takes seconds on a large store. Don't turn it into one long block: placements saved at launch and
-`reset()` would wait for it. Giving the freed space back means rewriting the whole store, which can't
+`reset()` would wait for it. Each search for placements that still have parameters starts after the
+last one found, so it never reads the ones already emptied again. Giving the freed space back means rewriting the whole store, which can't
 be split up, so it waits until the app goes to the background (`reclaimSpaceIfNeeded`) and asks the
 system to keep the app awake for it. It counts as done once SQLite has moved the rewrite into the
 main file (an empty -wal file), never by the file getting smaller: a new install has nothing to give
@@ -301,5 +359,6 @@ the next time, up to `spaceReclaimAttempts` times.
 - `SuperwallKitMac` in `project.yml` builds the Mac framework and runs `Tests/SuperwallKitMacTests`. Use `xcodebuild -project SuperwallKit.xcodeproj -scheme SuperwallKitMac -destination 'platform=macOS' test CODE_SIGNING_ALLOWED=NO` after `xcodegen`. The SDK minimum is macOS 12; the test runner requires macOS 14 with Xcode 26.
 - Paywall overlays use SDK-owned child windows, never add subviews directly to a customer's SwiftUI hosting view. Required host dimensions prevent cached `preferredContentSize` from resizing the window. Remove old web-view constraints when reusing a controller across styles.
 - Native Mac device identity is an app-scoped persistent UUID, not Apple's IDFV. Do not forward it as `idfv` to attribution partners. Native macOS skips MMP install matching until the backend accepts a Mac platform; never send it as an iOS install.
+- A Mac app's receipt is at `_MASReceipt/receipt` in every kind of build, so the iOS `sandboxReceipt` path check can't work there. Until `AppTransaction` answers, `MacBuildSignature` decides `isSandbox` on macOS and Mac Catalyst from how the app is signed: a TestFlight or development certificate, or the `get-task-allow` entitlement Xcode adds to a build it runs, is sandbox. Anything else is released, Developer ID and unsigned apps included, so don't turn it into "not the Mac App Store" or "no certificate".
 - Native teleport returns forward the page waiting-screen and return functions directly. iOS snapshot/background-task handling stays in the UIKit implementation; Mac pages keep rendering when the browser opens. Keep the page-function names and legacy fallbacks shared.
 - See `Sources/SuperwallKit/Documentation.docc/macOS.md` and `Examples/macOS` for platform behavior and integration instructions.

@@ -628,6 +628,9 @@ public final class Superwall: NSObject, ObservableObject {
         dependencyContainer.mmpAttributionManager.markMatchPending()
       }
 
+      // Before the config fetch, so its enrichment request carries the link.
+      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLinkReceivedBeforeConfigure()
+
       async let fetchConfig: () = await dependencyContainer.configManager.fetchConfiguration()
       async let configureIdentity: () = await dependencyContainer.identityManager.configure()
 
@@ -1257,7 +1260,10 @@ public final class Superwall: NSObject, ObservableObject {
       if Superwall.shared.configurationStatus == .configured {
         return dependencyContainer.deepLinkRouter.route(url: url)
       }
-      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLink(beforeRouting: url)
+      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLink(
+        beforeRouting: url,
+        after: DeepLinkRouter.earliestDeepLink
+      )
     }
     return DeepLinkRouter.storeDeepLink(url)
   }

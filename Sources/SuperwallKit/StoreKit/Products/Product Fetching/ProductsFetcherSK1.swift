@@ -20,7 +20,20 @@ struct ProductRequest {
   let identifiers: Set<String>
   let paywall: Paywall?
   let placement: PlacementData?
+  let retriesOnError: Bool
   let retriesLeft: Int
+
+  /// Requests waiting on the same answer. One that retries on an error is
+  /// kept apart from one that doesn't, so neither takes on the other's
+  /// number of attempts.
+  struct Group: Hashable {
+    let identifiers: Set<String>
+    let retriesOnError: Bool
+  }
+
+  var group: Group {
+    return Group(identifiers: identifiers, retriesOnError: retriesOnError)
+  }
 }
 
 class ProductsFetcherSK1: NSObject, ProductFetchable {
@@ -29,12 +42,21 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
 	private var productsByRequest: [SKRequest: ProductRequest] = [:]
   private var paywallNameByRequest: [SKRequest: String] = [:]
   typealias ProductRequestCompletionBlock = (Result<Set<SKProduct>, Error>) -> Void
-	private var completionHandlers: [Set<String>: [ProductRequestCompletionBlock]] = [:]
+	private var completionHandlers: [ProductRequest.Group: [ProductRequestCompletionBlock]] = [:]
   private static let numberOfRetries = 10
   private unowned let entitlementsInfo: EntitlementsInfo
+  private let makeRequest: (Set<String>) -> SKProductsRequest
 
-  init(entitlementsInfo: EntitlementsInfo) {
+  /// - Parameter makeRequest: Makes the store request for a set of product
+  ///   identifiers. Replaced in tests.
+  init(
+    entitlementsInfo: EntitlementsInfo,
+    makeRequest: @escaping (Set<String>) -> SKProductsRequest = { identifiers in
+      SKProductsRequest(productIdentifiers: identifiers)
+    }
+  ) {
     self.entitlementsInfo = entitlementsInfo
+    self.makeRequest = makeRequest
   }
 
   // MARK: - ProductsFetcher
@@ -47,10 +69,16 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
   func products(
     identifiers: Set<String>,
     forPaywall paywall: Paywall?,
-    placement: PlacementData?
+    placement: PlacementData?,
+    retriesOnError: Bool
   ) async throws -> Set<StoreProduct> {
     let sk1Products = try await withCheckedThrowingContinuation { [weak self] continuation in
-      self?.products(withIdentifiers: identifiers, forPaywall: paywall, placement: placement) { result in
+      self?.products(
+        withIdentifiers: identifiers,
+        forPaywall: paywall,
+        placement: placement,
+        retriesOnError: retriesOnError
+      ) { result in
         continuation.resume(with: result)
       }
     }
@@ -65,6 +93,7 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
     withIdentifiers identifiers: Set<String>,
     forPaywall paywall: Paywall?,
     placement: PlacementData?,
+    retriesOnError: Bool,
     completion: @escaping ProductRequestCompletionBlock
   ) {
     // Return if there aren't any product IDs.
@@ -96,7 +125,8 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
 			}
 
       // If there are any existing completion handlers, it means there have already been some requests for products but they haven't loaded. Queue up this request's completion handler.
-			if let existingHandlers = self.completionHandlers[identifiers] {
+      let group = ProductRequest.Group(identifiers: identifiers, retriesOnError: retriesOnError)
+			if let existingHandlers = self.completionHandlers[group] {
 				Logger.debug(
           logLevel: .debug,
           scope: .productsManager,
@@ -104,7 +134,7 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
           info: ["product_ids": identifiers],
           error: nil
         )
-				self.completionHandlers[identifiers] = existingHandlers + [completion]
+				self.completionHandlers[group] = existingHandlers + [completion]
 				return
 			}
 
@@ -117,12 +147,13 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
         info: ["product_ids": identifiers],
         error: nil
       )
-      self.completionHandlers[identifiers] = [completion]
+      self.completionHandlers[group] = [completion]
       startRequest(
         forIdentifiers: identifiers,
         paywall: paywall,
         placement: placement,
-        retriesLeft: Self.numberOfRetries
+        retriesOnError: retriesOnError,
+        retriesLeft: retriesOnError ? Self.numberOfRetries : 0
       )
 		}
 	}
@@ -132,14 +163,16 @@ class ProductsFetcherSK1: NSObject, ProductFetchable {
     forIdentifiers identifiers: Set<String>,
     paywall: Paywall?,
     placement: PlacementData?,
+    retriesOnError: Bool,
     retriesLeft: Int
   ) {
-    let request = SKProductsRequest(productIdentifiers: identifiers)
+    let request = makeRequest(identifiers)
     request.delegate = self
     self.productsByRequest[request] = ProductRequest(
       identifiers: identifiers,
       paywall: paywall,
       placement: placement,
+      retriesOnError: retriesOnError,
       retriesLeft: retriesLeft
     )
     request.start()
@@ -187,7 +220,7 @@ extension ProductsFetcherSK1: SKProductsRequestDelegate {
         )
 				return
 			}
-      guard let completionBlocks = self.completionHandlers[requestProducts.identifiers] else {
+      guard let completionBlocks = self.completionHandlers[requestProducts.group] else {
 				Logger.debug(
           logLevel: .error,
           scope: .productsManager,
@@ -198,7 +231,7 @@ extension ProductsFetcherSK1: SKProductsRequestDelegate {
 				return
 			}
 
-      self.completionHandlers.removeValue(forKey: requestProducts.identifiers)
+      self.completionHandlers.removeValue(forKey: requestProducts.group)
 			self.productsByRequest.removeValue(forKey: request)
 
       if response.products.isEmpty,
@@ -267,7 +300,7 @@ extension ProductsFetcherSK1: SKProductsRequestDelegate {
         return
       }
       if productRequest.retriesLeft <= 0 {
-        guard let completionBlocks = self.completionHandlers[productRequest.identifiers] else {
+        guard let completionBlocks = self.completionHandlers[productRequest.group] else {
           Logger.debug(
             logLevel: .error,
             scope: .productsManager,
@@ -278,7 +311,7 @@ extension ProductsFetcherSK1: SKProductsRequestDelegate {
           return
         }
 
-        self.completionHandlers.removeValue(forKey: productRequest.identifiers)
+        self.completionHandlers.removeValue(forKey: productRequest.group)
         self.productsByRequest.removeValue(forKey: request)
         self.paywallNameByRequest.removeValue(forKey: request)
         for completion in completionBlocks {
@@ -315,6 +348,7 @@ extension ProductsFetcherSK1: SKProductsRequestDelegate {
             forIdentifiers: productRequest.identifiers,
             paywall: productRequest.paywall,
             placement: productRequest.placement,
+            retriesOnError: productRequest.retriesOnError,
             retriesLeft: productRequest.retriesLeft - 1
           )
         }

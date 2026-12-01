@@ -211,6 +211,16 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     #endif
   }
 
+  var isLeavingScreen: Bool {
+    #if os(macOS)
+      return false
+    #else
+      // An embedded paywall isn't itself the one being dismissed.
+      return sequence(first: self as UIViewController) { $0.parent }
+        .contains { $0.isBeingDismissed }
+    #endif
+  }
+
   /// Work item for tracking transaction abandon, can be cancelled if redeem succeeds.
   private var transactionAbandonWorkItem: DispatchWorkItem?
 
@@ -533,7 +543,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     }
     await storage.trackPaywallOpen()
     await webView.messageHandler.handle(.paywallOpen)
-    await maybeRecoverPendingStripeCheckoutOnPaywallOpen()
+    await settleWebCheckoutOnPaywallOpen()
 
     let demandScore = await deviceHelper.enrichment?.device["demandScore"].int
     let demandTier = await deviceHelper.enrichment?.device["demandTier"].string
@@ -546,11 +556,24 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     await Superwall.shared.track(paywallOpen)
   }
 
-  nonisolated private func maybeRecoverPendingStripeCheckoutOnPaywallOpen() async {
+  /// Runs as the paywall opens: recovers a pending web checkout, then closes the paywall if web
+  /// entitlements covered it while it loaded. A checkout recovered here has already finished the
+  /// paywall the way the purchase asked, so the covered check is skipped: it would close a paywall
+  /// the purchase was set to keep open.
+  nonisolated func settleWebCheckoutOnPaywallOpen() async {
+    let redeemed = await maybeRecoverPendingStripeCheckoutOnPaywallOpen()
+    if redeemed {
+      return
+    }
+    await webEntitlementRedeemer.dismissPaywallCoveredWhileLoading(self)
+  }
+
+  /// - Returns: Whether a pending checkout was redeemed.
+  nonisolated private func maybeRecoverPendingStripeCheckoutOnPaywallOpen() async -> Bool {
     let shouldShowLoading =
       await webEntitlementRedeemer.shouldShowStripeRecoveryLoadingOnPaywallOpen()
     guard shouldShowLoading else {
-      return
+      return false
     }
 
     await MainActor.run {
@@ -567,6 +590,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
         self.updateLoading(.manualLoadingEnded)
       }
     }
+    return redeemed
   }
 
   nonisolated private func trackPaywallClose() async {
@@ -605,6 +629,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     }
 
     dispatch(.event(.webViewLoadStarted(Date())))
+    dispatch(.pageRestarted)
     webView.messageHandler.documentWillLoad()
 
     if let paywallArchiveManager = self.paywallArchiveManager,
@@ -1340,8 +1365,9 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     onClose: (() -> Void)? = nil
   ) {
     // Callers can be waiting on `onClose`, so report the alert done when it
-    // can't show.
+    // can't show. A shown alert ends the spinner, so this does too.
     guard presentedViewController == nil else {
+      updateLoading(.spinnerDismissed)
       onClose?()
       return
     }
@@ -1382,6 +1408,10 @@ extension PaywallViewController: SWWebViewDelegate {
       result: .declined,
       closeReason: .webViewFailedToLoad
     )
+  }
+
+  func webViewPageDidRestart() {
+    dispatch(.pageRestarted)
   }
 }
 
@@ -1478,7 +1508,7 @@ extension PaywallViewController: PaywallMessageHandlerDelegate {
     productId: String,
     shouldDismiss: Bool?
   ) {
-    dispatch(.event(.stripeCheckoutCompleted))
+    let settled = dispatch(.stripeCheckoutCompleted)
     closeSafari()
 
     // A paywall that says whether to dismiss wants the purchase finished
@@ -1486,21 +1516,27 @@ extension PaywallViewController: PaywallMessageHandlerDelegate {
     let completion: StripeCheckoutCompletion = shouldDismiss.map {
       .purchase(productId: productId, shouldDismiss: $0)
     } ?? .restore
+    let settlingTeleportId = Self.settledTeleportId(settled)
 
     enqueueStripeCheckoutTask { paywall in
       await paywall.webEntitlementRedeemer.handleStripeCheckoutComplete(
         contextId: checkoutContextId,
         productId: productId,
-        completion: completion
+        completion: completion,
+        settlingTeleportId: settlingTeleportId
       )
     }
   }
 
   func handleStripeCheckoutAbandon(checkoutContextId: String, productId: String) {
-    dispatch(.stripeCheckoutAbandoned)
+    let settlingTeleportId = Self.settledTeleportId(dispatch(.stripeCheckoutAbandoned))
 
     enqueueStripeCheckoutTask { paywall in
-      await paywall.webEntitlementRedeemer.handleStripeCheckoutAbandon(productId: productId)
+      await paywall.webEntitlementRedeemer.handleStripeCheckoutAbandon(
+        contextId: checkoutContextId,
+        productId: productId,
+        settlingTeleportId: settlingTeleportId
+      )
     }
   }
 
@@ -1596,6 +1632,24 @@ extension PaywallViewController: PaywallMessageHandlerDelegate {
 
   func endTeleportWatch() {
     existingTeleportReturnCover?.stopWatching()
+  }
+
+  func teleportDidOpen(_ teleport: PendingTeleportState) {
+    dispatch(.teleportOpened(teleport))
+  }
+
+  func handleStripeCheckoutStart(checkoutContextId: String) {
+    dispatch(.stripeCheckoutStarted)
+    enqueueStripeCheckoutTask { paywall in
+      await paywall.webEntitlementRedeemer.registerStripeCheckoutStart(contextId: checkoutContextId)
+    }
+  }
+
+  private static func settledTeleportId(_ outcome: PaywallViewAction.Outcome) -> String? {
+    if case .teleportSettled(let teleportId) = outcome {
+      return teleportId
+    }
+    return nil
   }
 
   private var teleportReturnCover: TeleportReturnCover {
@@ -1716,7 +1770,7 @@ extension PaywallViewController {
     // on an appearance that starts a presentation: `viewWillAppear` also fires
     // when the paywall is already on screen, such as after Safari closes.
     let didStartLoadForClaim = dispatch(.restoreHandedOutClaim).didStartLoad
-    cache?.activePaywallVcKey = cacheKey
+    cache?.markPresented(self, forKey: cacheKey)
 
     if isBrowserOpen {
       return
@@ -1858,6 +1912,29 @@ extension PaywallViewController {
     ) else {
       return
     }
+    carryOutDismissal(dismissal)
+  }
+
+  /// Dismisses the presentation with this id, only while it's still on screen, so a newer
+  /// presentation of this view controller is left alone.
+  ///
+  /// - Returns: Whether the dismissal was asked for.
+  @discardableResult
+  func dismiss(
+    presentation presentationId: UUID,
+    result: PaywallResult,
+    closeReason: PaywallCloseReason
+  ) -> Bool {
+    guard case .dismissal(let dismissal) = dispatch(
+      .requestDismissalOfPresentation(presentationId, result: result, closeReason: closeReason)
+    ) else {
+      return false
+    }
+    carryOutDismissal(dismissal)
+    return true
+  }
+
+  private func carryOutDismissal(_ dismissal: PaywallViewState.Dismissal) {
     let result = dismissal.result
     let closeReason = dismissal.closeReason
 
@@ -1918,8 +1995,6 @@ extension PaywallViewController {
 
   /// Saves the page's state, then reports the end of the presentation.
   private func didDismiss(_ presentationId: UUID) async {
-    updateLoading(.spinnerDismissed)
-
     let pageState = await webView.messageHandler.getState()
     dispatch(.event(.pageStateSaved(pageState)))
     dispatch(.finishDismissal(presentationId))
@@ -2080,7 +2155,11 @@ extension PaywallViewController: PaywallViewContext {
   }
 
   func markActive(_ isActive: Bool) {
-    cache?.activePaywallVcKey = isActive ? cacheKey : nil
+    if isActive {
+      cache?.markPresented(self, forKey: cacheKey)
+    } else {
+      cache?.markDismissed(self)
+    }
   }
 
   func destroyPresentingWindow() {
@@ -2123,6 +2202,18 @@ extension PaywallViewController: PaywallViewContext {
     }
     transactionAbandonWorkItem = workItem
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0, execute: workItem)
+  }
+
+  func registerTeleportOpen(_ teleport: PendingTeleportState) {
+    enqueueStripeCheckoutTask { paywall in
+      await paywall.webEntitlementRedeemer.registerTeleportOpen(teleport)
+    }
+  }
+
+  func teleportPageWentAway(_ teleportId: String) {
+    enqueueStripeCheckoutTask { paywall in
+      await paywall.webEntitlementRedeemer.teleportPageWentAway(teleportId)
+    }
   }
 
   func cancelCheckoutAbandonTracking() {
@@ -2462,11 +2553,13 @@ extension PaywallViewController {
     onClose: (() -> Void)? = nil
   ) {
     // A window shows one sheet at a time. Callers can be waiting on
-    // `onClose`, so report the alert done when it can't show.
+    // `onClose`, so report the alert done when it can't show. A shown alert
+    // ends the spinner, so this does too.
     guard
       presentedViewControllers?.isEmpty != false,
       view.window?.attachedSheet == nil
     else {
+      updateLoading(.spinnerDismissed)
       onClose?()
       return
     }
