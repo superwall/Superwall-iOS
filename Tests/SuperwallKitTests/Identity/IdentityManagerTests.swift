@@ -11,8 +11,8 @@ import Foundation
 @testable import SuperwallKit
 
 struct IdentityManagerTests {
-  /// Dates and URLs, which the docs say can be set, are kept as strings, as
-  /// on Android, instead of being dropped.
+  /// Dates and URLs, which the docs say can be set, are kept as strings
+  /// instead of being dropped.
   @Test
   func sanitizedUserAttributesKeepsDatesAndUrlsAsStrings() throws {
     let sanitized = Superwall.sanitizedUserAttributes([
@@ -41,6 +41,25 @@ struct IdentityManagerTests {
     #expect(list[1] is NSNull)
     let map = try #require(sanitized["map"] as? [String: Any])
     #expect(map["at"] as? String == "2023-11-14T22:13:20.000Z")
+  }
+
+  @Test
+  func objectiveCAttributesKeepKeysBeginningWithAt() {
+    let dictionary: NSDictionary = [
+      "@source": "ad",
+      "@count": "five",
+      "name": "Jo",
+      "nothing": NSNull(),
+      1: "not a string key"
+    ]
+
+    let attributes = Superwall.userAttributes(from: dictionary)
+
+    #expect(attributes.count == 4)
+    #expect(attributes["@source"] as? String == "ad")
+    #expect(attributes["@count"] as? String == "five")
+    #expect(attributes["name"] as? String == "Jo")
+    #expect(attributes["nothing"] as? NSNull != nil)
   }
 
   @Test

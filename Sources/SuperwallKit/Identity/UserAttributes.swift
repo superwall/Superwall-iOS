@@ -63,20 +63,27 @@ extension Superwall {
   /// attributes you'd like to store for the user. Values can be any JSON encodable value, `URL`s, which are
   /// stored as their absolute string, or `Date`s, which are stored as ISO 8601 strings in UTC. Other
   /// values are dropped.
-  /// Note: Keys beginning with `$` are reserved for Superwall and will be dropped.
+  /// Note: Keys beginning with `$` are reserved for Superwall and will be dropped. An `email` that isn't
+  /// a valid email address is sent as `nil`, which removes it.
   @available(swift, obsoleted: 1.0)
   @objc public func setUserAttributes(_ attributes: NSDictionary) {
-    var swiftDictionary: [String: Any?] = [:]
-    let keys = attributes.allKeys.compactMap { $0 as? String }
-    for key in keys {
-      let keyValue = attributes.value(forKey: key) as Any?
-      swiftDictionary[key] = keyValue
-    }
+    let swiftDictionary = Self.userAttributes(from: attributes)
 
     dependencyContainer.attributionFetcher?.forgetSyncedDeviceIdentifiers(
       ifChangedBy: swiftDictionary
     )
     mergeAttributes(swiftDictionary)
+  }
+
+  /// The string-keyed values of an Objective-C dictionary. Values are read
+  /// with `object(forKey:)`, since `value(forKey:)` treats a key beginning
+  /// with `@` as a key path and throws for one the dictionary doesn't answer.
+  static func userAttributes(from attributes: NSDictionary) -> [String: Any?] {
+    var swiftDictionary: [String: Any?] = [:]
+    for case let key as String in attributes.allKeys {
+      swiftDictionary[key] = attributes.object(forKey: key)
+    }
+    return swiftDictionary
   }
 
   /// The Objective-C method for removing user attributes for use in your paywalls and the dashboard.
@@ -106,8 +113,7 @@ extension Superwall {
   /// The attributes `setUserAttributes(_:)` would merge: without keys
   /// beginning with `$`, which are reserved for Superwall, or values that
   /// can't be represented as JSON, and with schema-constrained values checked.
-  /// `Date`s become ISO 8601 strings in UTC and `URL`s their absolute string,
-  /// as on Android.
+  /// `Date`s become ISO 8601 strings in UTC and `URL`s their absolute string.
   static func sanitizedUserAttributes(_ attributes: [String: Any?]) -> [String: Any?] {
     var customAttributes: [String: Any?] = [:]
 
@@ -128,8 +134,7 @@ extension Superwall {
   }
 
   /// A `Date` as an ISO 8601 string in UTC and a `URL` as its absolute
-  /// string, which the docs have always said can be set, including inside
-  /// arrays and dictionaries. Anything else as it is.
+  /// string, including inside arrays and dictionaries. Anything else as it is.
   private static func jsonRepresentable(_ value: Any?) -> Any? {
     guard let value = value else {
       return nil
