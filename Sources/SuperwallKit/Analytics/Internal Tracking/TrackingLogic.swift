@@ -168,6 +168,7 @@ enum TrackingLogic {
   /// Checks whether the user is registering a placement with the same name as a superwall event.
   static func checkNotSuperwallEvent(_ event: String) throws {
     let isSuperwallEvent = SuperwallEventObjc.allCases.contains { $0.description == event }
+      || PrivateSuperwallEvent.names.contains(event)
     guard isSuperwallEvent else {
       return
     }

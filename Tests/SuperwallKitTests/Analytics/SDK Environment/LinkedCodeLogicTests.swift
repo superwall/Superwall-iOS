@@ -61,7 +61,7 @@ struct LinkedCodeLogicTests {
     let classNames = [
       "MyApp.ContentView", "_TtC5MyAppP33_0123456789ABCDEF0123456789ABCDEF4Item",
       "SuperwallKit.PaywallViewController", "Superscript.Evaluator",
-      "SWKPaywallInfo", "SWKProduct",
+      "SWKPaywallInfo", "SWKProduct", "SWKURLHandler", "SWKeychainStore",
       "Mixpanel.MixpanelInstance", "RevenueCat.PurchasesOrchestrator", "Mixpanel.Flush",
       "FIRApp", "FIRCLSReport", "Branch", "FIRApp",
       "Firebase_FirebaseCrashlytics_SWIFTPM_MODULE_BUNDLER_FINDER"
@@ -74,8 +74,10 @@ struct LinkedCodeLogicTests {
     )
 
     #expect(linked.modules == ["Mixpanel", "RevenueCat"])
+    // `SWKeychainStore` has the prefix `SW`, so it's someone else's.
     #expect(linked.objcClassNames == [
-      "Branch", "FIRApp", "FIRCLSReport", "Firebase_FirebaseCrashlytics_SWIFTPM_MODULE_BUNDLER_FINDER"
+      "Branch", "FIRApp", "FIRCLSReport", "Firebase_FirebaseCrashlytics_SWIFTPM_MODULE_BUNDLER_FINDER",
+      "SWKeychainStore"
     ])
   }
 
@@ -137,7 +139,6 @@ struct LinkedCodeLogicTests {
       "UIKit"
     ),
     ("/System/iOSSupport/System/Library/Frameworks/UIKit.framework/Versions/A/UIKit", "UIKit"),
-    ("/System/Library/PrivateFrameworks/StoreKitUI.framework/StoreKitUI", "StoreKitUI"),
     ("/usr/lib/swift/libswift_Concurrency.dylib", "_Concurrency"),
     ("/usr/lib/swift/libswiftObservation.dylib", "Observation"),
     ("/usr/lib/swift/libswiftCore.dylib", "Swift")
@@ -151,6 +152,15 @@ struct LinkedCodeLogicTests {
     #expect(LinkedCodeLogic.systemModule(atImagePath: "\(app)/My") == nil)
     #expect(LinkedCodeLogic.systemModule(atImagePath: "\(app)/Frameworks/Mixpanel.framework/Mixpanel") == nil)
     #expect(LinkedCodeLogic.systemModule(atImagePath: "/usr/lib/libobjc.A.dylib") == nil)
+  }
+
+  // An app can't use a private framework's types, and each of these shares its
+  // name with an SDK.
+  @Test(arguments: ["Sentry", "Sharing", "Airship"])
+  func systemModule_isNilForApplesPrivateFrameworks(name: String) {
+    let path = "/System/Library/PrivateFrameworks/\(name).framework/\(name)"
+
+    #expect(LinkedCodeLogic.systemModule(atImagePath: path) == nil)
   }
 
   @Test func loadedSystemModules_coverTheProcesssAppleFrameworks() {
@@ -238,19 +248,23 @@ struct LinkedCodeLogicTests {
   }
 
   @Test func linkedLibraries_readTheLibrariesALoadedImageLinks() throws {
-    let testBinary = try #require(Bundle(for: AppSessionManagerTests.self).executableURL).lastPathComponent
-    let index = try #require(
-      (0..<_dyld_image_count()).first { index in
-        _dyld_get_image_name(index).map { String(cString: $0).hasSuffix("/" + testBinary) } == true
-      }
-    )
+    let (index, path) = try testBundleImage()
 
-    let libraries = LinkedCodeLogic.linkedLibraries(ofImageAt: index)
+    let libraries = LinkedCodeLogic.linkedLibraries(ofImageAt: index, path: path)
 
     // This file imports Testing, so the test bundle links it.
     #expect(libraries.map(LinkedCodeLogic.imageKey).contains("Testing.framework/Testing"))
     // The system's libraries are left out.
     #expect(libraries.allSatisfy { $0.hasPrefix("@") })
+  }
+
+  // A library unloaded on another thread moves the images after it down the list.
+  @Test func linkedLibraries_readNothingFromAnotherImagesHeader() throws {
+    let (index, path) = try testBundleImage()
+    let otherIndex = try #require((0..<_dyld_image_count()).first { $0 != index })
+
+    #expect(LinkedCodeLogic.linkedLibraries(ofImageAt: otherIndex, path: path).isEmpty)
+    #expect(LinkedCodeLogic.linkedLibraries(ofImageAt: _dyld_image_count(), path: path).isEmpty)
   }
 
   @Test(arguments: [
@@ -339,6 +353,21 @@ struct LinkedCodeLogicTests {
 
     #expect(modules == ["Brand_A", "Storefront", "App"])
     #expect(LinkedCodeLogic.mainModuleNames(infoDictionary: [:]).isEmpty)
+  }
+
+  /// Where the test bundle's own image is in dyld's list, and its path.
+  private func testBundleImage() throws -> (index: UInt32, path: String) {
+    let testBinary = try #require(Bundle(for: AppSessionManagerTests.self).executableURL).lastPathComponent
+    for index in 0..<_dyld_image_count() {
+      guard let name = _dyld_get_image_name(index) else {
+        continue
+      }
+      let path = String(cString: name)
+      if path.hasSuffix("/" + testBinary) {
+        return (index, path)
+      }
+    }
+    throw CocoaError(.fileNoSuchFile)
   }
 
   /// The bytes of a `dylib_command`: the command, its size, where the name starts,

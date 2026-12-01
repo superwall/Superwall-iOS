@@ -43,20 +43,27 @@ extension LinkedCodeLogic {
       }
       // Only a string compare per image: most images are in the shared cache,
       // and resolving every path would touch the disk hundreds of times.
+      let imagePath = String(cString: imageName)
       guard
-        let path = relativePath(of: String(cString: imageName), in: bundlePrefixes),
+        let path = relativePath(of: imagePath, in: bundlePrefixes),
         isThirdPartyImage(atRelativePath: path)
       else {
         continue
       }
+      // An app can unload a library on another thread at any time. Holding the
+      // image open keeps it in memory while it's read.
+      guard let handle = dlopen(imagePath, RTLD_NOLOAD) else {
+        continue
+      }
+      defer { dlclose(handle) }
       var image = LoadedImage(
         relativePath: path,
-        linkedLibraries: linkedLibraries(ofImageAt: index)
+        linkedLibraries: linkedLibraries(ofImageAt: index, path: imagePath)
       )
       // Each call scans the loaded images for this one by path. That's about half
       // a millisecond natively, but tens of milliseconds in the Simulator.
       var count: UInt32 = 0
-      if let classNames = objc_copyClassNamesForImage(imageName, &count) {
+      if let classNames = objc_copyClassNamesForImage(imagePath, &count) {
         image.classNames = (0..<Int(count)).map { String(cString: classNames[$0]) }
         free(classNames)
       }
@@ -123,8 +130,19 @@ extension LinkedCodeLogic {
   ///
   /// Only names relative to the app, such as `@rpath/Mixpanel.framework/Mixpanel`:
   /// the system's libraries are linked by their full path.
-  static func linkedLibraries(ofImageAt index: UInt32) -> [String] {
-    guard let header = _dyld_get_image_header(index) else {
+  ///
+  /// The caller holds the image at `path` open. A library unloaded since `index`
+  /// was read moves every later image down the list, so the header is only read
+  /// if it's still the one for `path`.
+  static func linkedLibraries(ofImageAt index: UInt32, path: String) -> [String] {
+    var info = Dl_info()
+    guard
+      let header = _dyld_get_image_header(index),
+      dladdr(header, &info) != 0,
+      info.dli_fbase == UnsafeMutableRawPointer(mutating: header),
+      let name = info.dli_fname,
+      String(cString: name) == path
+    else {
       return []
     }
     let headerSize: Int

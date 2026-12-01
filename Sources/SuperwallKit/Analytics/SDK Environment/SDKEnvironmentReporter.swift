@@ -61,15 +61,16 @@ struct SDKEnvironmentReporter {
   }
 }
 
-/// Runs the report once per process. Configuring and the app becoming active can
-/// both start the app launch check at once, and reports that overlapped would each
-/// read the old hash and send the same SDKs twice.
+/// Runs one report at a time, and none after one that sent the event. Configuring
+/// and the app becoming active can both start the app launch check at once, and
+/// reports that overlapped would each read the old hash and send the same SDKs
+/// twice.
 actor SDKEnvironmentReportOnce {
   static let shared = SDKEnvironmentReportOnce()
   private var report: Task<Bool, Never>?
 
-  /// Returns whether the report sent the event. Later callers wait for the first
-  /// report and get its result.
+  /// Returns whether the report sent the event. Callers that arrive while a report
+  /// is running, or after one has sent, get that report's result.
   @discardableResult
   func run(_ makeReporter: @escaping @Sendable () -> SDKEnvironmentReporter) async -> Bool {
     if let report = report {
@@ -79,6 +80,13 @@ actor SDKEnvironmentReportOnce {
       await makeReporter().reportIfChanged()
     }
     self.report = report
-    return await report.value
+    let didSend = await report.value
+    // One that didn't send may have been turned away because tracking was off,
+    // so the next call tries again.
+    if !didSend,
+      self.report == report {
+      self.report = nil
+    }
+    return didSend
   }
 }

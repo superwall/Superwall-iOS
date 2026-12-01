@@ -181,9 +181,11 @@ enum SDKEnvironmentLogic {
   /// resource bundles on disk.
   ///
   /// It changes when an SDK is added or removed, or when an embedded framework's
-  /// version changes. It doesn't change when the app only gains classes of its
-  /// own, which it does in most releases, or with which frameworks the app happens
-  /// to have loaded itself. Nothing else goes in: no app version or build, none of
+  /// version changes. It doesn't change when the app only gains classes in a
+  /// module or under a prefix it already has, which it does in most releases, or
+  /// with which frameworks the app happens to have loaded itself. An Objective-C
+  /// class with no prefix counts by its whole name, since SDKs such as `Branch`
+  /// have those. Nothing else goes in: no app version or build, none of
   /// the build settings, and no paths, since the Simulator moves the app on every
   /// install. Each list is deduplicated and sorted by UTF-8 bytes, so the hash
   /// doesn't depend on the order things were found in.

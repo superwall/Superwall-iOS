@@ -64,10 +64,13 @@ enum LinkedCodeLogic {
   /// `/System/Library/Frameworks/SwiftUI.framework/SwiftUI` or
   /// `/usr/lib/swift/libswift_Concurrency.dylib`. The paths also appear under the
   /// Simulator's runtime root and Mac Catalyst's `iOSSupport`.
+  ///
+  /// Apple's private frameworks don't count. An app can't use their types, so
+  /// their modules never turn up in its classes, and some share a name with an
+  /// SDK, such as `Sentry` and `Sharing`.
   static func systemModule(atImagePath path: String) -> String? {
     let components = path.split(separator: "/")
-    if path.contains("/System/Library/Frameworks/")
-      || path.contains("/System/Library/PrivateFrameworks/") {
+    if path.contains("/System/Library/Frameworks/") {
       return components
         .first { $0.hasSuffix(".framework") }
         .map { String($0.dropLast(".framework".count)) }
@@ -131,7 +134,8 @@ enum LinkedCodeLogic {
     guard let prefix = objcPrefix(ofClassName: name) else {
       return true
     }
-    return !superwallPrefixes.contains(prefix)
+    // An acronym after the prefix is taken for part of it, as in `SWKURLHandler`.
+    return !superwallPrefixes.contains { prefix.hasPrefix($0) }
   }
 
   /// What the Objective-C classes in `names` come down to in the SDK hash: each
@@ -203,7 +207,8 @@ enum LinkedCodeLogic {
   }
 
   /// The capitals before the one that starts an Objective-C class's first word:
-  /// `GUL` for `GULAppDelegateSwizzler`, `NS` for `NSURLSessionTask`.
+  /// `GUL` for `GULAppDelegateSwizzler`, `FIR` for `FIRApp`. An acronym that follows
+  /// is taken for part of the prefix: `NSURL` for `NSURLSessionTask`.
   ///
   /// Names with fewer than two leading capitals, such as `Branch`, have none.
   static func objcPrefix(ofClassName name: String) -> String? {

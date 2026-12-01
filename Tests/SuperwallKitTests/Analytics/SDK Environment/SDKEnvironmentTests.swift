@@ -643,6 +643,35 @@ struct SDKEnvironmentTests {
     #expect(reporter.storedHash.value == SDKEnvironmentInfo.stub().sdkHash)
   }
 
+  // An app can turn event tracking on a moment after every launch, once its
+  // consent tool has answered.
+  @Test func reportOnce_triesAgainAfterAReportThatDidntSend() async {
+    let isTrackingOn = Box(false)
+    let storedHash = Box<String?>(nil)
+    let sends = Counter()
+    let reporter = SDKEnvironmentReporter(
+      scan: { .stub() },
+      savedHash: { storedHash.value },
+      saveHash: { storedHash.value = $0 },
+      send: { _ in
+        sends.increment()
+        return isTrackingOn.value
+      }
+    )
+    let once = SDKEnvironmentReportOnce()
+
+    let whileOff = await once.run { reporter }
+    isTrackingOn.value = true
+    let afterTurningOn = await once.run { reporter }
+    let later = await once.run { reporter }
+
+    #expect(!whileOff)
+    #expect(afterTurningOn)
+    #expect(later)
+    #expect(sends.value == 2)
+    #expect(storedHash.value == SDKEnvironmentInfo.stub().sdkHash)
+  }
+
   @Test func savedHash_isOnePerInstallAndSurvivesReset() {
     // `reset()` clears the cache and user-specific documents, never these.
     #expect(SDKEnvironmentHash.directory == .appSpecificDocuments)
@@ -687,6 +716,46 @@ struct SDKEnvironmentTests {
     #expect(checks.value == 1)
 
     withExtendedLifetime((appSessionManager, delegate, dependencyContainer)) {}
+  }
+
+  @Test func turningEventTrackingOn_checksAgainOnceTheAppHasOpened() async {
+    let dependencyContainer = DependencyContainer(cache: CacheMock())
+    // `AppSessionManager` holds its delegate `unowned`.
+    let delegate = AppManagerDelegateMock()
+    let checks = Counter()
+    let appSessionManager = AppSessionManager(
+      configManager: dependencyContainer.configManager,
+      identityManager: dependencyContainer.identityManager,
+      storage: dependencyContainer.storage,
+      delegate: delegate,
+      republishIfAdConsentChanged: {},
+      // Not `.default`, so lifecycle notifications from other suites can't reach it.
+      notificationCenter: NotificationCenter(),
+      trackSDKEnvironment: { checks.increment() }
+    )
+    dependencyContainer.appSessionManager = appSessionManager
+    dependencyContainer.configManager.options.eventTrackingBehavior = .none
+    let superwall = Superwall(dependencyContainer: dependencyContainer)
+
+    // Before the app has opened, the app launch does the check.
+    appSessionManager.eventTrackingWasTurnedOn()
+    #expect(checks.value == 0)
+    await appSessionManager.didBecomeActive()
+    #expect(checks.value == 1)
+
+    superwall.eventTrackingBehavior = .all
+    for _ in 0..<200 where checks.value < 2 {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(checks.value == 2)
+
+    // Only leaving `.none` checks again.
+    superwall.eventTrackingBehavior = .superwallOnly
+    superwall.eventTrackingBehavior = .none
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    #expect(checks.value == 2)
+
+    withExtendedLifetime((superwall, appSessionManager, delegate, dependencyContainer)) {}
   }
 
   // MARK: - Helpers

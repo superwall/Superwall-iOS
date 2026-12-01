@@ -200,4 +200,13 @@ class AppSessionManager {
     // Once per app open: the SDKs can only change with a new build.
     trackSDKEnvironment()
   }
+
+  /// Tries the SDK list again. It isn't sent while event tracking is off, and an
+  /// app that turns tracking on after every launch would otherwise never send it.
+  func eventTrackingWasTurnedOn() {
+    // Before then, the app launch sends it.
+    if didTrackAppLaunch {
+      trackSDKEnvironment()
+    }
+  }
 }
