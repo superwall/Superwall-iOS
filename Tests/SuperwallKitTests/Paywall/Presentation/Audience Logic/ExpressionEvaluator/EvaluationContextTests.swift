@@ -418,6 +418,20 @@ struct EvaluationContextTests {
     #expect(Self.int(toPassableValue(from: JSON(Int.min))) == Int.min)
   }
 
+  /// Where an `Int` is 32 bits, these don't fit one, and they must not become a
+  /// huge positive `UInt64`.
+  @Test(arguments: [Int64(-3_000_000_000), Int64.min])
+  func negativeWholeNumberInJSONStaysNegative(_ value: Int64) {
+    switch toPassableValue(from: JSON(value)) {
+    case .int(let int):
+      #expect(Int64(int) == value)
+    case .float(let double):
+      #expect(double == Double(value))
+    default:
+      Issue.record("Expected a negative int or float")
+    }
+  }
+
   @Test func boolInJSONStaysBool() {
     guard case .bool(true) = toPassableValue(from: JSON(true)) else {
       Issue.record("Expected a bool")

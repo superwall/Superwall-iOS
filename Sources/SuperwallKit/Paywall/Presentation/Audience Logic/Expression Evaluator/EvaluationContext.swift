@@ -219,7 +219,8 @@ func toPassableValue(from anyValue: Any) -> PassableValue {
   }
 }
 
-/// A number read from JSON: an integer when it's whole and fits one, otherwise a float.
+/// A number read from JSON: an integer when it's whole and fits an `Int` or a `UInt64`,
+/// otherwise a float.
 /// NaN and infinity become null.
 private func passableNumber(_ number: NSNumber) -> PassableValue {
   if CFNumberIsFloatType(number) {
@@ -235,7 +236,11 @@ private func passableNumber(_ number: NSNumber) -> PassableValue {
   if let int = Int(exactly: number) {
     return .int(int)
   }
-  return .uint(number.uint64Value)
+  if let uint = UInt64(exactly: number) {
+    return .uint(uint)
+  }
+  // A negative number too large for an `Int`, which happens where an `Int` is 32 bits.
+  return .float(number.doubleValue)
 }
 
 /// The number as a `Double`. A 32-bit float goes through its shortest text form, so
