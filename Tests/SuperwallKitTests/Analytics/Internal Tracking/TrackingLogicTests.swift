@@ -569,7 +569,7 @@ struct TrackingLogicTests {
     let endpoint = Endpoint<EndpointKinds.Superwall, EventsResponse>.events(
       eventsRequest: EventsRequest(events: [data.jsonData])
     )
-    #expect(endpoint.components?.bodyData != nil)
+    #expect(endpoint?.components?.bodyData != nil)
   }
 
   @Test func processParameters_dropsNonFiniteNumbersOfEveryNumberType() async {
@@ -615,10 +615,20 @@ struct TrackingLogicTests {
       eventsRequest: EventsRequest(events: [good, bad, good2])
     )
 
-    let body = try #require(endpoint.components?.bodyData)
+    let body = try #require(endpoint?.components?.bodyData)
     let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
     let ids = (json?["events"] as? [[String: Any]])?.compactMap { $0["event_id"] as? String }
     #expect(ids == ["good", "good2"])
+  }
+
+  @Test func eventsEndpoint_isNilWhenNoEventCanBeEncoded() {
+    let bad = JSON(["event_id": "bad", "parameters": ["k": Double.nan]])
+
+    let endpoint = Endpoint<EndpointKinds.Superwall, EventsResponse>.events(
+      eventsRequest: EventsRequest(events: [bad])
+    )
+
+    #expect(endpoint == nil)
   }
 
   /// Golden values shared with Android's TrackingLogicTest.processParameters_sendsDatesAndUrlsAsIosDoes.

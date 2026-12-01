@@ -93,8 +93,11 @@ struct Endpoint<Kind: EndpointKind, Response: Decodable> {
 extension Endpoint where
   Kind == EndpointKinds.Superwall,
   Response == EventsResponse {
-  static func events(eventsRequest: EventsRequest) -> Self {
-    let bodyData = encodedEvents(eventsRequest)
+  /// Returns `nil` when none of the events can be encoded, so there's nothing to send.
+  static func events(eventsRequest: EventsRequest) -> Self? {
+    guard let bodyData = encodedEvents(eventsRequest) else {
+      return nil
+    }
 
     return Endpoint(
       components: Components(
@@ -108,6 +111,7 @@ extension Endpoint where
 
   /// Encodes the batch, leaving out any event that can't be encoded rather than
   /// sending a request with no body and losing every event in the batch with it.
+  /// Returns `nil` when no event is left.
   static func encodedEvents(_ eventsRequest: EventsRequest) -> Data? {
     if let data = try? Kind.jsonEncoder.encode(eventsRequest) {
       return data
@@ -123,6 +127,9 @@ extension Endpoint where
         info: ["event_name": event["event_name"].stringValue]
       )
       return false
+    }
+    if encodable.isEmpty {
+      return nil
     }
     return try? Kind.jsonEncoder.encode(EventsRequest(events: encodable))
   }
