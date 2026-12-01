@@ -341,4 +341,34 @@ struct WaitForFailedConfigTests {
     }
     #expect(dependencyContainer.configManager.store.state.configState.failure != nil)
   }
+
+  @available(iOS 16.0, macOS 13.0, watchOS 9.0, *)
+  @Test(
+    "In the background, a failed config that's already being fetched again isn't waited for",
+    .timeLimit(.minutes(1))
+  )
+  func backgroundDoesNotWaitForAStartedFetch() async {
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    network.isWaitingForForegroundValue = true
+    dependencyContainer.network = network
+    // The fetch was started in the foreground and is waiting for the app to come back to it.
+    dependencyContainer.configManager.store.update(ConfigUpdate.failed(NetworkError.noInternet))
+    dependencyContainer.configManager.store.update(ConfigUpdate.retrievingAfterFailure)
+    let inactivePublisher = CurrentValueSubject<SubscriptionStatus, Never>(.inactive)
+      .eraseToAnyPublisher()
+    let request = PresentationRequest.stub()
+      .setting(\.flags.subscriptionStatus, to: inactivePublisher)
+
+    await #expect(throws: PresentationPipelineError.self) {
+      try await Superwall.shared.waitForSubsStatusAndConfig(
+        request,
+        dependencyContainer: dependencyContainer
+      )
+    }
+    #expect(dependencyContainer.configManager.store.state.configState == .retrieving)
+  }
 }

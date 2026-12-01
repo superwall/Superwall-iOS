@@ -70,12 +70,25 @@ struct ConfigUpdateTests {
     #expect(retried.configState == .retrieving)
     #expect(retried.retryCount == 0)
     #expect(retried.publications == failed.publications + 1)
+    #expect((retried.failureBeingRetried as? TestError)?.message == "offline")
 
     var retrieved = ConfigManagerState()
     retrieved.configState = .retrieved(.stub())
     let unchanged = ConfigUpdate.retrievingAfterFailure.reduce(retrieved)
     #expect(unchanged.config != nil)
     #expect(unchanged.publications == retrieved.publications)
+    #expect(unchanged.failureBeingRetried == nil)
+  }
+
+  @Test("The failure being retried is forgotten once the fetch ends")
+  func failureBeingRetriedEndsWithTheFetch() {
+    var failed = ConfigManagerState()
+    failed.configState = .failed(TestError("offline"))
+    let retried = ConfigUpdate.retrievingAfterFailure.reduce(failed)
+
+    #expect(ConfigUpdate.retrying(attempt: 1).reduce(retried).failureBeingRetried != nil)
+    #expect(ConfigUpdate.retrieved(.stub()).reduce(retried).failureBeingRetried == nil)
+    #expect(ConfigUpdate.failed(TestError("still offline")).reduce(retried).failureBeingRetried == nil)
   }
 
   @Test("Only config state updates count as publications")

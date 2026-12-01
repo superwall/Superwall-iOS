@@ -218,6 +218,12 @@ class ConfigManager {
     state.failure != nil && store.state.configState.failure != nil
   }
 
+  /// The failure that the fetch started by ``fetchConfigurationIfFailed()``
+  /// is recovering from, until that fetch finishes.
+  var failureBeingRetried: Error? {
+    store.read { $0.failureBeingRetried }
+  }
+
   /// Fetches the config again if the last fetch failed.
   ///
   /// Called when the app becomes active and when `register` needs the config,
