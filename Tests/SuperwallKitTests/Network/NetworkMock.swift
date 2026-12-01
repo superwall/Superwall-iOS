@@ -19,6 +19,8 @@ final class NetworkMock: Network {
   /// When set, `getConfig` returns what this returns instead of
   /// `configReturnValue`, so a test can hold a request open.
   var getConfigHandler: (() async throws -> Config)?
+  /// What `isWaitingForForeground` returns.
+  var isWaitingForForegroundValue = false
   /// The `maxRetry` of each `getConfig` call, in order.
   var getConfigMaxRetries: [Int?] = []
   var getWebEntitlementsResponse: RedeemResponse?
@@ -76,6 +78,10 @@ final class NetworkMock: Network {
 
   override func sendSessionEvents(_ session: SessionEventsRequest) async {
     sentSessionEvents = session
+  }
+
+  override var isWaitingForForeground: Bool {
+    isWaitingForForegroundValue
   }
 
   @MainActor

@@ -23,9 +23,12 @@ extension Superwall {
   ) async throws {
     let dependencyContainer = dependencyContainer ?? self.dependencyContainer
 
-    // A config that failed to load is fetched again now, as on Android, and
-    // waited for.
-    dependencyContainer.configManager.fetchConfigurationIfFailed()
+    // A config that failed to load is fetched again now and waited for. In
+    // the background the fetch would wait for the app to come to the
+    // foreground, so the failure is reported straight away instead.
+    if !dependencyContainer.network.isWaitingForForeground {
+      dependencyContainer.configManager.fetchConfigurationIfFailed()
+    }
 
     // First try to get config. If no config, wait for it.
     if dependencyContainer.configManager.config == nil {
