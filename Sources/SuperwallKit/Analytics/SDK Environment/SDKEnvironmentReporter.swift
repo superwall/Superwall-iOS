@@ -69,20 +69,26 @@ actor SDKEnvironmentReportOnce {
   static let shared = SDKEnvironmentReportOnce()
   private var report: Task<Bool, Never>?
 
-  /// Returns whether the report sent the event. Callers that arrive while a report
-  /// is running, or after one has sent, get that report's result.
+  /// Returns whether a report sent the event. A caller that arrives after one has
+  /// sent gets that report's result.
   @discardableResult
   func run(_ makeReporter: @escaping @Sendable () -> SDKEnvironmentReporter) async -> Bool {
-    if let report = report {
-      return await report.value
+    // A report that didn't send may have been turned away because tracking was
+    // off when it tried. A call that came in while it ran may be the one for
+    // tracking coming back on, so it waits its turn and then tries again itself.
+    while let running = report {
+      if await running.value {
+        return true
+      }
+      if report == running {
+        report = nil
+      }
     }
     let report = Task {
       await makeReporter().reportIfChanged()
     }
     self.report = report
     let didSend = await report.value
-    // One that didn't send may have been turned away because tracking was off,
-    // so the next call tries again.
     if !didSend,
       self.report == report {
       self.report = nil

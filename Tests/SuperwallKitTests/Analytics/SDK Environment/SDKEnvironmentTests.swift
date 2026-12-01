@@ -672,6 +672,40 @@ struct SDKEnvironmentTests {
     #expect(storedHash.value == SDKEnvironmentInfo.stub().sdkHash)
   }
 
+  // Tracking can come back on while the report that was turned away is still
+  // finishing.
+  @Test func reportOnce_triesAgainForACallThatOverlappedAReportThatDidntSend() async {
+    let isTrackingOn = Box(false)
+    let storedHash = Box<String?>(nil)
+    let sends = Counter()
+    let reporter = SDKEnvironmentReporter(
+      scan: { .stub() },
+      savedHash: { storedHash.value },
+      saveHash: { storedHash.value = $0 },
+      send: { _ in
+        sends.increment()
+        let wasTrackingOn = isTrackingOn.value
+        // Holds the send open after it's been turned away.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        return wasTrackingOn
+      }
+    )
+    let once = SDKEnvironmentReportOnce()
+
+    async let atLaunch = once.run { reporter }
+    for _ in 0..<400 where sends.value < 1 {
+      try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    isTrackingOn.value = true
+    let afterTurningOn = await once.run { reporter }
+    let didSendAtLaunch = await atLaunch
+
+    #expect(!didSendAtLaunch)
+    #expect(afterTurningOn)
+    #expect(sends.value == 2)
+    #expect(storedHash.value == SDKEnvironmentInfo.stub().sdkHash)
+  }
+
   @Test func savedHash_isOnePerInstallAndSurvivesReset() {
     // `reset()` clears the cache and user-specific documents, never these.
     #expect(SDKEnvironmentHash.directory == .appSpecificDocuments)
