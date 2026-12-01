@@ -1560,7 +1560,7 @@ struct PaywallMessageHandlerTests {
     #expect(delegate.stripeCheckoutSubmit?.productId == "prod_123")
   }
 
-  // MARK: - Lenient decoding, matching the Android SDK
+  // MARK: - Lenient decoding
 
   private func decode(_ body: String) throws -> [PaywallMessage] {
     let wrapped = try JSONDecoder.fromSnakeCase.decode(
@@ -1606,6 +1606,21 @@ struct PaywallMessageHandlerTests {
       """)
 
     #expect(messages == [.purchase(productId: nil, shouldDismiss: false, product: "primary")])
+  }
+
+  @Test
+  func decodePurchase_withAnEmptyProductId_usesTheReferenceName() throws {
+    let messages = try decode("""
+      {"version":1,"payload":{"events":[
+        {"event_name":"purchase","product_identifier":"","product":"primary"},
+        {"event_name":"purchase","product_identifier":"  ","product":"secondary"}
+      ]}}
+      """)
+
+    #expect(messages == [
+      .purchase(productId: nil, shouldDismiss: true, product: "primary"),
+      .purchase(productId: nil, shouldDismiss: true, product: "secondary")
+    ])
   }
 
   @Test

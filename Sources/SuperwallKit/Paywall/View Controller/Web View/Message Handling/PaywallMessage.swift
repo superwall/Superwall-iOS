@@ -268,8 +268,9 @@ enum PaywallMessage: Decodable, Equatable {
         return
       case .purchase:
         // The page leaves out the id when it has no product loaded for the
-        // slot, so the reference name alone is enough.
-        let productId = try? values.decode(String.self, forKey: .productId)
+        // slot, or sends it empty, so the reference name alone is enough.
+        let productId = (try? values.decode(String.self, forKey: .productId))
+          .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         let product = try? values.decode(String.self, forKey: .product)
         if productId != nil || product != nil {
           let shouldDismiss = try values.decodeIfPresent(Bool.self, forKey: .shouldDismiss) ?? true
