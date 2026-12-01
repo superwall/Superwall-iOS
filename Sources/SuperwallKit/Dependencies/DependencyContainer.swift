@@ -792,10 +792,6 @@ extension DependencyContainer: RestoreAccessFactory {
 
 // MARK: - ConfigStateFactory
 extension DependencyContainer: ConfigStateFactory {
-  func makeConfigState() -> CurrentValueSubject<ConfigState, any Error> {
-    return configManager.configState
-  }
-
   func waitForConfig() async throws -> Config {
     return try await configManager.configOrThrow()
   }

@@ -245,6 +245,21 @@ struct ConfigManagerStoreTests {
     #expect(!configManager.fetchConfigurationIfFailed())
   }
 
+  @Test("A received failure only counts while the store still holds a failure")
+  func isCurrentFailure() {
+    let (configManager, _, container) = makeConfigManager()
+    defer { withExtendedLifetime(container) {} }
+    let failure = ConfigState.failed(TestError("offline"))
+
+    configManager.store.update(ConfigUpdate.failed(TestError("offline")))
+    #expect(configManager.isCurrentFailure(failure))
+    #expect(!configManager.isCurrentFailure(.retrieving))
+
+    // Another fetch has started, so a failure still being delivered is stale.
+    configManager.store.update(ConfigUpdate.retrievingAfterFailure)
+    #expect(!configManager.isCurrentFailure(failure))
+  }
+
   @available(iOS 16.0, macOS 13.0, watchOS 9.0, *)
   @Test(
     "A fetch after a failure makes one attempt, so a caller waiting on it isn't held up by retries",

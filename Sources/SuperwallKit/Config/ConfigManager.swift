@@ -14,23 +14,6 @@ import UIKit
 #endif
 
 class ConfigManager {
-  /// A publisher that emits just once only when `config` is non-`nil`, and
-  /// fails if the config can't be fetched.
-  var hasConfig: AnyPublisher<Config, Error> {
-    configState
-      .tryCompactMap { [store] state -> Config? in
-        // A failure from an earlier fetch can arrive after a new fetch has
-        // started. See `configOrThrow()`.
-        if let error = state.failure,
-          store.state.configState.failure != nil {
-          throw error
-        }
-        return state.getConfig()
-      }
-      .first()
-      .eraseToAnyPublisher()
-  }
-
   /// Holds the config state.
   let store = ConfigStore(initial: ConfigManagerState())
 
@@ -227,7 +210,15 @@ class ConfigManager {
     }
   }
 
-  /// Fetches the config again if the last fetch failed, as Android does.
+  /// Whether `state`, received from `configState`, is a failure that still
+  /// stands. A failure can still be on its way to subscribers after
+  /// ``fetchConfigurationIfFailed()`` has started another fetch, and then it
+  /// says nothing about that fetch.
+  func isCurrentFailure(_ state: ConfigState) -> Bool {
+    state.failure != nil && store.state.configState.failure != nil
+  }
+
+  /// Fetches the config again if the last fetch failed.
   ///
   /// Called when the app becomes active and when `register` needs the config,
   /// so a temporary outage at launch doesn't leave the SDK without a config

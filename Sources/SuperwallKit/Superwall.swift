@@ -1568,8 +1568,9 @@ public final class Superwall: NSObject, ObservableObject {
 
     // The device's customer info loads once config is retrieved, so it never
     // arrives if config fails.
-    let configFailed = dependencyContainer.configManager.configState
-      .first { $0.failure != nil }
+    let configManager: ConfigManager = dependencyContainer.configManager
+    let configFailed = configManager.configState
+      .first { configManager.isCurrentFailure($0) }
       .map { _ -> CustomerInfo? in nil }
       .catch { _ in Just(nil) }
     let loaded = $customerInfo
