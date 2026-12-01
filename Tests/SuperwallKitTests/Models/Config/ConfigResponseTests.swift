@@ -628,8 +628,7 @@ struct ConfigTypeTests {
   }
 }
 
-/// The backend's `/static_config` shape: the base case of the iOS/Android parity corpus, also in
-/// the Android SDK's tests at `superwall/src/test/resources/parity/static_config.json`.
+/// The backend's `/static_config` shape, used as the starting point for the decoding tests below.
 private let parityStaticConfig = #"""
 {
   "toggles": [
@@ -960,8 +959,8 @@ private let parityStaticConfig = #"""
 }
 """#
 
-/// Decodes `parityStaticConfig` changed one field at a time, as the Android SDK's
-/// `ConfigDecodingCompatibilityTest` does, so both SDKs accept the same payloads.
+/// Decodes `parityStaticConfig` changed one field at a time, to check which payloads are
+/// accepted and what a missing or unknown value falls back to.
 struct ConfigDecodingCompatibilityTests {
   private func mutate(_ path: [Any], _ change: (Any?) -> Any?) throws -> Data {
     let root = try JSONSerialization.jsonObject(with: Data(parityStaticConfig.utf8))
@@ -1028,7 +1027,7 @@ struct ConfigDecodingCompatibilityTests {
   }
 
   // config-7
-  @Test func productsWithAnUnknownBillingPlanOrNoEntitlementsAreKept() throws {
+  @Test func productsWithAnUnknownBillingPlanAreKept() throws {
     let billingPlan = try decode(mutate(paywall + ["products_v2", 0, "store_product", "billing_plan_type"]) { _ in "YEARLY" })
     let product = try #require(billingPlan.paywalls.first?.products.first)
     #expect(product.id == "com.app.annual")
@@ -1037,9 +1036,6 @@ struct ConfigDecodingCompatibilityTests {
     } else {
       Issue.record("Expected an App Store product")
     }
-
-    let noEntitlements = try decode(mutate(paywall + ["products_v2", 0, "entitlements"]) { _ in nil })
-    #expect(noEntitlements.paywalls.first?.products.first?.entitlements == [])
 
     let noType = try decode(mutate(paywall + ["products_v2", 0, "entitlements", 0, "type"]) { _ in nil })
     #expect(noType.paywalls.first?.products.first?.entitlements.first?.type == .serviceLevel)
@@ -1065,6 +1061,32 @@ struct ConfigDecodingCompatibilityTests {
 
     let roundTrip = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(config))
     #expect(roundTrip.preloadingDisabled.triggers == ["app_open", "campaign_trigger"])
+  }
+
+  @Test func productsWithoutEntitlementsAreDropped() throws {
+    // Kept with no entitlements, the product could be bought without unlocking anything.
+    let base = try decode(Data(parityStaticConfig.utf8))
+    #expect(base.paywalls.first?.products.contains { $0.id == "com.app.annual" } == true)
+    #expect(base.products.contains { $0.id == "com.app.annual" })
+
+    let paywallProduct = try decode(mutate(paywall + ["products_v2", 0, "entitlements"]) { _ in nil })
+    let paywallProducts = try #require(paywallProduct.paywalls.first?.products)
+    #expect(!paywallProducts.contains { $0.id == "com.app.annual" })
+    #expect(paywallProducts.count == (base.paywalls.first?.products.count ?? 0) - 1)
+
+    let configProduct = try decode(mutate(["products_v3", 0, "entitlements"]) { _ in nil })
+    #expect(!configProduct.products.contains { $0.id == "com.app.annual" })
+    #expect(configProduct.products.count == base.products.count - 1)
+  }
+
+  @Test func anUnknownPreloadBehaviorKeepsTheTriggerWithoutPreloading() throws {
+    let rule: [Any] = ["trigger_options", 0, "rules", 0]
+    let unknown = try decode(mutate(rule + ["preload", "behavior"]) { _ in "SOMETIMES" })
+    let audience = try #require(unknown.triggers.first?.audiences.first)
+    #expect(audience.preload.behavior == .never)
+
+    let lowercase = try decode(mutate(rule + ["preload", "behavior"]) { _ in "always" })
+    #expect(lowercase.triggers.first?.audiences.first?.preload.behavior == .always)
   }
 
   @Test func aTriggerThatCantBeDecodedIsDropped() throws {

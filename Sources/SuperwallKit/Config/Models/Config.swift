@@ -96,15 +96,40 @@ struct Config: Codable, Equatable {
     buildId = try values.decode(String.self, forKey: .buildId)
     // A trigger that can't be decoded is dropped whole (never one of its audiences, which could
     // let a later, broader audience match) rather than failing the config.
+    // Its placement then behaves as if it isn't in a campaign, so the drop is logged.
     let throwableTriggers = try values.decode([Throwable<Trigger>].self, forKey: .triggers)
-    triggers = Set(throwableTriggers.compactMap { try? $0.result.get() })
+    triggers = Set(throwableTriggers.compactMap { throwableTrigger in
+      switch throwableTrigger.result {
+      case .success(let trigger):
+        return trigger
+      case .failure(let error):
+        Logger.debug(
+          logLevel: .warn,
+          scope: .configManager,
+          message: "Skipped a campaign placement in the config because it couldn't be read.",
+          error: error
+        )
+        return nil
+      }
+    })
     paywalls = try values.decode([Paywall].self, forKey: .paywalls)
     logLevel = try values.decode(Int.self, forKey: .logLevel)
     appSessionTimeout = try values.decode(Milliseconds.self, forKey: .appSessionTimeout)
     featureFlags = try FeatureFlags(from: decoder)
     preloadingDisabled = try values.decode(PreloadingDisabled.self, forKey: .preloadingDisabled)
     attribution = try values.decodeIfPresent(Attribution.self, forKey: .attribution)
-    web2appConfig = try? values.decodeIfPresent(Web2AppConfig.self, forKey: .web2appConfig)
+    do {
+      web2appConfig = try values.decodeIfPresent(Web2AppConfig.self, forKey: .web2appConfig)
+    } catch {
+      // Web checkout then uses its default entitlement refresh time and has no restore link.
+      Logger.debug(
+        logLevel: .warn,
+        scope: .configManager,
+        message: "Ignored the web checkout settings in the config because they couldn't be read.",
+        error: error
+      )
+      web2appConfig = nil
+    }
     prioritizedCampaignId = try values.decodeIfPresent(String.self, forKey: .prioritizedCampaignId)
     iosAppId = try values.decodeIfPresent(String.self, forKey: .iosAppId)
     bundleIdConfig = try values.decodeIfPresent(String.self, forKey: .bundleIdConfig)
