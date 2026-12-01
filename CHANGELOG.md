@@ -16,6 +16,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
 - Fixes `appVersionPadded` and `sdkVersionPadded` turning a very large version number into a negative one.
 - Fixes a crash working out `appVersionPadded` for a version such as `1-.`.
+- Fixes a crash when Objective-C code sets a user attribute whose key starts with `@`.
 
 ## 4.19.2
 
