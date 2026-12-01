@@ -49,31 +49,20 @@ final class EvaluationContext: HostContext {
       return ""
     }
 
-    let number: Int?
-    if let window = Self.placementCountWindow(for: type) {
-      // We don't add one here because the placement data is saved before
-      // we do the count.
-      number = storage.coreDataManager.countPlacementAndWait(
-        placementName,
-        since: window.startDate
+    // The placement being checked has already been saved, so a count includes it
+    // without adding one. Passing it on means the time since that same placement
+    // is measured from the one before it.
+    var number = storage.coreDataManager.getComputedPropertySincePlacementAndWait(
+      placement,
+      request: ComputedPropertyRequest(
+        type: type,
+        placementName: placementName
       )
-    } else {
-      // The placement being checked has already been saved. Passing it on means
-      // the time since that same placement is measured from the one before it.
-      let timeSince = storage.coreDataManager.getComputedPropertySincePlacementAndWait(
-        placement,
-        request: ComputedPropertyRequest(
-          type: type,
-          placementName: placementName
-        )
-      )
-      if timeSince == nil, placement?.name == placementName {
-        // The first time a placement happens there's none before it, so it's
-        // measured from itself.
-        number = 0
-      } else {
-        number = timeSince
-      }
+    )
+    if number == nil, placement?.name == placementName {
+      // Only a time since can be missing. The first time a placement happens
+      // there's none before it, so it's measured from itself.
+      number = 0
     }
 
     guard
@@ -154,11 +143,20 @@ func toPassableValue(from anyValue: Any) -> PassableValue {
     if CFGetTypeID(number) == CFBooleanGetTypeID() {
       return .bool(number.boolValue)
     }
-    // A `Float` with a fraction would otherwise match `Int` below and lose it.
-    if hasFraction(number) {
-      return .float(number.doubleValue)
+    if CFNumberIsFloatType(number) {
+      let value = double(from: number)
+      if !value.isFinite {
+        // JSON can't hold NaN or infinity, so the values for the audience filter
+        // couldn't be encoded and no filter would match.
+        return .null
+      }
+      if Int(exactly: value) == nil {
+        // It has a fraction or is too large for an `Int`. A `Float` or `CGFloat`
+        // matches none of the cases below, and would be cut down to an `Int`.
+        return .float(value)
+      }
     }
-    // If not a boolean or floating point, let the switch handle the rest
+    // If not a boolean, let the switch handle the rest
   }
 
   switch anyValue {
@@ -182,19 +180,12 @@ func toPassableValue(from anyValue: Any) -> PassableValue {
   case let value as [Any]:
     return .list(value.map { toPassableValue(from: $0) })
   case let value as JSON:
-    if value.type == .number,
-      let number = value.number,
-      hasFraction(number) {
-      // SwiftyJSON's `int` truncates a number with a fraction.
-      return .float(number.doubleValue)
-    } else if let int = value.int {
-      return .int(int)
-    } else if let uint = value.uInt64 {
-      return .uint(uint)
-    } else if let float = value.double {
-      return .float(float)
-    } else if let bool = value.bool {
-      return .bool(bool)
+    // SwiftyJSON's `int` isn't used: it gives a value for every number and bool,
+    // cutting off a fraction and wrapping a number too large for an `Int`.
+    if value.type == .number {
+      return passableNumber(value.numberValue)
+    } else if value.type == .bool {
+      return .bool(value.boolValue)
     } else if let string = value.string {
       return .string(string)
     } else if let array = value.array {
@@ -228,12 +219,31 @@ func toPassableValue(from anyValue: Any) -> PassableValue {
   }
 }
 
-/// Whether `number` is floating point and not a whole number, such as `Float(5.5)`.
-/// Whole floating-point numbers still become integers, as they always have.
-private func hasFraction(_ number: NSNumber) -> Bool {
-  guard CFNumberIsFloatType(number) else {
-    return false
+/// A number read from JSON: an integer when it's whole and fits one, otherwise a float.
+/// NaN and infinity become null.
+private func passableNumber(_ number: NSNumber) -> PassableValue {
+  if CFNumberIsFloatType(number) {
+    let value = double(from: number)
+    if !value.isFinite {
+      return .null
+    }
+    if let int = Int(exactly: value) {
+      return .int(int)
+    }
+    return .float(value)
   }
-  let value = number.doubleValue
-  return !value.isFinite || value.rounded(.towardZero) != value
+  if let int = Int(exactly: number) {
+    return .int(int)
+  }
+  return .uint(number.uint64Value)
+}
+
+/// The number as a `Double`. A 32-bit float goes through its shortest text form, so
+/// `Float(9.99)` is `9.99` and not `9.989999771118164`, the nearest `Double` to what it stores.
+private func double(from number: NSNumber) -> Double {
+  let type = CFNumberGetType(number)
+  if type == .float32Type || type == .floatType {
+    return Double("\(number.floatValue)") ?? number.doubleValue
+  }
+  return number.doubleValue
 }

@@ -287,6 +287,9 @@ extension CoreDataManager {
     _ placement: PlacementData?,
     request: ComputedPropertyRequest
   ) -> Int? {
+    if let window = EvaluationContext.placementCountWindow(for: request.type) {
+      return countPlacementAndWait(request.placementName, since: window.startDate)
+    }
     guard Self.isSaved(placementNamed: request.placementName) else {
       return nil
     }

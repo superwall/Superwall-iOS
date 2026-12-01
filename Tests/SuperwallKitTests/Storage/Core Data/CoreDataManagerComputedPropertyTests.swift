@@ -79,7 +79,7 @@ struct CoreDataManagerComputedPropertyTests {
   }
 
   /// The attribute form of a placement count (`device.placementsInDay_<name>`)
-  /// used to be missing. It's now the count, the same as the function form.
+  /// is the count, the same as the function form.
   @Test func placementCount_countsPlacementsInTheWindow() async {
     _ = await save("opened", secondsAgo: 2 * 86400)
     _ = await save("opened", secondsAgo: 3600)
@@ -100,6 +100,28 @@ struct CoreDataManagerComputedPropertyTests {
 
     #expect(inDay == 2)
     #expect(sinceInstall == 3)
+    #expect(never == 0)
+  }
+
+  @Test func placementCount_isTheSameOnTheCallingThread() async {
+    _ = await save("opened", secondsAgo: 2 * 86400)
+    let current = await save("opened", secondsAgo: 0)
+
+    let inDay = coreDataManager.getComputedPropertySincePlacementAndWait(
+      current,
+      request: ComputedPropertyRequest(type: .placementsInDay, placementName: "opened")
+    )
+    let sinceInstall = coreDataManager.getComputedPropertySincePlacementAndWait(
+      current,
+      request: ComputedPropertyRequest(type: .placementsSinceInstall, placementName: "opened")
+    )
+    let never = coreDataManager.getComputedPropertySincePlacementAndWait(
+      nil,
+      request: ComputedPropertyRequest(type: .placementsInWeek, placementName: "missing")
+    )
+
+    #expect(inDay == 1)
+    #expect(sinceInstall == 2)
     #expect(never == 0)
   }
 }

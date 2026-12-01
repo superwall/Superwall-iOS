@@ -337,11 +337,104 @@ struct EvaluationContextTests {
     return nil
   }
 
-  /// A `Float` with a fraction used to be truncated to an integer, so
-  /// `params.price > 5` was false for a price of 5.5.
+  private static func uint(_ value: PassableValue) -> UInt64? {
+    if case let .uint(uint) = value {
+      return uint
+    }
+    return nil
+  }
+
+  private static func isNull(_ value: PassableValue) -> Bool {
+    if case .null = value {
+      return true
+    }
+    return false
+  }
+
+  /// A `Float` keeps its fraction, so `params.price > 5` is true for a price of 5.5.
   @Test func floatWithFractionStaysFloat() {
     #expect(Self.double(toPassableValue(from: Float(5.5))) == 5.5)
     #expect(Self.double(toPassableValue(from: 5.5)) == 5.5)
+  }
+
+  /// 9.99 has no exact 32-bit form. It reaches the filter as 9.99, not as the
+  /// nearest `Double` to what the `Float` stores.
+  @Test func floatKeepsTheValueItWasWrittenAs() {
+    #expect(Self.double(toPassableValue(from: Float(9.99))) == 9.99)
+    #expect(Self.double(toPassableValue(from: NSNumber(value: Float(9.99)))) == 9.99)
+    #expect(Self.double(toPassableValue(from: JSON(Float(9.99)))) == 9.99)
+    #expect(Self.double(toPassableValue(from: CGFloat(9.99))) == 9.99)
+    #expect(Self.double(toPassableValue(from: 9.99)) == 9.99)
+    #expect(Self.double(toPassableValue(from: Decimal(string: "9.99")!)) == 9.99)
+
+    guard case let .map(map) = toPassableValue(from: JSON(["price": Float(9.99)])) else {
+      Issue.record("Expected a map")
+      return
+    }
+    #expect(map["price"].flatMap(Self.double) == 9.99)
+  }
+
+  @Test(arguments: [
+    Double.nan as Any,
+    Double.infinity as Any,
+    -Double.infinity as Any,
+    Float.nan as Any,
+    Float.infinity as Any,
+    CGFloat.nan as Any,
+    NSNumber(value: Double.nan) as Any,
+    JSON(Double.nan) as Any,
+    JSON(Float.infinity) as Any
+  ] as [Any])
+  func nonFiniteNumberIsNull(_ value: Any) {
+    #expect(Self.isNull(toPassableValue(from: value)))
+  }
+
+  @Test func attributesWithANonFiniteNumberCanBeEncoded() throws {
+    let attributes: [String: Any] = [
+      "progress": CGFloat.nan,
+      "ratio": Double.infinity,
+      "nested": ["rate": Float.nan, "list": [Double.nan, 1.5]] as [String: Any],
+      "plan": "pro"
+    ]
+
+    let data = try JSONEncoder().encode(attributes.toPassableValue())
+    let decoded = try JSONDecoder().decode(PassableValue.self, from: data)
+
+    guard case let .map(map) = decoded else {
+      Issue.record("Expected a map")
+      return
+    }
+    #expect(map["progress"].map(Self.isNull) == true)
+    #expect(map["ratio"].map(Self.isNull) == true)
+    #expect(map.keys.sorted() == ["nested", "plan", "progress", "ratio"])
+  }
+
+  @Test func wholeNumberTooLargeForAnIntKeepsItsValue() {
+    #expect(Self.double(toPassableValue(from: Float(1e30))) == 1e30)
+    #expect(Self.double(toPassableValue(from: 1e30)) == 1e30)
+    #expect(Self.double(toPassableValue(from: JSON(1e30))) == 1e30)
+    #expect(Self.uint(toPassableValue(from: UInt64.max)) == UInt64.max)
+    #expect(Self.uint(toPassableValue(from: JSON(UInt64.max))) == UInt64.max)
+    #expect(Self.int(toPassableValue(from: JSON(Int.min))) == Int.min)
+  }
+
+  @Test func boolInJSONStaysBool() {
+    guard case .bool(true) = toPassableValue(from: JSON(true)) else {
+      Issue.record("Expected a bool")
+      return
+    }
+    guard case let .list(list) = toPassableValue(from: JSON([true, false, 1])) else {
+      Issue.record("Expected a list")
+      return
+    }
+    guard
+      case .bool(true) = list[0],
+      case .bool(false) = list[1],
+      case .int(1) = list[2]
+    else {
+      Issue.record("Expected two bools and an int")
+      return
+    }
   }
 
   @Test func floatInPlacementParametersStaysFloat() {
@@ -359,6 +452,9 @@ struct EvaluationContextTests {
     #expect(Self.int(toPassableValue(from: 5)) == 5)
     #expect(Self.int(toPassableValue(from: NSNumber(value: 5.0))) == 5)
     #expect(Self.int(toPassableValue(from: JSON(5))) == 5)
+    #expect(Self.int(toPassableValue(from: Float(5))) == 5)
+    #expect(Self.int(toPassableValue(from: CGFloat(5))) == 5)
+    #expect(Self.int(toPassableValue(from: JSON(5.0))) == 5)
   }
 }
 
