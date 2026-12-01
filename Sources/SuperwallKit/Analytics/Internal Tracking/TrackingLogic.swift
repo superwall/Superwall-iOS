@@ -36,6 +36,7 @@ enum TrackingLogic {
 
     // Add a special property if it's a superwall placement
     let isSuperwallEvent = trackablePlacement is TrackableSuperwallEvent
+      || trackablePlacement is TrackablePrivateEvent
 
     var audienceFilterParams: [String: Any] = [
       "$is_standard_event": isSuperwallEvent,
@@ -167,6 +168,7 @@ enum TrackingLogic {
   /// Checks whether the user is registering a placement with the same name as a superwall event.
   static func checkNotSuperwallEvent(_ event: String) throws {
     let isSuperwallEvent = SuperwallEventObjc.allCases.contains { $0.description == event }
+      || PrivateSuperwallEvent.names.contains(event)
     guard isSuperwallEvent else {
       return
     }

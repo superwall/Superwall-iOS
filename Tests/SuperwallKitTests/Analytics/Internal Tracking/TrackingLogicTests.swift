@@ -372,6 +372,13 @@ struct TrackingLogicTests {
     } catch {}
   }
 
+  // Its parameters are left out of the logs, and Superwall reads it as the SDK's own.
+  @Test func checkNotSuperwallEvent_isPrivateSuperwallEvent() {
+    #expect(throws: (any Error).self) {
+      try TrackingLogic.checkNotSuperwallEvent("sdk_environment")
+    }
+  }
+
   @Test func checkNotSuperwallEvent_isNotSuperwallEvent() {
     do {
       try TrackingLogic.checkNotSuperwallEvent("my_random_event")
