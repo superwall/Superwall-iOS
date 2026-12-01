@@ -185,6 +185,7 @@ struct ConfigManagerStoreTests {
     #expect(completion == nil)
   }
 
+  @available(iOS 16.0, macOS 13.0, watchOS 9.0, *)
   @Test(
     "A failed fetch is fetched again by fetchConfigurationIfFailed, and only then",
     .timeLimit(.minutes(1))
@@ -244,6 +245,7 @@ struct ConfigManagerStoreTests {
     #expect(!configManager.fetchConfigurationIfFailed())
   }
 
+  @available(iOS 16.0, macOS 13.0, watchOS 9.0, *)
   @Test(
     "A recovery fetch isn't failed by the earlier failure still being delivered",
     .timeLimit(.minutes(1))
