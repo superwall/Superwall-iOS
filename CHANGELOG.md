@@ -5,12 +5,13 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 ## 4.19.3
 
 ### Fixes
-- Fixes the paywall waiting over five months, instead of 15 seconds, for a paywall URL that doesn't respond before trying the next one. The URL's timeout, sent in milliseconds, was read as seconds and multiplied by 1,000.
-- Fixes the config failing to load when a paywall's offline archive manifest couldn't be read or used a value this version doesn't know. The manifest is now ignored instead.
-- Fixes a product disappearing from a paywall when its billing plan type was one this version doesn't know, or it had no entitlements. The billing plan is now treated as unknown and the product has no entitlements. An entitlement without a type is a service level entitlement.
-- Fixes the config failing to load when preloading was turned off for some placements, which the backend sends as `{"event_name": ...}` objects, when attribution settings were missing their `enabled` value, or when web checkout settings couldn't be read. A campaign that can't be read is now skipped instead of failing the whole config, and a preload behavior is matched regardless of case, as on Android.
-- Fixes a crash on a config refresh when the previous config had two paywalls with the same identifier, and when an audience's variant percentages added up to less than zero.
-- Preloading now preloads only the first IF_TRUE audience that matches in each campaign, as Android does, since that's the one a placement shows. It used to preload every matching one.
+- Fixes a paywall waiting far too long for a paywall address that doesn't respond before trying the next one.
+- Fixes the config failing to load when a paywall's offline files settings can't be read.
+- Fixes a product missing from a paywall when it uses a billing plan this version doesn't know.
+- Fixes the config failing to load when preloading is turned off for some placements, or when its attribution or web checkout settings are incomplete.
+- Fixes the whole config failing to load when one campaign can't be read, by skipping just that campaign.
+- Fixes a crash when a refreshed config lists the same paywall twice, or when an audience's percentages add up to less than zero.
+- Preloads only the paywall of the first matching audience in each campaign, which is the one a placement shows.
 
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 
