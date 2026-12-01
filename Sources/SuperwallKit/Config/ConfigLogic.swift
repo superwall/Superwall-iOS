@@ -260,13 +260,15 @@ enum ConfigLogic {
     return identifiers
   }
 
+  /// When several triggers share a placement name, keeps the last one in the config.
   static func getTriggersByPlacementName(from triggers: Set<Trigger>) -> [String: Trigger] {
-    let triggersDictionary = triggers.reduce([String: Trigger]()) { result, trigger in
-      var result = result
+    return triggers.reduce(into: [String: Trigger]()) { result, trigger in
+      if let kept = result[trigger.placementName],
+        kept.documentOrder > trigger.documentOrder {
+        return
+      }
       result[trigger.placementName] = trigger
-      return result
     }
-    return triggersDictionary
   }
 
   /// Gets the paywall IDs that no longer exist in the newly retrieved config.
