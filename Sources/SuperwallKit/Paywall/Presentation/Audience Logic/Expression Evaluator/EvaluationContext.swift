@@ -182,7 +182,9 @@ func toPassableValue(from anyValue: Any) -> PassableValue {
   case let value as JSON:
     // SwiftyJSON's `int` isn't used: it gives a value for every number and bool,
     // cutting off a fraction and wrapping a number too large for an `Int`.
-    if value.type == .number {
+    if value.type == .null {
+      return .null
+    } else if value.type == .number {
       return passableNumber(value.numberValue)
     } else if value.type == .bool {
       return .bool(value.boolValue)

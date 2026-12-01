@@ -451,6 +451,18 @@ struct EvaluationContextTests {
     }
   }
 
+  /// A null in a list stays null, so `params.items[1] == null` matches.
+  @Test func nullInJSONStaysNull() {
+    #expect(Self.isNull(toPassableValue(from: JSON(NSNull()))))
+
+    guard case let .list(list) = toPassableValue(from: JSON([1, NSNull()])) else {
+      Issue.record("Expected a list")
+      return
+    }
+    #expect(list.count == 2)
+    #expect(list.last.map(Self.isNull) == true)
+  }
+
   @Test func floatInPlacementParametersStaysFloat() {
     let parameters = JSON(["price": Float(5.5), "count": 3, "whole": Float(2)])
     guard case let .map(map) = toPassableValue(from: parameters) else {

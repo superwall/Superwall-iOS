@@ -9,6 +9,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes audience filters rounding down some decimal numbers in placement parameters and user attributes, so a price of 5.5 was read as 5.
 - Fixes a user attribute that's NaN or infinity stopping every audience filter from matching.
 - Fixes placement counts such as `device.placementsInDay_<name>` being missing from audience filters.
+- Fixes a null inside a list in placement parameters not matching `null` in audience filters.
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 
 ## 4.19.2
