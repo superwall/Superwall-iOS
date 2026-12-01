@@ -3590,9 +3590,6 @@ struct WebEntitlementRedeemerTests {
 
   @Test("A web restore that falls short shows only the restore failed alert")
   func testStripeCheckoutComplete_restoreFailure_skipsPurchaseConfirmation() async {
-    guard #available(iOS 14.0, *) else {
-      return
-    }
     let harness = await makeWebPurchaseHarness(
       showsConfirmationAlert: true,
       paywall: makeTieredPaywall()
@@ -3613,9 +3610,6 @@ struct WebEntitlementRedeemerTests {
 
   @Test("A web restore that covers the paywall still shows the purchase confirmation")
   func testStripeCheckoutComplete_restoreSuccess_showsPurchaseConfirmation() async {
-    guard #available(iOS 14.0, *) else {
-      return
-    }
     var paywall = Paywall.stub()
     paywall.productIds = ["stripe|price_1"]
     dependencyContainer.entitlementsInfo.entitlementsByProductId["stripe|price_1"] = [.stub()]
@@ -3635,13 +3629,40 @@ struct WebEntitlementRedeemerTests {
 
   @Test("A web restore counts a granted entitlement as restored")
   func testStripeCheckoutComplete_restore_countsGrantedEntitlements() async {
-    guard #available(iOS 14.0, *) else {
-      return
-    }
     let harness = await makeWebPurchaseHarness(paywall: makeTieredPaywall())
     // The web restores one tier and the app grants the other.
     dependencyContainer.entitlementsInfo.setGranted([Entitlement(id: "other_tier")])
     defer { dependencyContainer.entitlementsInfo.setGranted([]) }
+
+    await harness.redeemer.handleStripeCheckoutComplete(
+      contextId: "ctx_1",
+      productId: "stripe|price_1"
+    )
+
+    let events = harness.delegate.eventsReceived.map { $0.backingData.objcEvent }
+    #expect(events.contains(SuperwallEventObjc.restoreComplete))
+    #expect(!events.contains(SuperwallEventObjc.restoreFail))
+  }
+
+  @Test("A web restore counts an entitlement the purchase controller has active as restored")
+  func testStripeCheckoutComplete_restore_countsPurchaseControllerEntitlements() async {
+    final class ExternalPurchaseController: PurchaseController {
+      @MainActor
+      func purchase(product: StoreProduct) async -> PurchaseResult {
+        return .purchased
+      }
+
+      @MainActor
+      func restorePurchases() async -> RestorationResult {
+        return .restored
+      }
+    }
+    dependencyContainer.purchaseController = ExternalPurchaseController()
+    let harness = await makeWebPurchaseHarness(paywall: makeTieredPaywall())
+    // The web restores one tier and the purchase controller has the other active.
+    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(
+      .active([Entitlement(id: "other_tier")])
+    )
 
     await harness.redeemer.handleStripeCheckoutComplete(
       contextId: "ctx_1",

@@ -951,11 +951,14 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
     superwall: Superwall
   ) async -> (activeEntitlementIds: Set<String>, paywallEntitlementIds: Set<String>) {
     // An expired web entitlement restores nothing, so only active ones count. Active granted
-    // entitlements count too, as they do in the subscription status.
-    let activeEntitlements = mergedEntitlements(webCustomerInfo: response.customerInfo)
+    // entitlements count too, as they do in the subscription status. So do the ones an external
+    // purchase controller has set as active, which only the status knows about.
+    var entitlements = mergedEntitlements(webCustomerInfo: response.customerInfo)
       .union(entitlementsInfo.granted)
-      .filter { $0.isActive }
-    let activeEntitlementIds = Set(activeEntitlements.map { $0.id })
+    if factory.makeHasExternalPurchaseController() {
+      entitlements.formUnion(entitlementsInfo.active)
+    }
+    let activeEntitlementIds = Set(entitlements.filter { $0.isActive }.map { $0.id })
 
     var paywallEntitlementIds: Set<String> = []
 
