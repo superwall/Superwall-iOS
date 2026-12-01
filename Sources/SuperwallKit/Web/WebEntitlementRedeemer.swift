@@ -1056,7 +1056,12 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
 
     let superwallOptions = factory.makeSuperwallOptions()
     #if canImport(WebKit)
+    // A restore that didn't cover the paywall has already shown the restore failed alert.
+    let isUncoveredRestore = completion == .restore
+      && !paywallEntitlementIds.isEmpty
+      && !paywallEntitlementIds.isSubset(of: activeEntitlementIds)
     let showConfirmation = superwallOptions.paywalls.shouldShowWebPurchaseConfirmationAlert
+      && !isUncoveredRestore
     #endif
 
     func afterRedeem() async {
@@ -1101,7 +1106,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
         #if canImport(WebKit)
         if let paywallVc = superwall.paywallViewController,
           !paywallEntitlementIds.isEmpty,
-          paywallEntitlementIds.subtracting(activeEntitlementIds).isEmpty,
+          !isUncoveredRestore,
           superwallOptions.paywalls.automaticallyDismiss {
           await superwall.dismiss(paywallVc, result: .restored)
         }

@@ -3201,6 +3201,7 @@ struct WebEntitlementRedeemerTests {
   private func makeWebPurchaseHarness(
     result: RedemptionResult? = nil,
     automaticallyDismiss: Bool = true,
+    showsConfirmationAlert: Bool = false,
     paywall: Paywall = .stub()
   ) async -> WebPurchaseHarness {
     let cache = dependencyContainer.paywallManager.cache
@@ -3228,6 +3229,9 @@ struct WebEntitlementRedeemerTests {
       paywallArchiveManager: nil,
       customCallbackRegistry: dependencyContainer.customCallbackRegistry
     )
+    await MainActor.run {
+      paywallVc.recordsAlerts = true
+    }
     cache.save(paywallVc, forKey: "web-purchase")
     cache.markPresented(paywallVc, forKey: "web-purchase")
     let finishes = await PaywallFinishRecorder()
@@ -3247,7 +3251,7 @@ struct WebEntitlementRedeemerTests {
     dependencyContainer.delegateAdapter = delegateAdapter
 
     let options = dependencyContainer.makeSuperwallOptions()
-    options.paywalls.shouldShowWebPurchaseConfirmationAlert = false
+    options.paywalls.shouldShowWebPurchaseConfirmationAlert = showsConfirmationAlert
     options.paywalls.automaticallyDismiss = automaticallyDismiss
     let mockNetwork = NetworkMock(options: options, factory: dependencyContainer)
 
@@ -3582,6 +3586,51 @@ struct WebEntitlementRedeemerTests {
     let events = harness.delegate.eventsReceived.map { $0.backingData.objcEvent }
     #expect(events.contains(SuperwallEventObjc.restoreFail))
     #expect(await waitForEvent("transaction_complete", in: harness.webView) == false)
+  }
+
+  @Test("A web restore that falls short shows only the restore failed alert")
+  func testStripeCheckoutComplete_restoreFailure_skipsPurchaseConfirmation() async {
+    guard #available(iOS 14.0, *) else {
+      return
+    }
+    let harness = await makeWebPurchaseHarness(
+      showsConfirmationAlert: true,
+      paywall: makeTieredPaywall()
+    )
+
+    await harness.redeemer.handleStripeCheckoutComplete(
+      contextId: "ctx_1",
+      productId: "stripe|price_1"
+    )
+
+    let events = harness.delegate.eventsReceived.map { $0.backingData.objcEvent }
+    #expect(events.contains(SuperwallEventObjc.restoreFail))
+    let restoreFailedTitle = dependencyContainer.makeSuperwallOptions().paywalls.restoreFailed.title
+    #expect(await harness.paywallVc.alertTitles == [restoreFailedTitle])
+    #expect(harness.delegate.receivedResult?.code == "web_purchase_code")
+    #expect(await harness.finishes.waitForResults().isEmpty)
+  }
+
+  @Test("A web restore that covers the paywall still shows the purchase confirmation")
+  func testStripeCheckoutComplete_restoreSuccess_showsPurchaseConfirmation() async {
+    guard #available(iOS 14.0, *) else {
+      return
+    }
+    var paywall = Paywall.stub()
+    paywall.productIds = ["stripe|price_1"]
+    dependencyContainer.entitlementsInfo.entitlementsByProductId["stripe|price_1"] = [.stub()]
+    let harness = await makeWebPurchaseHarness(showsConfirmationAlert: true, paywall: paywall)
+
+    await harness.redeemer.handleStripeCheckoutComplete(
+      contextId: "ctx_1",
+      productId: "stripe|price_1"
+    )
+
+    let events = harness.delegate.eventsReceived.map { $0.backingData.objcEvent }
+    #expect(events.contains(SuperwallEventObjc.restoreComplete))
+    let titles = await harness.paywallVc.alertTitles
+    #expect(titles.count == 1)
+    #expect(titles.first != dependencyContainer.makeSuperwallOptions().paywalls.restoreFailed.title)
   }
 
   @Test("A web restore counts a granted entitlement as restored")
