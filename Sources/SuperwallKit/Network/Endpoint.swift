@@ -204,10 +204,10 @@ extension Endpoint where
 
     // In the config endpoint we return all the locales, this code will check if:
     // 1. The device locale (ex: en_US) exists in the locales list
-    // 2. The shortend device locale (ex: en, or sr-Latn for sr-Latn_RS) exists in it
+    // 2. The shortened device locale (ex: en, or sr-Latn for sr-Latn_RS) exists in it
     // 3. For a locale with a script, its language alone (ex: sr) exists in it
     // If any exist (preferring the most specific) include the locale in the
-    // the url as a query param. Android checks the same three.
+    // url as a query param.
     if let config = config {
       if config.locales.contains(locale) {
         let localeQuery = URLQueryItem(

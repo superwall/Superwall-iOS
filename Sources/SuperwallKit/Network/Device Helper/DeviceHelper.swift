@@ -37,7 +37,7 @@ class DeviceHelper {
   private var publishedAdConsent: ReportedAdConsent?
   private let adConsentLock = NSLock()
   var localeIdentifier: String {
-    // An empty override means none, as on Android.
+    // An empty override means none.
     if let localeIdentifier = factory.makeLocaleIdentifier(),
       !localeIdentifier.isEmpty {
       return localeIdentifier

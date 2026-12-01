@@ -130,7 +130,7 @@ class AppSessionManager {
   /// the app-wide notification, which every live manager would react to.
   func didBecomeActive() async {
     // A config that failed to load is fetched again each time the app becomes
-    // active, as on Android.
+    // active.
     configManager.fetchConfigurationIfFailed()
     await Superwall.shared.track(InternalSuperwallEvent.AppOpen())
     await sessionCouldRefresh()
