@@ -24,7 +24,21 @@ struct SuperwallProductsResponse: Decodable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     // Decode product by product, so one malformed product doesn't lose all the others.
     let products = try container.decode([Throwable<SuperwallProduct>].self, forKey: .data)
-    data = products.compactMap { try? $0.result.get() }
+    var decoded: [SuperwallProduct] = []
+    for product in products {
+      switch product.result {
+      case .success(let product):
+        decoded.append(product)
+      case .failure(let error):
+        Logger.debug(
+          logLevel: .warn,
+          scope: .network,
+          message: "Skipped a product from the products endpoint that couldn't be read.",
+          error: error
+        )
+      }
+    }
+    data = decoded
   }
 }
 
