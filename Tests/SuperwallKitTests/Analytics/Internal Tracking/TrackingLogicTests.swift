@@ -572,6 +572,40 @@ struct TrackingLogicTests {
     #expect(endpoint.components?.bodyData != nil)
   }
 
+  @Test func processParameters_dropsNonFiniteNumbersOfEveryNumberType() async {
+    let event = UserInitiatedPlacement.Track(
+      rawName: "evt",
+      canImplicitlyTriggerPaywall: false,
+      audienceFilterParams: [
+        "cgFloatNan": CGFloat.nan,
+        "floatInf": Float.infinity,
+        "decimalNan": Decimal.nan,
+        "numberNan": NSNumber(value: Double.nan),
+        "cgFloat": CGFloat(1.5),
+        "float": Float(2.5),
+        "nested": ["cgFloatInf": CGFloat.infinity, "floatNan": Float.nan, "float": Float(3.5)] as [String: Any]
+      ],
+      isFeatureGatable: false
+    )
+
+    let parameters = await TrackingLogic.processParameters(fromTrackableEvent: event, appSessionId: "s")
+
+    #expect(parameters.audienceFilterParams["cgFloatNan"] == nil)
+    #expect(parameters.audienceFilterParams["floatInf"] == nil)
+    #expect(parameters.audienceFilterParams["decimalNan"] == nil)
+    #expect(parameters.audienceFilterParams["numberNan"] == nil)
+    #expect(parameters.delegateParams["cgFloatNan"] == nil)
+    #expect(parameters.audienceFilterParams["cgFloat"] as? CGFloat == 1.5)
+    #expect(parameters.audienceFilterParams["float"] as? Float == 2.5)
+    let nested = parameters.audienceFilterParams["nested"] as? [String: Any]
+    #expect(nested?.count == 1)
+    #expect(nested?["float"] as? Float == 3.5)
+
+    var data = PlacementData(name: "evt", parameters: JSON(parameters.audienceFilterParams), createdAt: Date())
+    data.id = "id"
+    #expect((try? JSONEncoder().encode(EventsRequest(events: [data.jsonData]))) != nil)
+  }
+
   @Test func eventsEndpoint_dropsOnlyTheEventThatCantBeEncoded() throws {
     let good = JSON(["event_id": "good", "parameters": ["k": 1]])
     let bad = JSON(["event_id": "bad", "parameters": ["k": Double.nan]])

@@ -148,10 +148,12 @@ enum TrackingLogic {
     }
     if input is NSArray {
       return nil
-    } else if input is NSDictionary {
-      return removingNonFiniteNumbers(from: input)
-    } else if let number = input as? Double, !number.isFinite {
+    }
+    guard let input = removingNonFiniteNumbers(from: input) else {
       return nil
+    }
+    if input is NSDictionary {
+      return input
     } else {
       let json = JSON(input)
       if json.error == nil {
@@ -172,10 +174,9 @@ enum TrackingLogic {
   /// dictionaries and arrays, or `nil` if the value itself is one.
   static func removingNonFiniteNumbers(from value: Any) -> Any? {
     if let number = value as? NSNumber {
-      // Leaves Bools and Ints untouched; only a Double can be non-finite.
+      // Covers every number type, such as `Float`, `CGFloat` and `Decimal`. Bools and Ints
+      // are always finite.
       return number.doubleValue.isFinite ? value : nil
-    } else if let number = value as? Double {
-      return number.isFinite ? value : nil
     } else if let dictionary = value as? [String: Any] {
       return dictionary.compactMapValues { removingNonFiniteNumbers(from: $0) }
     } else if let dictionary = value as? [AnyHashable: Any] {
