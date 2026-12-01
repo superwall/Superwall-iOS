@@ -896,7 +896,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
       break
     }
 
-    let (allEntitlements, paywallEntitlementIds) = await processEntitlements(
+    let (activeEntitlementIds, paywallEntitlementIds) = await processEntitlements(
       response: response,
       type: type,
       completion: completion,
@@ -934,8 +934,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
       await handleCodeRedemptionCompletion(
         code: code,
         response: response,
-        // An expired web entitlement restores nothing, so only active ones count.
-        allEntitlementIds: Set(allEntitlements.filter { $0.isActive }.map { $0.id }),
+        activeEntitlementIds: activeEntitlementIds,
         paywallEntitlementIds: paywallEntitlementIds,
         superwall: superwall,
         callbackMode: callbackMode,
@@ -950,8 +949,13 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
     type: RedeemType,
     completion: StripeCheckoutCompletion,
     superwall: Superwall
-  ) async -> (allEntitlements: Set<Entitlement>, paywallEntitlementIds: Set<String>) {
-    let allEntitlements = mergedEntitlements(webCustomerInfo: response.customerInfo)
+  ) async -> (activeEntitlementIds: Set<String>, paywallEntitlementIds: Set<String>) {
+    // An expired web entitlement restores nothing, so only active ones count. Active granted
+    // entitlements count too, as they do in the subscription status.
+    let activeEntitlements = mergedEntitlements(webCustomerInfo: response.customerInfo)
+      .union(entitlementsInfo.granted)
+      .filter { $0.isActive }
+    let activeEntitlementIds = Set(activeEntitlements.map { $0.id })
 
     var paywallEntitlementIds: Set<String> = []
 
@@ -965,12 +969,10 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
         paywallEntitlementIds.formUnion(entitlements.map { $0.id })
       }
 
-      // An expired web entitlement restores nothing, so only active ones count.
-      let allEntitlementIds = Set(allEntitlements.filter { $0.isActive }.map { $0.id })
       // Need to check that entitlements aren't empty because if they are then
       // it can't be claimed that you've restored the entitlements.
       if !paywallEntitlementIds.isEmpty {
-        if paywallEntitlementIds.subtracting(allEntitlementIds).isEmpty {
+        if paywallEntitlementIds.subtracting(activeEntitlementIds).isEmpty {
           let trackedEvent = await InternalSuperwallEvent.Restore(
             state: .complete,
             paywallInfo: paywallVc.info
@@ -988,7 +990,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
     }
 
     #endif
-    return (allEntitlements, paywallEntitlementIds)
+    return (activeEntitlementIds, paywallEntitlementIds)
   }
 
   /// The device's active entitlements merged with `webCustomerInfo`'s.
@@ -1043,7 +1045,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
   private func handleCodeRedemptionCompletion(
     code: String,
     response: RedeemResponse,
-    allEntitlementIds: Set<String>,
+    activeEntitlementIds: Set<String>,
     paywallEntitlementIds: Set<String>,
     superwall: Superwall,
     callbackMode: RedemptionCallbackMode,
@@ -1099,7 +1101,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
         #if canImport(WebKit)
         if let paywallVc = superwall.paywallViewController,
           !paywallEntitlementIds.isEmpty,
-          paywallEntitlementIds.subtracting(allEntitlementIds).isEmpty,
+          paywallEntitlementIds.subtracting(activeEntitlementIds).isEmpty,
           superwallOptions.paywalls.automaticallyDismiss {
           await superwall.dismiss(paywallVc, result: .restored)
         }

@@ -3584,6 +3584,26 @@ struct WebEntitlementRedeemerTests {
     #expect(await waitForEvent("transaction_complete", in: harness.webView) == false)
   }
 
+  @Test("A web restore counts a granted entitlement as restored")
+  func testStripeCheckoutComplete_restore_countsGrantedEntitlements() async {
+    guard #available(iOS 14.0, *) else {
+      return
+    }
+    let harness = await makeWebPurchaseHarness(paywall: makeTieredPaywall())
+    // The web restores one tier and the app grants the other.
+    dependencyContainer.entitlementsInfo.setGranted([Entitlement(id: "other_tier")])
+    defer { dependencyContainer.entitlementsInfo.setGranted([]) }
+
+    await harness.redeemer.handleStripeCheckoutComplete(
+      contextId: "ctx_1",
+      productId: "stripe|price_1"
+    )
+
+    let events = harness.delegate.eventsReceived.map { $0.backingData.objcEvent }
+    #expect(events.contains(SuperwallEventObjc.restoreComplete))
+    #expect(!events.contains(SuperwallEventObjc.restoreFail))
+  }
+
   @Test("A web purchase recovered on foreground after a failed poll still finishes as a purchase")
   func testStripeForegroundRecovery_keepsPurchaseCompletion() async {
     guard #available(iOS 14.0, *) else {
