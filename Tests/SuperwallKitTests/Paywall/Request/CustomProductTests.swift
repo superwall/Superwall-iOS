@@ -846,4 +846,12 @@ struct CustomProductVariablesParityTests {
     #expect(deu.localizedPrice == de.localizedPrice)
     #expect(deu.localizedPrice.contains("9,99"))
   }
+
+  @Test
+  func storefrontWithAnotherCurrencyFormatsAsInTheUS() throws {
+    let gbr = try product(storefront: "GBR")
+    #expect(gbr.localizedPrice == "$9.99")
+    #expect(gbr.attributes["monthlyPrice"] == "$9.99")
+    #expect(try product(storefront: "DEU").localizedPrice == "$9.99")
+  }
 }

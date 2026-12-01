@@ -106,11 +106,10 @@ struct APIStoreProduct: StoreProductType {
 
   // MARK: - Computed Prices
 
-  /// A locale derived from the product's `storefront` country code so
-  /// currency rendering matches what Apple returns for App Store products
-  /// (e.g. USD on any device → `$3.99`, not `US$3.99`). Unrecognized
-  /// storefronts fall back to `en_US` since Superwall products are USD-only
-  /// today.
+  /// A locale for the product's `storefront` country, so a price is formatted the way that
+  /// country formats its own currency (`9,99 €` for EUR in `DEU`). A storefront whose
+  /// currency isn't the product's, or that isn't recognized, uses `en_US`, so USD on any
+  /// device reads `$3.99`, not `US$3.99`.
   private var storefrontLocale: Locale {
     if #available(iOS 16.0, macOS 13.0, watchOS 9.0, tvOS 16.0, *) {
       // The backend sends three-letter codes ("USA", "DEU").
@@ -120,7 +119,10 @@ struct APIStoreProduct: StoreProductType {
       if Locale.Region.isoRegions.contains(region) {
         var components = Locale.Components(languageCode: .english)
         components.region = region
-        return Locale(components: components)
+        let locale = Locale(components: components)
+        if locale.currency?.identifier == (currencyCode ?? "USD") {
+          return locale
+        }
       }
     }
     return Locale(identifier: "en_US")
