@@ -848,6 +848,16 @@ struct CustomProductVariablesParityTests {
   }
 
   @Test
+  func transactionPeriodMatchesThePaywallPeriodly() throws {
+    let daily = try product(subscription: #"{"period":"day","period_count":3}"#)
+    #expect(TransactionProduct(product: daily).period?.ly == "daily")
+
+    let twoMonths = try product(subscription: #"{"period":"month","period_count":2}"#)
+    #expect(TransactionProduct(product: twoMonths).period?.ly == "every 2 months")
+    #expect(TransactionProduct(product: twoMonths).period?.ly == twoMonths.periodly)
+  }
+
+  @Test
   func storefrontWithAnotherCurrencyFormatsAsInTheUS() throws {
     let gbr = try product(storefront: "GBR")
     #expect(gbr.localizedPrice == "$9.99")
