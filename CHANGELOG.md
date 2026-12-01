@@ -7,8 +7,8 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 ### Fixes
 
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
-- Fixes a placement parameter of `Double.nan` or `Double.infinity`, or a deep link query value of `NaN` or `Infinity`, losing every analytics event sent in the same batch. JSON can't hold these numbers, so the batch went out with no body. They're now left out of the event's parameters, and an event that still can't be encoded is dropped on its own.
-- `deepLink_open` no longer turns query values such as `0x10`, `inf` or `nan` into numbers. They stay strings, as on Android, and only plain decimal numbers are typed as numbers.
+- Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
+- Fixes deep link query values such as `0x10`, `inf` or `nan` being read as numbers instead of text.
 
 ## 4.19.2
 

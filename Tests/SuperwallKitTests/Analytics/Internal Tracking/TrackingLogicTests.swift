@@ -532,7 +532,7 @@ struct TrackingLogicTests {
     #expect(result)
   }
 
-  // MARK: - Parity with Android
+  // MARK: - Non-finite numbers, dates and deep link query values
 
   @Test func processParameters_dropsNonFiniteNumbersAtAnyDepth() async {
     let event = UserInitiatedPlacement.Track(
@@ -563,7 +563,7 @@ struct TrackingLogicTests {
     #expect(nested?["ok"] as? Int == 2)
     #expect((nested?["deeper"] as? [String: Any])?.isEmpty == true)
 
-    // The event can now be encoded for /events, so it no longer empties its batch.
+    // The cleaned event encodes for /events.
     var data = PlacementData(name: "evt", parameters: JSON(parameters.audienceFilterParams), createdAt: Date())
     data.id = "id"
     let endpoint = Endpoint<EndpointKinds.Superwall, EventsResponse>.events(
@@ -631,8 +631,7 @@ struct TrackingLogicTests {
     #expect(endpoint == nil)
   }
 
-  /// Golden values shared with Android's TrackingLogicTest.processParameters_sendsDatesAndUrlsAsIosDoes.
-  @Test func processParameters_dates_matchAndroid() async {
+  @Test func processParameters_sendsDatesAndUrlsAsStrings() async {
     let event = UserInitiatedPlacement.Track(
       rawName: "evt",
       canImplicitlyTriggerPaywall: false,
@@ -651,12 +650,11 @@ struct TrackingLogicTests {
     #expect(parameters.audienceFilterParams["url"] as? String == "https://x.com/a?b=1")
   }
 
-  /// Golden vectors shared with Android's InternalSuperwallEventTest.deepLink_matchesIosParameters.
-  @Test func deepLink_queryValues_matchAndroid() {
+  @Test func deepLink_typesQueryValues() {
     let url = URL(string: "myapp://h/p?j=1f&k=1d&o=0x10&n=inf&l=NaN&p=99999999999&q=+5&u=007&x=1.&y=.5&r=1e5&c=FALSE&e=&=x")!
     let params = InternalSuperwallEvent.DeepLink(url: url).audienceFilterParams
 
-    // Hex, inf, NaN and f/d suffixes stay strings on both platforms.
+    // Hex, inf, NaN and f/d suffixes stay strings.
     #expect(params["j"] as? String == "1f")
     #expect(params["k"] as? String == "1d")
     #expect(params["o"] as? String == "0x10")

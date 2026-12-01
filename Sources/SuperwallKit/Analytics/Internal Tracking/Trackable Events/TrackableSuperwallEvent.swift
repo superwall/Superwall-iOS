@@ -204,10 +204,9 @@ enum InternalSuperwallEvent {
       return parameters
     }
 
-    /// Types a query value the same way on iOS and Android: `true`/`false` in any case,
-    /// then a whole number, then a plain decimal number, else the string. Hex (`0x10`),
-    /// `inf` and `nan` stay strings: JSON can't hold the last two, and none look like numbers
-    /// to the person writing the link.
+    /// Types a query value: `true`/`false` in any case, then a whole number, then a plain
+    /// decimal number, else the string. Hex (`0x10`), `inf` and `nan` stay strings: JSON
+    /// can't hold the last two, and none look like numbers to the person writing the link.
     static func typedQueryValue(_ value: String) -> Any {
       let lowerCaseValue = value.lowercased()
       if lowerCaseValue == "true" {
