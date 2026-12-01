@@ -6,11 +6,14 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ### Enhancements
 
+- Sends Superwall the list of third-party SDKs your app includes, on app open when that list has changed since it was last sent, so the dashboard can suggest integrations for SDKs you already use and support can spot conflicts with other SDKs. It covers the Swift modules and Objective-C classes linked into your app and its embedded frameworks and resource bundles, without Apple's frameworks or your app's main module, and sends their names only as hashes. It describes your app's build, not your users, isn't passed to `SuperwallDelegate`, and isn't sent when `eventTrackingBehavior` is `.none`.
 - Paywalls can ask for photo library access to read videos (`read_video`), as on Android. It asks for the same photo library access as `read_images`.
 
 ### Fixes
 
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
+- Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
+- Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
 - Fixes a purchase button doing nothing when the paywall had no product loaded for it and so sent only the product's name. The SDK now finds the product by that name on the paywall, as the Android SDK does.
 - Fixes a paywall that asked for a permission the SDK doesn't know waiting forever. The SDK now answers `unsupported` right away, so the paywall runs what it does when the permission isn't granted.
 - Fixes every message a paywall sent at once being dropped when one of them couldn't be read, such as a message from a newer paywall. The others now still run. Messages without a version are read as version 1, and a message that can't be read is no longer printed in full to the console.
