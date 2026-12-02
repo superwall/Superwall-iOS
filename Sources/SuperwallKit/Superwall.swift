@@ -94,6 +94,9 @@ public final class Superwall: NSObject, ObservableObject {
 
       Task {
         await dependencyContainer.placementsQueue.setTrackingBehavior(newValue)
+        if oldValue == .none && newValue != .none {
+          dependencyContainer.appSessionManager.eventTrackingWasTurnedOn()
+        }
         // Re-send the device attributes once the queue has the new behavior. Leaving
         // `.none`, nothing was sent while opted out, such as an ad consent assignment
         // or an ATT answer. Any behavior other than `.all` also discards the queued

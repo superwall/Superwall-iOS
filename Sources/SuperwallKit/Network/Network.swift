@@ -63,9 +63,12 @@ class Network {
   }
 
   func sendEvents(events: EventsRequest) async {
+    guard let endpoint = Endpoint<EndpointKinds.Superwall, EventsResponse>.events(eventsRequest: events) else {
+      return
+    }
     do {
       let result = try await urlSession.request(
-        .events(eventsRequest: events),
+        endpoint,
         data: SuperwallRequestData(factory: factory)
       )
       switch result.status {
@@ -84,7 +87,7 @@ class Network {
         logLevel: .error,
         scope: .network,
         message: "Request Failed: /events",
-        info: ["payload": events],
+        info: ["payload": events.redactedForLogs],
         error: error
       )
     }

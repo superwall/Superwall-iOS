@@ -91,6 +91,7 @@ When bumping the version, update all three files:
 - To pick that number, compare the version on `develop` with the version on `master`:
   - If develop's version is **above** master's, a release is already staged — add your entries to that existing top section. Do not bump again.
   - If develop's version **equals** master's, start the next release: add a new version section and bump all three files together (patch/minor/major per the change).
+- A release pull request (into `master`) carries the `uitests-required` label, which makes the release run the UI tests first. `label-release-pr.yml` adds it when the pull request is opened; add it yourself if it's missing, and only take it off when asked.
 
 ### Testing
 
