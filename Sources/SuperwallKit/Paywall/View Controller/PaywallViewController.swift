@@ -38,10 +38,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
   // MARK: - Internal Properties
   #if !os(macOS)
   override public var preferredStatusBarStyle: UIStatusBarStyle {
-    if let isDark = view.backgroundColor?.isDarkColor, isDark {
-      return .lightContent
-    }
-    return .darkContent
+    return PaywallInterfaceStyle.statusBarStyle(over: view.backgroundColor)
   }
 
   #if !os(visionOS)
@@ -269,24 +266,33 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     store.read { $0.isPopupBackgroundDismissing }
   }
 
-  /// The background color of the paywall, depending on whether the device is in dark mode.
-  private var backgroundColor: PlatformColor {
+  /// Whether the paywall's native views use the dark style: the one set with
+  /// ``Superwall/setInterfaceStyle(to:)``, otherwise the paywall's own.
+  var usesDarkInterfaceStyle: Bool {
+    #if os(macOS)
+      let appearance = isViewLoaded
+        ? view.effectiveAppearance
+        : PlatformApplication.sharedApplication?.effectiveAppearance
+      let traitsAreDark = PaywallInterfaceStyle.isDark(appearance)
+    #else
+      let traitsAreDark = traitCollection.userInterfaceStyle == .dark
+    #endif
+    return PaywallInterfaceStyle.isDark(
+      override: deviceHelper.interfaceStyleOverride,
+      traitsAreDark: traitsAreDark
+    )
+  }
+
+  /// The background color of the paywall for its interface style.
+  var backgroundColor: PlatformColor {
     #if os(visionOS)
       return paywall.backgroundColor
-    #elseif os(macOS)
-      let appearance = PlatformApplication.sharedApplication?.effectiveAppearance
-      if appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
-        return paywall.darkBackgroundColor ?? paywall.backgroundColor
-      }
-      return paywall.backgroundColor
     #else
-      let style = UIScreen.main.traitCollection.userInterfaceStyle
-      switch style {
-      case .dark:
-        return paywall.darkBackgroundColor ?? paywall.backgroundColor
-      default:
-        return paywall.backgroundColor
-      }
+      return PaywallInterfaceStyle.backgroundColor(
+        light: paywall.backgroundColor,
+        dark: paywall.darkBackgroundColor,
+        isDark: usesDarkInterfaceStyle
+      )
     #endif
   }
 
@@ -467,6 +473,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
 
   public override func viewDidLoad() {
     super.viewDidLoad()
+    forceInterfaceStyleOverride()
     configureUI()
     loadWebView()
     introOfferTokenManager.startObservingAppLifecycle()
@@ -482,6 +489,71 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     unhideObservers.forEach(NotificationCenter.default.removeObserver)
     #endif
   }
+
+  // MARK: - Interface Style
+
+  /// Forces the style set with ``Superwall/setInterfaceStyle(to:)`` on the
+  /// paywall, so the page's `prefers-color-scheme` and the native buttons agree
+  /// with it. Without one, the paywall inherits the app's style.
+  private func forceInterfaceStyleOverride() {
+    let override = deviceHelper.interfaceStyleOverride
+    #if os(macOS)
+      let appearance = PaywallInterfaceStyle.appearance(for: override)
+      // Setting an equal appearance still reports a change, which would call
+      // back in here.
+      if view.appearance?.name != appearance?.name {
+        view.appearance = appearance
+      }
+    #else
+      let style = PaywallInterfaceStyle.userInterfaceStyle(for: override)
+      if overrideUserInterfaceStyle != style {
+        overrideUserInterfaceStyle = style
+      }
+    #endif
+  }
+
+  /// Applies the paywall's interface style to its native views: the
+  /// background, the buttons' tint and the status bar. Runs when the style
+  /// changes, whether the app set it, the system changed or the paywall moved
+  /// to a window with another style.
+  func applyInterfaceStyle() {
+    guard isViewLoaded else {
+      return
+    }
+    forceInterfaceStyleOverride()
+    switch presentationStyle {
+    case .popup:
+      // A popup's view stays clear behind its card.
+      break
+    default:
+      view.backgroundColor = backgroundColor
+    }
+    tintButtons()
+    #if !os(visionOS) && !os(macOS)
+      setNeedsStatusBarAppearanceUpdate()
+    #endif
+  }
+
+  private func tintButtons() {
+    let tintColor = backgroundColor.readableOverlayColor.withAlphaComponent(0.5)
+    #if os(macOS)
+      refreshPaywallButton.contentTintColor = tintColor
+      exitButton.contentTintColor = tintColor
+    #else
+      refreshPaywallButton.imageView?.tintColor = tintColor
+      exitButton.imageView?.tintColor = tintColor
+    #endif
+  }
+
+  #if !os(macOS)
+  override public func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else {
+      return
+    }
+    applyInterfaceStyle()
+  }
+  #endif
 
   private func configureUI() {
     #if !os(macOS)
@@ -506,18 +578,14 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
       ])
     }
 
-    let loadingColor = backgroundColor.readableOverlayColor
     view.addSubview(refreshPaywallButton)
     view.addSubview(exitButton)
+    tintButtons()
     #if os(macOS)
-    refreshPaywallButton.contentTintColor = loadingColor.withAlphaComponent(0.5)
-    exitButton.contentTintColor = loadingColor.withAlphaComponent(0.5)
     // An NSView has no layout margins. The safe area keeps the buttons clear of
     // a window's title bar.
     let marginsGuide = view.safeAreaLayoutGuide
     #else
-    refreshPaywallButton.imageView?.tintColor = loadingColor.withAlphaComponent(0.5)
-    exitButton.imageView?.tintColor = loadingColor.withAlphaComponent(0.5)
     let marginsGuide = view.layoutMarginsGuide
     #endif
 
@@ -1765,6 +1833,8 @@ extension PaywallViewController {
   #endif
 
   private func handleViewWillAppear() {
+    // The override may have changed since the paywall was last on screen.
+    applyInterfaceStyle()
     // The app is showing a view controller it got from `getPaywall`, and
     // another request has claimed it since. Report the app's placement. Only
     // on an appearance that starts a presentation: `viewWillAppear` also fires
@@ -2262,7 +2332,11 @@ extension PaywallViewController {
 
   override public func loadView() {
     SystemWindowHiding.start()
-    view = NSView(frame: NSRect(origin: .zero, size: PaywallSheetSize.preferred))
+    let rootView = PaywallRootView(frame: NSRect(origin: .zero, size: PaywallSheetSize.preferred))
+    rootView.effectiveAppearanceDidChange = { [weak self] in
+      self?.applyInterfaceStyle()
+    }
+    view = rootView
   }
 
   // A minimised window or a hidden app takes the paywall off screen without
