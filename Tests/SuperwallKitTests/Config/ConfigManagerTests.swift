@@ -6,6 +6,7 @@
 //
 // swiftlint:disable all
 
+import Foundation
 @testable import SuperwallKit
 import Testing
 
@@ -169,6 +170,92 @@ struct ConfigManagerTests {
 
     #expect(network.assignmentsConfirmed)
     #expect(storage.getAssignments().first(where: { $0.experimentId == experimentId })?.variant == variant)
+  }
+
+  /// A confirmation that answers after `reset()` concerns the previous user only.
+  @Test(arguments: [true, false])
+  func confirmAssignmentAnsweringAfterResetLeavesNewUsersAssignment(succeeds: Bool) async {
+    let experimentId = UUID().uuidString
+    let dependencyContainer = DependencyContainer()
+    let network = HeldConfirmationNetwork(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    let storage = Storage(factory: dependencyContainer)
+    let configManager = ConfigManager(
+      options: SuperwallOptions(),
+      storeKitManager: dependencyContainer.storeKitManager,
+      storage: storage,
+      network: network,
+      paywallManager: dependencyContainer.paywallManager,
+      deviceHelper: dependencyContainer.deviceHelper,
+      entitlementsInfo: dependencyContainer.entitlementsInfo,
+      webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
+      factory: dependencyContainer
+    )
+
+    let previousUsers = Assignment(
+      experimentId: experimentId,
+      variant: .init(id: "a", type: .treatment, paywallId: "pa"),
+      isSentToServer: false
+    )
+    storage.overwriteAssignments([previousUsers])
+    configManager.postbackAssignment(previousUsers)
+    await network.waitForConfirmation()
+
+    // The user changes while the confirmation is in flight. The new user's own
+    // assignment is confirmed when the previous user's answer arrives late, if it
+    // fails; when it succeeds, the new user's is still unsent.
+    storage.reset()
+    let newUsers = Assignment(
+      experimentId: experimentId,
+      variant: .init(id: "b", type: .treatment, paywallId: "pb"),
+      isSentToServer: !succeeds
+    )
+    storage.overwriteAssignments([newUsers])
+
+    await network.answer(succeeds: succeeds)
+
+    let stored = storage.getAssignments().first { $0.experimentId == experimentId }
+    #expect(stored === newUsers)
+    #expect(stored?.variant.id == "b")
+    #expect(stored?.isSentToServer == !succeeds)
+  }
+
+  @Test
+  func confirmAssignmentMarksTheUsersAssignmentAsSent() async {
+    let experimentId = UUID().uuidString
+    let dependencyContainer = DependencyContainer()
+    let network = HeldConfirmationNetwork(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    let storage = Storage(factory: dependencyContainer)
+    let configManager = ConfigManager(
+      options: SuperwallOptions(),
+      storeKitManager: dependencyContainer.storeKitManager,
+      storage: storage,
+      network: network,
+      paywallManager: dependencyContainer.paywallManager,
+      deviceHelper: dependencyContainer.deviceHelper,
+      entitlementsInfo: dependencyContainer.entitlementsInfo,
+      webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
+      factory: dependencyContainer
+    )
+    let assignment = Assignment(
+      experimentId: experimentId,
+      variant: .init(id: "a", type: .treatment, paywallId: "pa"),
+      isSentToServer: false
+    )
+    storage.overwriteAssignments([assignment])
+    configManager.postbackAssignment(assignment)
+    await network.waitForConfirmation()
+
+    await network.answer(succeeds: true)
+
+    let saved = storage.get(Assignments.self)?.first { $0.experimentId == experimentId }
+    #expect(saved?.variant.id == "a")
+    #expect(saved?.isSentToServer == true)
   }
 
   // MARK: - Load Assignments
@@ -732,5 +819,47 @@ struct ConfigManagerTests {
 
     _ = deviceHelper
     try await Task.sleep(nanoseconds: UInt64(0.3 * 1_000_000_000))
+  }
+}
+
+/// Holds each assignment confirmation until the test answers it.
+private final class HeldConfirmationNetwork: Network {
+  private let lock = NSLock()
+  private var pending: [CheckedContinuation<Bool, Never>] = []
+  private var finished = 0
+
+  override func confirmAssignment(_ assignment: Assignment) async -> Assignment {
+    let succeeds = await withCheckedContinuation { continuation in
+      lock.withLock { pending.append(continuation) }
+    }
+    if succeeds {
+      assignment.markAsSent()
+    }
+    // `postbackAssignment` saves the answer right after this returns.
+    defer { lock.withLock { finished += 1 } }
+    return assignment
+  }
+
+  func waitForConfirmation() async {
+    while lock.withLock({ pending.isEmpty }) {
+      await Task.yield()
+    }
+  }
+
+  /// Answers every confirmation waiting, then waits for their answers to be saved.
+  func answer(succeeds: Bool) async {
+    let (due, target) = lock.withLock {
+      let due = pending
+      pending = []
+      return (due, finished + due.count)
+    }
+    for continuation in due {
+      continuation.resume(returning: succeeds)
+    }
+    while lock.withLock({ finished < target }) {
+      await Task.yield()
+    }
+    // The save follows the return in the same task.
+    try? await Task.sleep(nanoseconds: 50_000_000)
   }
 }
