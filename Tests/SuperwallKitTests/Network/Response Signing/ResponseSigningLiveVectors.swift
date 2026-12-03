@@ -2,7 +2,7 @@
 //  ResponseSigningLiveVectors.swift
 //  SuperwallKitTests
 //
-//  Copied from superwall/paywall-next packages/response-signing/vectors/live-kms.json.
+//  Copied from superwall/paywall-next packages/response-signing/testdata/live-kms.json.
 //  Don't edit by hand: refresh it there and paste the file in.
 //
 // swiftlint:disable file_length line_length

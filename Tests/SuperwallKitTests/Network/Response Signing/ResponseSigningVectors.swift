@@ -2,7 +2,7 @@
 //  ResponseSigningVectors.swift
 //  SuperwallKitTests
 //
-//  Generated from superwall/paywall-next packages/response-signing/vectors/v1.json.
+//  Generated from superwall/paywall-next packages/response-signing/testdata/v1.json.
 //  Don't edit by hand: regenerate the vectors there and paste the file in.
 //
 // swiftlint:disable file_length line_length
