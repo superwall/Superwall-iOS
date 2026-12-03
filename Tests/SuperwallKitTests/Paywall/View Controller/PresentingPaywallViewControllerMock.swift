@@ -28,8 +28,16 @@ final class PresentingPaywallViewControllerMock: PaywallViewController {
   /// during a test.
   override func loadWebView() {}
 
-  static func make() -> PresentingPaywallViewControllerMock {
+  /// The device helper the paywall reads its interface style override from.
+  private(set) var testDeviceHelper: DeviceHelper!
+
+  static func make(
+    paywall: Paywall = .stub(),
+    interfaceStyleOverride: InterfaceStyle? = nil,
+    loadView: Bool = true
+  ) -> PresentingPaywallViewControllerMock {
     let container = DependencyContainer()
+    container.deviceHelper.interfaceStyleOverride = interfaceStyleOverride
     retained.append(container)
     let webView = SWWebView(
       isiOSAppOnMac: false,
@@ -43,7 +51,7 @@ final class PresentingPaywallViewControllerMock: PaywallViewController {
       factory: container
     )
     let viewController = PresentingPaywallViewControllerMock(
-      paywall: .stub(),
+      paywall: paywall,
       deviceHelper: container.deviceHelper,
       factory: container,
       storage: container.storage,
@@ -55,6 +63,10 @@ final class PresentingPaywallViewControllerMock: PaywallViewController {
       customCallbackRegistry: container.customCallbackRegistry
     )
     retained.append(viewController)
+    viewController.testDeviceHelper = container.deviceHelper
+    guard loadView else {
+      return viewController
+    }
     viewController.loadViewIfNeeded()
     viewController.updateLoading(.webContentLoaded)
     return viewController
