@@ -31,6 +31,9 @@ final class PresentingPaywallViewControllerMock: PaywallViewController {
   /// The device helper the paywall reads its interface style override from.
   private(set) var testDeviceHelper: DeviceHelper!
 
+  /// The dependencies the paywall was made with.
+  private(set) var testContainer: DependencyContainer!
+
   static func make(
     paywall: Paywall = .stub(),
     interfaceStyleOverride: InterfaceStyle? = nil,
@@ -64,6 +67,7 @@ final class PresentingPaywallViewControllerMock: PaywallViewController {
     )
     retained.append(viewController)
     viewController.testDeviceHelper = container.deviceHelper
+    viewController.testContainer = container
     guard loadView else {
       return viewController
     }

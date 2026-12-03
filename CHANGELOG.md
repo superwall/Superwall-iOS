@@ -10,7 +10,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ### Fixes
 
-- Fixes a paywall's background and status bar ignoring `setInterfaceStyle(to:)`, so a paywall forced to light on a phone in dark mode showed white status bar text on a light page. The background, loading placeholder, buttons and status bar now follow that style, or the style your app sets on its window, and change when it does while the paywall is on screen.
+- Fixes a paywall's background and status bar ignoring `setInterfaceStyle(to:)`, so a paywall forced to light on a phone in dark mode showed white status bar text on a light page. The background, loading placeholder, buttons and status bar now follow that style, or the style your app sets on its window, and change when it does while the paywall is on screen. With `setInterfaceStyle(to:)` set, the paywall page's `prefers-color-scheme` now follows that style too, instead of the system's, so a page that styles itself with that media query matches the rest of the paywall.
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 - Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
 - Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.

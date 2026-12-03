@@ -300,7 +300,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
   private var loadingViewController: LoadingViewController?
 
   /// A shimmer view that appears when loading the webpage.
-  private var shimmerView: ShimmerView?
+  private(set) var shimmerView: ShimmerView?
 
   /// A button that refreshes the paywall presentation.
   private lazy var refreshPaywallButton: PlatformButton = {
@@ -513,7 +513,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
   }
 
   /// Applies the paywall's interface style to its native views: the
-  /// background, the buttons' tint and the status bar. Runs when the style
+  /// background, the buttons' tint, the loading placeholder and the status bar. Runs when the style
   /// changes, whether the app set it, the system changed or the paywall moved
   /// to a window with another style.
   func applyInterfaceStyle() {
@@ -529,6 +529,11 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
       view.backgroundColor = backgroundColor
     }
     tintButtons()
+    shimmerView?.restyle(
+      backgroundColor: backgroundColor,
+      tintColor: backgroundColor.readableOverlayColor,
+      isLightBackground: !backgroundColor.isDarkColor
+    )
     #if !os(visionOS) && !os(macOS)
       setNeedsStatusBarAppearanceUpdate()
     #endif
@@ -926,7 +931,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     }
   }
 
-  private func addShimmerView(onPresent: Bool = false) {
+  func addShimmerView(onPresent: Bool = false) {
     guard shimmerView == nil else {
       return
     }

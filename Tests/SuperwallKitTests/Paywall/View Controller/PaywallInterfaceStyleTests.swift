@@ -74,7 +74,8 @@ struct PaywallInterfaceStyleTests {
     init(
       windowStyle: UIUserInterfaceStyle,
       override: InterfaceStyle?,
-      style: PaywallPresentationStyle = .modal
+      style: PaywallPresentationStyle = .modal,
+      pageLoaded: Bool = true
     ) {
       window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
       window.overrideUserInterfaceStyle = windowStyle
@@ -86,7 +87,9 @@ struct PaywallInterfaceStyleTests {
       window.rootViewController = paywall
       window.isHidden = false
       paywall.loadViewIfNeeded()
-      paywall.updateLoading(.webContentLoaded)
+      if pageLoaded {
+        paywall.updateLoading(.webContentLoaded)
+      }
       window.layoutIfNeeded()
     }
 
@@ -232,5 +235,60 @@ struct PaywallInterfaceStyleTests {
     paywall.applyInterfaceStyle()
 
     #expect(!paywall.isViewLoaded)
+  }
+
+  @Test("the loading placeholder takes the new style when it changes on screen")
+  func shimmerRestylesOnChange() throws {
+    let fixture = Fixture(windowStyle: .light, override: nil, pageLoaded: false)
+    fixture.paywall.addShimmerView(onPresent: true)
+    let shimmer = try #require(fixture.paywall.shimmerView)
+    #expect(shimmer.backgroundColor == .white)
+    #expect(shimmer.isLightBackground)
+
+    fixture.paywall.testDeviceHelper.interfaceStyleOverride = .dark
+    fixture.paywall.applyInterfaceStyle()
+
+    #expect(shimmer.backgroundColor == .black)
+    #expect(!shimmer.isLightBackground)
+
+    fixture.paywall.testDeviceHelper.interfaceStyleOverride = nil
+    fixture.setWindowStyle(.dark)
+    fixture.paywall.testDeviceHelper.interfaceStyleOverride = .light
+    fixture.paywall.applyInterfaceStyle()
+
+    #expect(shimmer.backgroundColor == .white)
+    #expect(shimmer.isLightBackground)
+  }
+
+  @Test("setInterfaceStyle restyles the paywall on screen")
+  func setInterfaceStyleRestylesPaywallOnScreen() async {
+    let fixture = Fixture(windowStyle: .dark, override: nil)
+    #expect(fixture.background == .black)
+    let container = fixture.paywall.testContainer!
+    let cache = container.paywallManager.cache
+    cache.save(fixture.paywall, forKey: fixture.paywall.cacheKey)
+    cache.markPresented(fixture.paywall, forKey: fixture.paywall.cacheKey)
+    let superwall = Superwall(dependencyContainer: container)
+    #expect(superwall.paywallViewController === fixture.paywall)
+
+    superwall.setInterfaceStyle(to: .light)
+    // The paywall restyles on the main actor once this test yields to it.
+    for _ in 0..<100 where fixture.background != .white {
+      await Task.yield()
+    }
+
+    #expect(container.deviceHelper.interfaceStyleOverride == .light)
+    #expect(fixture.background == .white)
+    #expect(fixture.paywall.preferredStatusBarStyle == .darkContent)
+    #expect(fixture.paywall.overrideUserInterfaceStyle == .light)
+
+    superwall.setInterfaceStyle(to: nil)
+    for _ in 0..<100 where fixture.background != .black {
+      await Task.yield()
+    }
+
+    #expect(fixture.background == .black)
+    #expect(fixture.paywall.overrideUserInterfaceStyle == .unspecified)
+    cache.markDismissed(fixture.paywall)
   }
 }
