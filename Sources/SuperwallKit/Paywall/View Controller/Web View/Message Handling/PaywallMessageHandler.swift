@@ -324,6 +324,20 @@ final class PaywallMessageHandler: WebEventDelegate {
         requestId: requestId,
         paywall: paywall
       )
+    case let .requestUnsupportedPermission(permissionType, requestId):
+      // Answer right away, so the page runs what it does when it's not granted
+      // instead of waiting forever.
+      Task {
+        await pass(
+          placement: "permission_result",
+          from: paywall,
+          payload: [
+            "permission_type": permissionType,
+            "request_id": requestId,
+            "status": PermissionStatus.unsupported.rawValue
+          ]
+        )
+      }
     case let .requestCallback(requestId, name, behavior, variables):
       handleRequestCallback(
         requestId: requestId,
@@ -669,10 +683,22 @@ final class PaywallMessageHandler: WebEventDelegate {
   }
 
   private func purchaseProduct(
-    withId id: String,
+    withId id: String?,
     referenceName: String?,
     shouldDismiss: Bool
   ) {
+    // A page with no product loaded for the slot names it only by its
+    // reference name.
+    let resolvedId = id ?? delegate?.paywall.products.first { $0.name == referenceName }?.id
+    guard let id = resolvedId else {
+      Logger.debug(
+        logLevel: .error,
+        scope: .paywallViewController,
+        message: "Purchase requested for product \"\(referenceName ?? "")\", "
+          + "but the paywall has no product with that name."
+      )
+      return
+    }
     detectHiddenPaywallEvent("purchase")
     hapticFeedback()
     let cacheKey = delegate?.paywall.cacheKey(forProductId: id, referenceName: referenceName) ?? id

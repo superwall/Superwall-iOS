@@ -64,6 +64,25 @@ enum PresentationRequestType: Equatable, CustomStringConvertible {
     }
   }
 
+  /// Whether a holdout or no-match result tracks `trigger_fire` and, for a holdout, saves the
+  /// audience occurrence.
+  ///
+  /// `getPresentationResult` and the paywall decline check only ask for the result, so neither
+  /// records a trigger fire or uses up an occurrence, just as neither does for a paywall result.
+  /// Of the two, only `getPresentationResult` confirms assignments.
+  var shouldTrackTriggerFire: Bool {
+    switch self {
+    case .presentation,
+      .getPaywall,
+      .handleImplicitTrigger,
+      .confirmAllAssignments:
+      return true
+    case .getPresentationResult,
+      .paywallDeclineCheck:
+      return false
+    }
+  }
+
   var description: String {
     switch self {
     case .presentation:
