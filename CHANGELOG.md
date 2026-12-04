@@ -12,6 +12,11 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ### Fixes
 
+- Fixes a web checkout link that only had an expired entitlement for the paywall's product completing the restore and dismissing the paywall. Only active entitlements now count.
+- Fixes a web checkout link that didn't restore everything the paywall offers showing a purchase confirmation after the restore failed alert.
+- Fixes a web checkout link reporting a failed restore when the app had granted the paywall's entitlement.
+- Fixes a restore from a paywall that offers no entitlements being reported as successful, and dismissing the paywall, when nothing was restored and web checkout was set up. It now shows the restore failed alert.
+- Fixes `Superwall.shared.entitlements.active`, and the `activeEntitlements` device attribute used by audience filters, listing entitlements that aren't active when the subscription status is active. They now only hold active entitlements, matching `SubscriptionStatus.isActive`.
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 - Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
 - Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
