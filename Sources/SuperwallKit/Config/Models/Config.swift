@@ -94,7 +94,13 @@ struct Config: Codable, Equatable {
     let values = try decoder.container(keyedBy: CodingKeys.self)
 
     buildId = try values.decode(String.self, forKey: .buildId)
-    triggers = try values.decode(Set<Trigger>.self, forKey: .triggers)
+    var triggers = Set<Trigger>()
+    for (index, trigger) in try values.decode([Trigger].self, forKey: .triggers).enumerated() {
+      var trigger = trigger
+      trigger.documentOrder = index
+      triggers.update(with: trigger)
+    }
+    self.triggers = triggers
     paywalls = try values.decode([Paywall].self, forKey: .paywalls)
     logLevel = try values.decode(Int.self, forKey: .logLevel)
     appSessionTimeout = try values.decode(Milliseconds.self, forKey: .appSessionTimeout)
@@ -122,7 +128,7 @@ struct Config: Codable, Equatable {
     var container = encoder.container(keyedBy: CodingKeys.self)
 
     try container.encode(buildId, forKey: .buildId)
-    try container.encode(triggers, forKey: .triggers)
+    try container.encode(triggers.sorted { $0.documentOrder < $1.documentOrder }, forKey: .triggers)
     try container.encode(paywalls, forKey: .paywalls)
     try container.encode(logLevel, forKey: .logLevel)
     try container.encode(appSessionTimeout, forKey: .appSessionTimeout)
