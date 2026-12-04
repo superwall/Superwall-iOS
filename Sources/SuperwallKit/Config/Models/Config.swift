@@ -97,11 +97,15 @@ struct Config: Codable, Equatable {
     // A trigger that can't be decoded is dropped whole (never one of its audiences, which could
     // let a later, broader audience match) rather than failing the config.
     // Its placement then behaves as if it isn't in a campaign, so the drop is logged.
+    // Each trigger keeps its position in the config, so the last of several sharing a
+    // placement name wins.
     let throwableTriggers = try values.decode([Throwable<Trigger>].self, forKey: .triggers)
-    triggers = Set(throwableTriggers.compactMap { throwableTrigger in
+    var triggers = Set<Trigger>()
+    for (index, throwableTrigger) in throwableTriggers.enumerated() {
       switch throwableTrigger.result {
-      case .success(let trigger):
-        return trigger
+      case .success(var trigger):
+        trigger.documentOrder = index
+        triggers.update(with: trigger)
       case .failure(let error):
         Logger.debug(
           logLevel: .warn,
@@ -109,9 +113,9 @@ struct Config: Codable, Equatable {
           message: "Skipped a campaign placement in the config because it couldn't be read.",
           error: error
         )
-        return nil
       }
-    })
+    }
+    self.triggers = triggers
     paywalls = try values.decode([Paywall].self, forKey: .paywalls)
     logLevel = try values.decode(Int.self, forKey: .logLevel)
     appSessionTimeout = try values.decode(Milliseconds.self, forKey: .appSessionTimeout)
@@ -150,7 +154,7 @@ struct Config: Codable, Equatable {
     var container = encoder.container(keyedBy: CodingKeys.self)
 
     try container.encode(buildId, forKey: .buildId)
-    try container.encode(triggers, forKey: .triggers)
+    try container.encode(triggers.sorted { $0.documentOrder < $1.documentOrder }, forKey: .triggers)
     try container.encode(paywalls, forKey: .paywalls)
     try container.encode(logLevel, forKey: .logLevel)
     try container.encode(appSessionTimeout, forKey: .appSessionTimeout)

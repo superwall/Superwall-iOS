@@ -36,6 +36,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes `appVersionPadded` and `sdkVersionPadded` turning a very large version number into a negative one.
 - Fixes a crash working out `appVersionPadded` for a version such as `1-.`.
 - Fixes a crash when Objective-C code sets a user attribute whose key starts with `@`.
+- Fixes a placement that two campaigns share using a different campaign from one app launch to the next. It now always uses the last one in the config.
 
 ## 4.19.2
 

@@ -1,6 +1,7 @@
 import Testing
 @testable import SuperwallKit
 import CoreMedia
+import Foundation
 
 // swiftlint:disable all
 
@@ -591,6 +592,46 @@ struct ConfigTypeTests {
       #expect(secondVariant.paywallId == "example-paywall-4de1-2022-03-15")
       #expect(secondVariant.id == "219")
     }
+  }
+
+  /// The response's two triggers under one placement name, in the given order.
+  private func configSharingPlacementName(reversed: Bool) throws -> Config {
+    var json = try JSONSerialization.jsonObject(with: response.data(using: .utf8)!) as! [String: Any]
+    var triggers = json["trigger_options"] as! [[String: Any]]
+    triggers[1]["event_name"] = "MyEvent"
+    json["trigger_options"] = reversed ? Array(triggers.reversed()) : triggers
+    return try JSONDecoder.fromSnakeCase.decode(
+      Config.self,
+      from: JSONSerialization.data(withJSONObject: json)
+    )
+  }
+
+  @Test(arguments: [false, true])
+  func triggersSharingAPlacementName_lastInConfigIsUsed(reversed: Bool) throws {
+    let config = try configSharingPlacementName(reversed: reversed)
+    let lastExperimentId = reversed ? "80" : "66"
+
+    #expect(config.triggers.count == 2)
+    let picked = ConfigLogic.getTriggersByPlacementName(from: config.triggers)["MyEvent"]
+    #expect(picked?.audiences.first?.experiment.id == lastExperimentId)
+
+    // The same triggers held in Sets that iterate in other orders.
+    let triggers = Array(config.triggers)
+    for capacity in 1...32 {
+      for order in [triggers, triggers.reversed()] {
+        var layout = Set<Trigger>(minimumCapacity: capacity)
+        for trigger in order {
+          layout.insert(trigger)
+        }
+        let pick = ConfigLogic.getTriggersByPlacementName(from: layout)["MyEvent"]
+        #expect(pick?.audiences.first?.experiment.id == lastExperimentId)
+      }
+    }
+
+    // A config saved for the next launch keeps the choice.
+    let cached = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(config))
+    let cachedPick = ConfigLogic.getTriggersByPlacementName(from: cached.triggers)["MyEvent"]
+    #expect(cachedPick?.audiences.first?.experiment.id == lastExperimentId)
   }
 
   @Test func encodeThenDecode() throws {
