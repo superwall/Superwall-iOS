@@ -7,6 +7,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 ### Enhancements
 
 - Sends Superwall the list of third-party SDKs your app includes, on app open when that list has changed since it was last sent, so the dashboard can suggest integrations for SDKs you already use and support can spot conflicts with other SDKs. It covers the Swift modules and Objective-C classes linked into your app and its embedded frameworks and resource bundles, without Apple's frameworks or your app's main module, and sends their names only as hashes. It describes your app's build, not your users, isn't passed to `SuperwallDelegate`, and isn't sent when `eventTrackingBehavior` is `.none`.
+- Adds support for paywalls asking for photo library access to read videos, which asks for the same access as reading images.
 - Spells out `localizedPeriod`, `periodAlt` and the period in purchase events in full, such as `1 month` instead of `1 mth`.
 - Adds `productIdentifier` to the product variables a paywall can use.
 
@@ -18,6 +19,9 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes a paywall experiment confirmation that finished after `reset()` or identifying a different user replacing the new user's variant with the previous user's, or marking it as sent to Superwall when it wasn't.
 - Fixes `getPresentationResult(forPlacement:)` recording a trigger fire when the user is in a holdout or matches no audience.
 - Fixes `getPresentationResult(forPlacement:)` and closing a paywall using up a holdout audience's occurrence limit, so a later `register` no longer matched it.
+- Fixes a purchase button doing nothing when the paywall hadn't loaded that button's product.
+- Fixes a paywall waiting forever after asking for a permission the SDK doesn't support.
+- Fixes a paywall's actions being ignored when it sent them together with one the SDK couldn't read.
 - Fixes the daily and weekly trial prices of introductory offers measured in weeks or days being a cent off.
 - Fixes a 12-month product's period variables reading as a month of 360 days instead of a year, and `periodly` reading `dayly` instead of `daily`, in paywalls and purchase events.
 - Fixes a custom or test mode product's daily, weekly, monthly and yearly prices showing `$0.00` or `NaN` instead of `n/a` when it isn't a subscription or has no period, and negative trial days counting as a trial.
