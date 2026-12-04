@@ -1559,4 +1559,119 @@ struct PaywallMessageHandlerTests {
     #expect(delegate.stripeCheckoutSubmit?.checkoutContextId == "ctx_123")
     #expect(delegate.stripeCheckoutSubmit?.productId == "prod_123")
   }
+
+  // MARK: - Lenient decoding
+
+  private func decode(_ body: String) throws -> [PaywallMessage] {
+    let wrapped = try JSONDecoder.fromSnakeCase.decode(
+      WrappedPaywallMessages.self,
+      from: Data(body.utf8)
+    )
+    return wrapped.payload.messages
+  }
+
+  @Test
+  func decodeBatch_skipsMessagesThatCantBeDecoded() throws {
+    let messages = try decode("""
+      {"version":1,"payload":{"events":[
+        {"event_name":"restore"},
+        {"event_name":"unknown_x"},
+        "junk",
+        {"event_name":"open_url"},
+        {"event_name":"close"}
+      ]}}
+      """)
+
+    #expect(messages == [.restore, .close])
+  }
+
+  @Test
+  func decodeBatch_withoutVersion_isVersionOne() throws {
+    let wrapped = try JSONDecoder.fromSnakeCase.decode(
+      WrappedPaywallMessages.self,
+      from: Data(#"{"payload":{"events":[{"event_name":"close"}]}}"#.utf8)
+    )
+
+    #expect(wrapped.version == 1)
+    #expect(wrapped.payload.messages == [.close])
+  }
+
+  @Test
+  func decodePurchase_withOnlyTheReferenceName() throws {
+    let messages = try decode("""
+      {"version":1,"payload":{"events":[
+        {"event_name":"purchase","product":"primary","should_dismiss":false},
+        {"event_name":"purchase","should_dismiss":true}
+      ]}}
+      """)
+
+    #expect(messages == [.purchase(productId: nil, shouldDismiss: false, product: "primary")])
+  }
+
+  @Test
+  func decodePurchase_withAnEmptyProductId_usesTheReferenceName() throws {
+    let messages = try decode("""
+      {"version":1,"payload":{"events":[
+        {"event_name":"purchase","product_identifier":"","product":"primary"},
+        {"event_name":"purchase","product_identifier":"  ","product":"secondary"}
+      ]}}
+      """)
+
+    #expect(messages == [
+      .purchase(productId: nil, shouldDismiss: true, product: "primary"),
+      .purchase(productId: nil, shouldDismiss: true, product: "secondary")
+    ])
+  }
+
+  @Test
+  func purchase_withoutProductId_resolvesItFromTheReferenceName() {
+    let (messageHandler, _, delegate) = makeHandler()
+    delegate.paywall.products = [
+      Product(
+        name: "primary",
+        type: .appStore(AppStoreProduct(id: "com.app.annual")),
+        id: "com.app.annual",
+        entitlements: []
+      )
+    ]
+
+    messageHandler.handle(.purchase(productId: nil, shouldDismiss: true, product: "secondary"))
+    #expect(delegate.eventDidOccur == nil)
+
+    messageHandler.handle(.purchase(productId: nil, shouldDismiss: true, product: "primary"))
+    #expect(delegate.eventDidOccur == .initiatePurchase(
+      productId: "com.app.annual",
+      shouldDismiss: true
+    ))
+  }
+
+  @Test
+  func decodeRequestPermission_unknownTypeIsKept() throws {
+    let messages = try decode("""
+      {"version":1,"payload":{"events":[
+        {"event_name":"request_permission","permission_type":"teleportation","request_id":"r1"},
+        {"event_name":"request_permission","permission_type":"read_video","request_id":"r2"}
+      ]}}
+      """)
+
+    #expect(messages == [
+      .requestUnsupportedPermission(permissionType: "teleportation", requestId: "r1"),
+      .requestPermission(permissionType: .readVideo, requestId: "r2")
+    ])
+  }
+
+  @Test
+  func requestUnsupportedPermission_repliesUnsupported() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+
+    messageHandler.handle(
+      .requestUnsupportedPermission(permissionType: "teleportation", requestId: "r1")
+    )
+
+    let result = await waitForEvent(named: "permission_result", in: webView)
+    #expect(result?["permission_type"] as? String == "teleportation")
+    #expect(result?["request_id"] as? String == "r1")
+    #expect(result?["status"] as? String == "unsupported")
+    withExtendedLifetime(delegate) {}
+  }
 }
