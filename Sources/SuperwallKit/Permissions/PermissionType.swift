@@ -15,6 +15,8 @@ enum PermissionType: String, Decodable {
   case location
   case backgroundLocation = "background_location"
   case readImages = "read_images"
+  /// Photo library access, which covers videos as well as images.
+  case readVideo = "read_video"
   case contacts
   case camera
   case tracking
