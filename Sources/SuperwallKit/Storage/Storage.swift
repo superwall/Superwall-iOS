@@ -314,10 +314,10 @@ class Storage {
     self.assignments = newAssignments
   }
 
-  /// Updates a specific assignment on disk
+  /// Saves a confirmed assignment, unless the user no longer holds it (after a reset or identify).
   func updateAssignment(_ newAssignment: Assignment) {
     var assignments = getAssignments()
-
+    guard assignments.contains(where: { $0 === newAssignment }) else { return }
     assignments.update(with: newAssignment)
 
     save(assignments, forType: Assignments.self)
