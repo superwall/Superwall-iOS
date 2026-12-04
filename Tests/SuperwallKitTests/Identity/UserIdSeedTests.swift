@@ -260,4 +260,42 @@ struct UserIdSeedTests {
     options.setValue(true, forKey: "enableUserIdSeed")
     #expect(options.enableUserIdSeed)
   }
+
+  /// Test vectors shared with the other Superwall SDKs, which must give the
+  /// same `appUserId` and seed for an id, so a user who signs in on more than
+  /// one platform lands in the same buckets. Regenerate every copy together.
+  /// Read from the test bundle when the Xcode project copied them there, so
+  /// they load on a device too, and otherwise from the source tree.
+  private static func goldenVectors(_ name: String) throws -> [[String: Any]] {
+    let bundled = Bundle(for: VectorsBundleToken.self).url(forResource: name, withExtension: nil)
+    let url = bundled ?? URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .appendingPathComponent("Resources")
+      .appendingPathComponent(name)
+    let data = try Data(contentsOf: url)
+    return try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+  }
+
+  @Test
+  func seedsMatchTheSharedVectors() throws {
+    let vectors = try Self.goldenVectors("user_id_seed_vectors.json")
+    #expect(vectors.count > 500)
+    for vector in vectors {
+      let id = try #require(vector["id"] as? String)
+      let seed = try #require(vector["seed"] as? Int)
+      #expect(id.sha256MappedToRange() == seed, "\(id.debugDescription)")
+    }
+  }
+
+  @Test
+  func sanitizedIdsMatchTheSharedVectors() throws {
+    let vectors = try Self.goldenVectors("user_id_sanitize_vectors.json")
+    for vector in vectors {
+      let input = try #require(vector["input"] as? String)
+      let sanitized = vector["sanitized"] as? String
+      #expect(IdentityLogic.sanitize(userId: input) == sanitized, "\(input.debugDescription)")
+    }
+  }
 }
+
+private final class VectorsBundleToken {}

@@ -157,7 +157,9 @@ public final class EntitlementsInfo: NSObject, ObservableObject, @unchecked Send
       }
       switch subscriptionStatus {
       case .active(let entitlements):
-        self.backingActive = entitlements
+        // An active status can hold entitlements that aren't active, such as web ones
+        // decoded with isActive false. They don't belong in `active`.
+        self.backingActive = entitlements.filter { $0.isActive }
       default:
         self.backingActive = []
       }
