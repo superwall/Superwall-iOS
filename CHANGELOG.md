@@ -16,6 +16,8 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
 - Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
 - Fixes a paywall experiment confirmation that finished after `reset()` or identifying a different user replacing the new user's variant with the previous user's, or marking it as sent to Superwall when it wasn't.
+- Fixes `getPresentationResult(forPlacement:)` recording a trigger fire when the user is in a holdout or matches no audience.
+- Fixes `getPresentationResult(forPlacement:)` and closing a paywall using up a holdout audience's occurrence limit, so a later `register` no longer matched it.
 - Fixes the daily and weekly trial prices of introductory offers measured in weeks or days being a cent off.
 - Fixes a 12-month product's period variables reading as a month of 360 days instead of a year, and `periodly` reading `dayly` instead of `daily`, in paywalls and purchase events.
 - Fixes a custom or test mode product's daily, weekly, monthly and yearly prices showing `$0.00` or `NaN` instead of `n/a` when it isn't a subscription or has no period, and negative trial days counting as a trial.
