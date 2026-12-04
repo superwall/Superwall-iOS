@@ -46,16 +46,15 @@ struct CustomStoreCheckoutMessageTests {
   }
 
   @Test("custom_checkout_start without a transaction id doesn't decode")
-  func decodeStart_withoutTransactionId_fails() {
-    #expect(throws: (any Error).self) {
-      try decode("""
-        {
-          "event_name": "custom_checkout_start",
-          "checkout_context_id": "ctx_123",
-          "product_identifier": "pro_monthly"
-        }
-        """)
-    }
+  func decodeStart_withoutTransactionId_fails() throws {
+    let message = try decode("""
+      {
+        "event_name": "custom_checkout_start",
+        "checkout_context_id": "ctx_123",
+        "product_identifier": "pro_monthly"
+      }
+      """)
+    #expect(message == nil)
   }
 
   @Test("custom_checkout_complete decodes should_dismiss", arguments: [true, false])
