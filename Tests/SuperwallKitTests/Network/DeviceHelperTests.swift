@@ -62,6 +62,31 @@ struct DeviceHelperTests {
     #expect(paddedVersion == "003.010.001")
   }
 
+  /// Cases shared with the other Superwall SDKs, which must pad versions the same way.
+  @Test func makePaddedVersion_matchesSharedCases() {
+    let cases: [String: String] = [
+      "1.2.3": "001.002.003",
+      "1.2.3-beta.4": "001.002.003-beta.004",
+      "": "",
+      "-beta": "000",
+      "1..2": "001.002",
+      "1.2.3-.1": "001.002.003-1",
+      "1-.": "001",
+      "\u{0661}.\u{0662}.\u{0663}": "000.000.000",
+      "99999999999999999999.1": "000.001"
+    ]
+    for (version, padded) in cases {
+      #expect(DeviceHelper.makePaddedVersion(using: version) == padded, "\(version)")
+    }
+  }
+
+  @Test func makePaddedVersion_keepsNumbersAbove32Bits() {
+    #expect(DeviceHelper.makePaddedVersion(using: "2147483648.0.0") == "2147483648.000.000")
+    #expect(
+      DeviceHelper.makePaddedVersion(using: "1.2.3-beta.99999999999") == "001.002.003-beta.99999999999"
+    )
+  }
+
   @Test func makePaddedSdkVersion_rc() {
     let version = "3.10.1-rc.30"
     let paddedVersion = DeviceHelper.makePaddedVersion(using: version)
