@@ -14,6 +14,8 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
 - Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
 - Fixes a paywall experiment confirmation that finished after `reset()` or identifying a different user replacing the new user's variant with the previous user's, or marking it as sent to Superwall when it wasn't.
+- Fixes `getPresentationResult(forPlacement:)` recording a trigger fire when the user is in a holdout or matches no audience.
+- Fixes `getPresentationResult(forPlacement:)` and closing a paywall using up a holdout audience's occurrence limit, so a later `register` no longer matched it.
 
 ## 4.19.2
 
