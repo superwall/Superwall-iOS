@@ -30,6 +30,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes `appVersionPadded` and `sdkVersionPadded` turning a very large version number into a negative one.
 - Fixes a crash working out `appVersionPadded` for a version such as `1-.`.
 - Fixes a crash when Objective-C code sets a user attribute whose key starts with `@`.
+- Fixes a placement that two campaigns share using a different campaign from one app launch to the next. It now always uses the last one in the config.
 - Fixes the SDK staying without a configuration until the app restarted when it couldn't fetch one at launch, by fetching it again when the app becomes active and when you call `register`.
 - Fixes a crash when requesting a paywall with `SuperwallOptions.localeIdentifier` set to an empty string, which now means the device's locale.
 - Fixes paywalls not falling back to a language's translation, such as `sr`, for a locale with a script, such as `sr-Latn_RS`.
