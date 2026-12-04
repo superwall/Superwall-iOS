@@ -102,17 +102,22 @@ final class RestoreFlow {
       let activeEntitlementIds = context.activeEntitlementIds
 
       #if canImport(WebKit)
-      // If web products available, treat restore differently.
-      if let restoreUrl = context.restoreAccessURL,
-        paywallOptions.shouldShowWebRestorationAlert,
-        hasRestored,
-        let paywallViewController = paywallViewController {
-        // Get entitlement IDs of products from paywall.
-        var paywallEntitlementIds: Set<String> = []
+      // Entitlement IDs of the paywall's products, when there's a paywall.
+      var paywallEntitlementIds: Set<String> = []
+      if let paywallViewController = paywallViewController {
         for id in paywallViewController.info.productIds {
           paywallEntitlementIds.formUnion(context.entitlementIds(forProductId: id))
         }
+      }
 
+      // If web products available, treat restore differently. A paywall that offers no
+      // entitlements can't be covered by a restore, so it gets the plain check below:
+      // a restore that leaves nothing active fails.
+      if let restoreUrl = context.restoreAccessURL,
+        paywallOptions.shouldShowWebRestorationAlert,
+        hasRestored,
+        !paywallEntitlementIds.isEmpty,
+        let paywallViewController = paywallViewController {
         // If the restored entitlements cover the paywall entitlements,
         // track successful restore.
         if paywallEntitlementIds.subtracting(activeEntitlementIds).isEmpty {

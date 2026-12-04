@@ -8,11 +8,17 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 - Sends Superwall the list of third-party SDKs your app includes, on app open when that list has changed since it was last sent, so the dashboard can suggest integrations for SDKs you already use and support can spot conflicts with other SDKs. It covers the Swift modules and Objective-C classes linked into your app and its embedded frameworks and resource bundles, without Apple's frameworks or your app's main module, and sends their names only as hashes. It describes your app's build, not your users, isn't passed to `SuperwallDelegate`, and isn't sent when `eventTrackingBehavior` is `.none`.
 - Adds support for paywalls asking for photo library access to read videos, which asks for the same access as reading images.
+- Keeps a `Date` or `URL` passed to `setUserAttributes(_:)`, also inside arrays and dictionaries, as an ISO 8601 UTC string or the URL's absolute string instead of dropping it.
 - Spells out `localizedPeriod`, `periodAlt` and the period in purchase events in full, such as `1 month` instead of `1 mth`.
 - Adds `productIdentifier` to the product variables a paywall can use.
 
 ### Fixes
 
+- Fixes a web checkout link that only had an expired entitlement for the paywall's product completing the restore and dismissing the paywall. Only active entitlements now count.
+- Fixes a web checkout link that didn't restore everything the paywall offers showing a purchase confirmation after the restore failed alert.
+- Fixes a web checkout link reporting a failed restore when the app had granted the paywall's entitlement.
+- Fixes a restore from a paywall that offers no entitlements being reported as successful, and dismissing the paywall, when nothing was restored and web checkout was set up. It now shows the restore failed alert.
+- Fixes `Superwall.shared.entitlements.active`, and the `activeEntitlements` device attribute used by audience filters, listing entitlements that aren't active when the subscription status is active. They now only hold active entitlements, matching `SubscriptionStatus.isActive`.
 - Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
 - Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
 - Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
@@ -22,6 +28,9 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes a purchase button doing nothing when the paywall hadn't loaded that button's product.
 - Fixes a paywall waiting forever after asking for a permission the SDK doesn't support.
 - Fixes a paywall's actions being ignored when it sent them together with one the SDK couldn't read.
+- Fixes `appVersionPadded` and `sdkVersionPadded` turning a very large version number into a negative one.
+- Fixes a crash working out `appVersionPadded` for a version such as `1-.`.
+- Fixes a crash when Objective-C code sets a user attribute whose key starts with `@`.
 - Fixes the daily and weekly trial prices of introductory offers measured in weeks or days being a cent off.
 - Fixes a 12-month product's period variables reading as a month of 360 days instead of a year, and `periodly` reading `dayly` instead of `daily`, in paywalls and purchase events.
 - Fixes a custom or test mode product's daily, weekly, monthly and yearly prices showing `$0.00` or `NaN` instead of `n/a` when it isn't a subscription or has no period, and negative trial days counting as a trial.
