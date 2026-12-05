@@ -773,6 +773,7 @@
 		941E8A9AB18C8EB33C2633D1 /* CustomerCenterConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E48D6D7B8E5EFCC2623446B /* CustomerCenterConfiguration.swift */; };
 		941F2296F5250A15DE6B5B70 /* SuperwallKit_Model.xcdatamodeld in Sources */ = {isa = PBXBuildFile; fileRef = EC51351CA716C5C3B71E2FA1 /* SuperwallKit_Model.xcdatamodeld */; };
 		94209E030EB310AAE5450272 /* SupportEmailComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC35B7D7641BEB17798C199 /* SupportEmailComposer.swift */; };
+		9444444E0F695AE6C65329BB /* PaywallInterfaceStyleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 950863B762A594DEE60E1645 /* PaywallInterfaceStyleTests.swift */; };
 		9452A8A64C5B0DA1FA98878E /* SWProductSubscriptionPeriod.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B40F35B536F527B029D7BDE /* SWProductSubscriptionPeriod.swift */; };
 		94908C7FD2227D917187FEEF /* CoreDataManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E3AC3B23DAAA8C1D125BDD3 /* CoreDataManager.swift */; };
 		94B059AD55C1F7888E373EAE /* InAppReceipt+ASN1.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E80C81546752BCF32016A27 /* InAppReceipt+ASN1.swift */; };
@@ -1289,6 +1290,7 @@
 		EF53F7A7C699C498F9D7D79F /* CheckNoPaywallAlreadyPresented.swift in Sources */ = {isa = PBXBuildFile; fileRef = 582CE0C5BA6EA57C7FE3EE43 /* CheckNoPaywallAlreadyPresented.swift */; };
 		EF74510F28DC3C6F213C1D7D /* ConfigManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EC3DA8E774FBFE31F811FAF /* ConfigManager.swift */; };
 		EF7B640B42C43443AA5AB52E /* LoadingModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 866F99509EDFBE8BAE10E575 /* LoadingModel.swift */; };
+		EFA1994A3A703B4ADDFB1B30 /* PaywallInterfaceStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A45A19DA2C70044C0858822A /* PaywallInterfaceStyle.swift */; };
 		EFEBCEC4A17073C2EE249B52 /* AsyncSequence+Extract.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B1DC32C4ABB60B8323E5D28 /* AsyncSequence+Extract.swift */; };
 		F02328A3ACACB0DDEFBCD81F /* VerificationResult+Transaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C8B2F4853060258BC2CBD9 /* VerificationResult+Transaction.swift */; };
 		F09A77DEA87983ED5DE777EF /* DuplicateSubscriptionBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47D400B1629D13D5BF38370B /* DuplicateSubscriptionBanner.swift */; };
@@ -1303,6 +1305,7 @@
 		F297363F2C4BFEE9D051D684 /* EventsRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64293B1D6F648DE113908AE7 /* EventsRequest.swift */; };
 		F2A60FEA2405EDC6FD8257E5 /* IdentityState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0420B6530042C9575643E01 /* IdentityState.swift */; };
 		F2D5ADFFC1DD842744E0160A /* StorePayment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6EED7C7E264C38A1A7C3EFB /* StorePayment.swift */; };
+		F2E3BCD542D063559B3BAC0F /* PaywallInterfaceStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A45A19DA2C70044C0858822A /* PaywallInterfaceStyle.swift */; };
 		F30B4A30D481E4B2ACF58E33 /* SK2TransactionListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = C273F16E6EDA8803DE9DA47D /* SK2TransactionListener.swift */; };
 		F3163305197125D7423A5C83 /* TrackingParameters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 764012CF0C0972240A73E3CF /* TrackingParameters.swift */; };
 		F326AADBFE0083F8F18E81CE /* Date+WithinAnHourBefore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61D3EA7000250D02303BEF81 /* Date+WithinAnHourBefore.swift */; };
@@ -1897,6 +1900,7 @@
 		93FACE677755EAA3EA4E67A8 /* IntroOfferEligibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntroOfferEligibility.swift; sourceTree = "<group>"; };
 		94125DB9AC8A2EA66F983EDA /* PresentationResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationResult.swift; sourceTree = "<group>"; };
 		9423D7BA0604D88E30161BFB /* PaywallCacheLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallCacheLogic.swift; sourceTree = "<group>"; };
+		950863B762A594DEE60E1645 /* PaywallInterfaceStyleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallInterfaceStyleTests.swift; sourceTree = "<group>"; };
 		95959EB17D36487655848C40 /* LinkedCodeLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkedCodeLogicTests.swift; sourceTree = "<group>"; };
 		95ED8690E8B88125776BC247 /* TrackingLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackingLogic.swift; sourceTree = "<group>"; };
 		95F0D7536DD55DC78654443C /* ArchivingError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchivingError.swift; sourceTree = "<group>"; };
@@ -1960,6 +1964,7 @@
 		A4377A2AD6D01146E87FCA39 /* SuperwallKitMac.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = SuperwallKitMac.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A4493EE88B00CADF85EF1196 /* PublicIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicIdentity.swift; sourceTree = "<group>"; };
 		A4571F9AA62A87ECF3CFC1CF /* RedeemResponseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedeemResponseTests.swift; sourceTree = "<group>"; };
+		A45A19DA2C70044C0858822A /* PaywallInterfaceStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallInterfaceStyle.swift; sourceTree = "<group>"; };
 		A4A6E65B3724A28F676CDBDD /* PaywallViewControllerDrawerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallViewControllerDrawerTests.swift; sourceTree = "<group>"; };
 		A4B46D61D5CC90D913763FD3 /* GetPaywallVcOperatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GetPaywallVcOperatorTests.swift; sourceTree = "<group>"; };
 		A4CB6732FC1C37F1CCD49FE2 /* CustomerCenterDeadline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomerCenterDeadline.swift; sourceTree = "<group>"; };
@@ -2847,6 +2852,7 @@
 			isa = PBXGroup;
 			children = (
 				AA0B401CD38DBD6D90E4EB3E /* CheckoutWebViewController.swift */,
+				A45A19DA2C70044C0858822A /* PaywallInterfaceStyle.swift */,
 				D40A3208FF99DBCB1992BBA7 /* PaywallViewAction.swift */,
 				7569A0893012A88442B7ED36 /* PaywallViewController.swift */,
 				D1AC41D440D40BE3310CC27F /* PaywallViewState.swift */,
@@ -3567,6 +3573,7 @@
 			isa = PBXGroup;
 			children = (
 				1A35294871E64C70EE31AD0A /* PaywallAlertSpinnerTests.swift */,
+				950863B762A594DEE60E1645 /* PaywallInterfaceStyleTests.swift */,
 				90839170F942BAB77C473639 /* PaywallPresentationStyleTests.swift */,
 				CEE7E40E006C38E97B13EF95 /* PaywallShownAgainWhileDismissingTests.swift */,
 				A4A6E65B3724A28F676CDBDD /* PaywallViewControllerDrawerTests.swift */,
@@ -5002,6 +5009,7 @@
 				FF30757536074469DD0B4B74 /* PaywallAlertSpinnerTests.swift in Sources */,
 				5D4BD624DC652C63D58B80F8 /* PaywallBillingPlanTests.swift in Sources */,
 				6D9C92E49827616ECAD53597 /* PaywallCacheLogicTests.swift in Sources */,
+				9444444E0F695AE6C65329BB /* PaywallInterfaceStyleTests.swift in Sources */,
 				214C1BE712BA50F484FDCAE7 /* PaywallLogicTests.swift in Sources */,
 				2BA22ED5D18027BCE051F710 /* PaywallManagerLogicTests.swift in Sources */,
 				0C58BEFDDBD0E52520E5B46A /* PaywallManagerMock.swift in Sources */,
@@ -5385,6 +5393,7 @@
 				BFCA9FE6639175011D0369D9 /* PaywallCacheLogic.swift in Sources */,
 				2D751F5C2F463DEEF0A49B42 /* PaywallCloseReason.swift in Sources */,
 				20DD915D754F7819C44A677F /* PaywallInfo.swift in Sources */,
+				EFA1994A3A703B4ADDFB1B30 /* PaywallInterfaceStyle.swift in Sources */,
 				9BBBEC1BD69C63BC3B082FDA /* PaywallLoadingState.swift in Sources */,
 				480C37A4D7A8AB5EE0760BF1 /* PaywallLogic.swift in Sources */,
 				09AA071B4A67A6256D00BDD6 /* PaywallManager.swift in Sources */,
@@ -5969,6 +5978,7 @@
 				1E7911A8C3798662D7E64680 /* PaywallCacheLogic.swift in Sources */,
 				DC105335C8601113D9E42D3F /* PaywallCloseReason.swift in Sources */,
 				E53F83DAADDDBC7537CD0844 /* PaywallInfo.swift in Sources */,
+				F2E3BCD542D063559B3BAC0F /* PaywallInterfaceStyle.swift in Sources */,
 				97E67F8A9451DC4EE6D59ACB /* PaywallLoadingState.swift in Sources */,
 				4C47E0B84CE3D42943626F05 /* PaywallLogic.swift in Sources */,
 				66BC5E50671C851EEB48DB54 /* PaywallManager.swift in Sources */,

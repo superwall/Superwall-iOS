@@ -1136,6 +1136,13 @@ public final class Superwall: NSObject, ObservableObject {
   /// back to using the system setting.
   public func setInterfaceStyle(to interfaceStyle: InterfaceStyle?) {
     dependencyContainer.deviceHelper.interfaceStyleOverride = interfaceStyle
+    #if canImport(WebKit)
+    // A paywall on screen switches its background and status bar now, not the
+    // next time it appears.
+    Task { @MainActor [weak self] in
+      self?.paywallViewController?.applyInterfaceStyle()
+    }
+    #endif
     Task {
       let deviceAttributes = await dependencyContainer.makeSessionDeviceAttributes()
       await Superwall.shared.track(
