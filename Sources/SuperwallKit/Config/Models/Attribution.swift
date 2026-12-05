@@ -23,8 +23,26 @@ struct Attribution: Codable, Equatable {
 
 struct AppleSearchAds: Codable, Equatable {
   let enabled: Bool
+
+  init(enabled: Bool) {
+    self.enabled = enabled
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+  }
 }
 
 struct MMPAttribution: Codable, Equatable {
   let enabled: Bool
+
+  init(enabled: Bool) {
+    self.enabled = enabled
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+  }
 }

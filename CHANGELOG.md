@@ -9,9 +9,16 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Sends Superwall the list of third-party SDKs your app includes, on app open when that list has changed since it was last sent, so the dashboard can suggest integrations for SDKs you already use and support can spot conflicts with other SDKs. It covers the Swift modules and Objective-C classes linked into your app and its embedded frameworks and resource bundles, without Apple's frameworks or your app's main module, and sends their names only as hashes. It describes your app's build, not your users, isn't passed to `SuperwallDelegate`, and isn't sent when `eventTrackingBehavior` is `.none`.
 - Adds support for paywalls asking for photo library access to read videos, which asks for the same access as reading images.
 - Keeps a `Date` or `URL` passed to `setUserAttributes(_:)`, also inside arrays and dictionaries, as an ISO 8601 UTC string or the URL's absolute string instead of dropping it.
+- Changes the default `SuperwallOptions.logging.level` to `.warn`, as its documentation says, so the SDK prints only warnings and errors unless you set it to `.info` or `.debug`.
 
 ### Fixes
-
+- Fixes a paywall waiting far too long for a paywall address that doesn't respond before trying the next one.
+- Fixes the config failing to load when a paywall's offline files settings can't be read.
+- Fixes a product missing from a paywall when it uses a billing plan this version doesn't know.
+- Fixes the config failing to load when preloading is turned off for some placements, or when its attribution or web checkout settings are incomplete.
+- Fixes the whole config failing to load when one campaign can't be read, by skipping just that campaign.
+- Fixes a crash when a refreshed config lists the same paywall twice, or when an audience's percentages add up to less than zero.
+- Preloads only the paywall of the first matching audience in each campaign, which is the one a placement shows.
 - Fixes a paywall's background and status bar ignoring `setInterfaceStyle(to:)`, so a paywall forced to light on a phone in dark mode showed white status bar text on a light page. The background, loading placeholder, buttons and status bar now follow that style, or the style your app sets on its window, and change when it does while the paywall is on screen. With `setInterfaceStyle(to:)` set, the paywall page's `prefers-color-scheme` now follows that style too, instead of the system's, so a page that styles itself with that media query matches the rest of the paywall.
 - Fixes a web checkout link that only had an expired entitlement for the paywall's product completing the restore and dismissing the paywall. Only active entitlements now count.
 - Fixes a web checkout link that didn't restore everything the paywall offers showing a purchase confirmation after the restore failed alert.
@@ -35,6 +42,10 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes a user attribute that's NaN or infinity stopping every audience filter from matching.
 - Fixes placement counts such as `device.placementsInDay_<name>` being missing from audience filters.
 - Fixes a null inside a list in placement parameters not matching `null` in audience filters.
+- Fixes the SDK staying without a configuration until the app restarted when it couldn't fetch one at launch, by fetching it again when the app becomes active and when you call `register`.
+- Fixes a crash when requesting a paywall with `SuperwallOptions.localeIdentifier` set to an empty string, which now means the device's locale.
+- Fixes paywalls not falling back to a language's translation, such as `sr`, for a locale with a script, such as `sr-Latn_RS`.
+- Fixes events going to Superwall's servers instead of your own domain when using a custom network environment.
 
 ## 4.19.2
 

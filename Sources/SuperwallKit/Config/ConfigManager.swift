@@ -14,14 +14,6 @@ import UIKit
 #endif
 
 class ConfigManager {
-  /// A publisher that emits just once only when `config` is non-`nil`.
-  var hasConfig: AnyPublisher<Config, Error> {
-    configState
-      .compactMap { $0.getConfig() }
-      .first()
-      .eraseToAnyPublisher()
-  }
-
   /// Holds the config state.
   let store = ConfigStore(initial: ConfigManagerState())
 
@@ -109,15 +101,12 @@ class ConfigManager {
     )
 
     // Subscribers can take other locks, so they're sent changes once the
-    // store is unlocked, in the order the changes were applied.
+    // store is unlocked, in the order the changes were applied. A failure is
+    // sent as a value and doesn't complete `configState`, so subscribers hear
+    // about the config when it's fetched again. Code that waits for a config
+    // uses `configOrThrow()`, which throws on a failure.
     let publications = OrderedDelivery<ConfigState> { [weak self] state in
       self?.configState.send(state)
-      // A failure is sent as a value too, so `configurationStatus` sees it,
-      // then completes `configState`. Once completed it sends nothing more,
-      // though the store can still change.
-      if let error = state.failure {
-        self?.configState.send(completion: .failure(error))
-      }
     }
     store.observe { [weak store] before, after in
       guard after.publications != before.publications else {
@@ -211,6 +200,60 @@ class ConfigManager {
     }
   }
 
+  /// Waits for a config, and throws the error of the fetch if it fails or has
+  /// already failed. A failure published by a fetch that a newer one has
+  /// replaced is ignored, so a caller that starts a fetch with
+  /// ``fetchConfigurationIfFailed()`` waits for that fetch.
+  func configOrThrow() async throws -> Config {
+    try await configState.configOrThrow { [store] in
+      store.state.configState
+    }
+  }
+
+  /// Whether `state`, received from `configState`, is a failure that still
+  /// stands. A failure can still be on its way to subscribers after
+  /// ``fetchConfigurationIfFailed()`` has started another fetch, and then it
+  /// says nothing about that fetch.
+  func isCurrentFailure(_ state: ConfigState) -> Bool {
+    state.failure != nil && store.state.configState.failure != nil
+  }
+
+  /// The failure that the fetch started by ``fetchConfigurationIfFailed()``
+  /// is recovering from, until that fetch finishes.
+  var failureBeingRetried: Error? {
+    store.read { $0.failureBeingRetried }
+  }
+
+  /// Fetches the config again if the last fetch failed.
+  ///
+  /// Called when the app becomes active and when `register` needs the config,
+  /// so a temporary outage at launch doesn't leave the SDK without a config
+  /// until the app restarts. The state is `.retrieving` again before this
+  /// returns, so a caller can wait on the fetch straight away. The fetch is
+  /// queued rather than awaited, so this can be called from anywhere, including
+  /// work running on `configTaskCoordinator`.
+  ///
+  /// - Returns: Whether it started a fetch.
+  @discardableResult
+  func fetchConfigurationIfFailed() -> Bool {
+    let didClaimFetch = store.read { state -> Bool in
+      guard state.configState.failure != nil else {
+        return false
+      }
+      store.update(ConfigUpdate.retrievingAfterFailure)
+      return true
+    }
+    guard didClaimFetch else {
+      return false
+    }
+    // One attempt, without the retries of the launch fetch: `register` waits
+    // for this fetch, and each later call can start another.
+    configTaskCoordinator.enqueue { [weak self] in
+      await self?.performFetchConfiguration(maxRetry: 0)
+    }
+    return true
+  }
+
   /// Fetches the config and applies it. Waits for any fetch or refresh
   /// already running to finish first.
   func fetchConfiguration() async {
@@ -220,7 +263,10 @@ class ConfigManager {
   }
 
   /// Runs on `configTaskCoordinator`. See ``fetchConfiguration()``.
-  private func performFetchConfiguration() async {
+  ///
+  /// - Parameter maxRetry: How many times a failed request is retried, or `nil`
+  ///   for `SuperwallOptions.maxConfigRetryCount`.
+  private func performFetchConfiguration(maxRetry: Int? = nil) async {
     do {
       let startAt = Date()
 
@@ -234,6 +280,7 @@ class ConfigManager {
       let fetchResult = try await fetchConfig(
         cachedConfig: cachedConfig,
         shouldFetchAsync: shouldFetchAsync,
+        maxRetry: maxRetry,
         startAt: startAt
       )
       let config = fetchResult.config
@@ -346,6 +393,7 @@ class ConfigManager {
   private func fetchConfig(
     cachedConfig: Config?,
     shouldFetchAsync: Bool,
+    maxRetry: Int?,
     startAt: Date
   ) async throws -> ConfigFetchResult {
     if shouldFetchAsync {
@@ -386,7 +434,7 @@ class ConfigManager {
           )
         }
       } else {
-        let config = try await network.getConfig { [weak self] attempt in
+        let config = try await network.getConfig(maxRetry: maxRetry) { [weak self] attempt in
           self?.store.update(ConfigUpdate.retrying(attempt: attempt))
         }
         return ConfigFetchResult(
@@ -644,9 +692,7 @@ class ConfigManager {
   /// Reassigns variants and preloads paywalls again.
   func reset() async {
     do {
-      let config = try await self.configState
-        .compactMap { $0.getConfig() }
-        .throwableAsync()
+      let config = try await self.configOrThrow()
 
       choosePaywallVariants(from: config.triggers)
 
@@ -690,9 +736,7 @@ class ConfigManager {
   /// Gets the assignments from the server and saves them to disk, overwriting any that already exist on disk/in memory.
   func getAssignments() async throws {
     let config =
-      try await configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+      try await configOrThrow()
 
     let triggers = config.triggers
 
@@ -780,9 +824,7 @@ class ConfigManager {
         return
       }
       guard
-        let config = try? await self.configState
-          .compactMap({ $0.getConfig() })
-          .throwableAsync()
+        let config = try? await self.configOrThrow()
       else {
         return
       }
@@ -824,9 +866,7 @@ class ConfigManager {
     #if canImport(WebKit)
     guard
       let config =
-        try? await configState
-        .compactMap({ $0.getConfig() })
-        .throwableAsync()
+        try? await configOrThrow()
     else {
       return
     }
