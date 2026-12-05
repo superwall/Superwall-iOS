@@ -17,4 +17,10 @@ enum ArchiveManifestUsage: String, Codable {
 
   /// Only use the manifest if it's available on paywall open.
   case ifAvailableOnPaywallOpen = "IF_AVAILABLE_ON_PAYWALL_OPEN"
+
+  init(from decoder: Decoder) throws {
+    let rawValue = try decoder.singleValueContainer().decode(String.self)
+    // A usage this SDK doesn't know means the manifest isn't used.
+    self = ArchiveManifestUsage(rawValue: rawValue) ?? .never
+  }
 }

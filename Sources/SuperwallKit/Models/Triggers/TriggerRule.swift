@@ -97,7 +97,10 @@ struct TriggerRule: Codable, Hashable, Equatable {
     init(from decoder: Decoder) throws {
       let values = try decoder.container(keyedBy: CodingKeys.self)
 
-      let behavior = try values.decode(TriggerPreloadBehavior.self, forKey: .behavior)
+      // Matched regardless of case. A behavior this SDK doesn't know only skips preloading,
+      // so the campaign itself still works.
+      let rawBehavior = try values.decode(String.self, forKey: .behavior)
+      let behavior = TriggerPreloadBehavior(rawValue: rawBehavior.uppercased()) ?? .never
       let requiresReevaluation =
         try values.decodeIfPresent(Bool.self, forKey: .requiresReEvaluation) ?? false
       if requiresReevaluation {

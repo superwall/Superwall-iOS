@@ -207,13 +207,12 @@ protocol RestoreAccessFactory: AnyObject {
 }
 
 protocol ConfigStateFactory: AnyObject {
-  /// Publishes config changes. Its `value` can briefly lag the config, so
-  /// subscribe to it to hear about changes and use ``currentConfig()`` to
-  /// read the config.
-  func makeConfigState() -> CurrentValueSubject<ConfigState, any Error>
-
   /// The config right now, or `nil` if it hasn't arrived.
   func currentConfig() -> Config?
+
+  /// Waits for the config, and throws if its fetch fails. See
+  /// `ConfigManager.configOrThrow()`.
+  func waitForConfig() async throws -> Config
 }
 
 protocol AppIdFactory: AnyObject {
