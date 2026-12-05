@@ -15,7 +15,7 @@ import Foundation
 /// raw key statement (`kind=raw`, the only kind): a fixed layout the root signs directly. There is
 /// no X.509 and no intermediate, so there's nothing to parse but that layout.
 final class ResponseVerifier: @unchecked Sendable {
-  /// A root the SDK trusts: its 65-byte uncompressed P-256 public key (see ``ResponseSigningRoots``).
+  /// A root the SDK trusts: its 97-byte uncompressed P-384 public key (see ``ResponseSigningRoots``).
   struct TrustedRoot {
     let publicKey: Data
 
@@ -70,7 +70,7 @@ final class ResponseVerifier: @unchecked Sendable {
   }
 
   private struct VerifiedKey {
-    let publicKey: P256.Signing.PublicKey
+    let publicKey: P384.Signing.PublicKey
     let notBefore: Int64
     let notAfter: Int64
   }
@@ -85,7 +85,10 @@ final class ResponseVerifier: @unchecked Sendable {
   /// Longer ones are refused, so whoever can make the root sign can't mint long-lived keys.
   static let maxSigningKeyLifetimeSeconds: Int64 = 8 * 24 * 60 * 60
 
-  private static let statementLength = 1 + 1 + 32 + 8 + 8 + 65
+  private static let pointLength = 97
+  /// The key statement's algorithm: ECDSA P-384 / SHA-384.
+  private static let algorithm: UInt8 = 2
+  private static let statementLength = 1 + 1 + 32 + 8 + 8 + pointLength
   private static let keyStatementPrefix = Data("superwall-signing-key-v1\u{0}".utf8)
   private static let responsePrefix = Data("superwall-response-v1\u{0}".utf8)
 
@@ -181,7 +184,7 @@ final class ResponseVerifier: @unchecked Sendable {
 
   // MARK: - Raw key statements
 
-  /// `u8 version | u8 alg | [32] rootKeyId | i64 notBefore | i64 notAfter | [65] key`
+  /// `u8 version | u8 alg | [32] rootKeyId | i64 notBefore | i64 notAfter | [97] key`
   /// `u16 sigLen | [sigLen]` root signature over `keyStatementPrefix || statement`.
   private func verifyRawCredential(_ credential: Data) -> Swift.Result<VerifiedKey, Failure> {
     let bytes = [UInt8](credential)
@@ -189,7 +192,7 @@ final class ResponseVerifier: @unchecked Sendable {
     guard
       bytes.count >= length + 2,
       bytes[0] == 1,
-      bytes[1] == 1
+      bytes[1] == Self.algorithm
     else {
       return .failure(.malformedCredential)
     }
@@ -215,7 +218,7 @@ final class ResponseVerifier: @unchecked Sendable {
       return .failure(.invalidCredentialSignature)
     }
     // What the root signed must still make sense: a real validity no longer than the cap, and a
-    // signing key that is a point on P-256 (CryptoKit checks the curve).
+    // signing key that is a point on P-384 (CryptoKit checks the curve).
     let notBefore = Self.int64(bytes, at: 34)
     let notAfter = Self.int64(bytes, at: 42)
     let (lifetime, overflow) = notAfter.subtractingReportingOverflow(notBefore)
@@ -223,7 +226,7 @@ final class ResponseVerifier: @unchecked Sendable {
       !overflow,
       lifetime >= 0,
       lifetime <= Self.maxSigningKeyLifetimeSeconds,
-      let signingKey = Self.uncompressedPoint(Data(bytes[50..<115]))
+      let signingKey = Self.uncompressedPoint(Data(bytes[50..<(50 + Self.pointLength)]))
     else {
       return .failure(.malformedCredential)
     }
@@ -265,25 +268,25 @@ final class ResponseVerifier: @unchecked Sendable {
     return message
   }
 
-  /// A P-256 public key from its 65-byte uncompressed form (`0x04 || x || y`) only. CryptoKit's
+  /// A P-384 public key from its 97-byte uncompressed form (`0x04 || x || y`) only. CryptoKit's
   /// x9.63 parser may also take other forms, which the other platforms refuse.
-  static func uncompressedPoint(_ point: Data) -> P256.Signing.PublicKey? {
-    guard point.count == 65, point.first == 0x04 else {
+  static func uncompressedPoint(_ point: Data) -> P384.Signing.PublicKey? {
+    guard point.count == pointLength, point.first == 0x04 else {
       return nil
     }
-    return try? P256.Signing.PublicKey(x963Representation: point)
+    return try? P384.Signing.PublicKey(x963Representation: point)
   }
 
-  /// ECDSA P-256 / SHA-256 with a DER signature. Malformed input is `false`. The encoding is
+  /// ECDSA P-384 / SHA-384 with a DER signature. Malformed input is `false`. The encoding is
   /// checked here rather than left to CryptoKit, so every platform accepts exactly the same bytes.
   static func verifyEcdsa(
-    _ publicKey: P256.Signing.PublicKey,
+    _ publicKey: P384.Signing.PublicKey,
     derSignature: Data,
     message: Data
   ) -> Bool {
     guard
       isStrictDerSignature(derSignature),
-      let signature = try? P256.Signing.ECDSASignature(derRepresentation: derSignature)
+      let signature = try? P384.Signing.ECDSASignature(derRepresentation: derSignature)
     else {
       return false
     }
@@ -291,7 +294,7 @@ final class ResponseVerifier: @unchecked Sendable {
   }
 
   /// A DER `SEQUENCE { INTEGER r, INTEGER s }` as the spec requires: minimal lengths, each
-  /// integer positive and minimal with at most 32 bytes of magnitude, nothing after it.
+  /// integer positive and minimal with at most 48 bytes of magnitude, nothing after it.
   static func isStrictDerSignature(_ signature: Data) -> Bool {
     var reader = StrictDerReader(bytes: Array(signature))
     guard
@@ -364,6 +367,6 @@ private struct StrictDerReader {
     }
     let magnitude = first == 0 ? length - 1 : length
     offset += length
-    return magnitude <= 32
+    return magnitude <= 48
   }
 }

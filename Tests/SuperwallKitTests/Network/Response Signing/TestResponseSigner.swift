@@ -10,17 +10,18 @@ import Foundation
 /// Signs responses as the backend does (superwall/paywall-next `packages/response-signing`), with a
 /// throwaway root and signing key, so tests can sign whatever request a stubbed server receives.
 final class TestResponseSigner {
-  private let root = P256.Signing.PrivateKey()
-  private let signingKey = P256.Signing.PrivateKey()
+  private let root = P384.Signing.PrivateKey()
+  private let signingKey = P384.Signing.PrivateKey()
   private let credential: Data
 
-  /// The root's 65-byte uncompressed point, to trust it with `ResponseVerifier.TrustedRoot`.
+  /// The root's 97-byte uncompressed point, to trust it with `ResponseVerifier.TrustedRoot`.
   var rootPoint: Data {
     root.publicKey.x963Representation
   }
 
   init(now: Int64 = Int64(Date().timeIntervalSince1970)) {
-    var statement = Data([1, 1])
+    // Version 1, algorithm 2 (ECDSA P-384 / SHA-384).
+    var statement = Data([1, 2])
     statement.append(Data(SHA256.hash(data: root.publicKey.x963Representation)))
     statement.append(Self.bigEndian(now - 3600))
     statement.append(Self.bigEndian(now - 3600 + 7 * 86_400))

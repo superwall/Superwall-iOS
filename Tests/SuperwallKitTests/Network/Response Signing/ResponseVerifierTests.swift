@@ -206,7 +206,7 @@ struct ResponseVerifierTests {
     #expect(result == .failed(.unsupportedVersion))
   }
 
-  @Test("embedded roots are P-256 points, and a bad one is left out")
+  @Test("embedded roots are P-384 points, and a bad one is left out")
   func embeddedRoots() {
     for encoded in [ResponseSigningRoots.active, ResponseSigningRoots.standby].compactMap({ $0 }) {
       #expect(ResponseSigningRoots.decode([encoded]).count == 1)
@@ -218,7 +218,7 @@ struct ResponseVerifierTests {
     #expect(ResponseSigningRoots.decode(vectorRoots).count == 2)
     let truncated = String(vectorRoots[0].dropFirst(4))
     var offCurve = Data(base64Encoded: vectorRoots[0]) ?? Data()
-    offCurve[64] ^= 0x01
+    offCurve[96] ^= 0x01
     let rejected = ["AQID", "not base64", truncated, offCurve.base64EncodedString()]
     #expect(ResponseSigningRoots.decode(rejected).isEmpty)
   }
@@ -231,11 +231,11 @@ struct ResponseVerifierTests {
     #expect(ResponseSigningRoots.releaseProblems(active: active, standby: standby).isEmpty)
 
     var offCurve = try #require(Data(base64Encoded: active))
-    offCurve[64] ^= 0x01
-    // The same 65 bytes with a non-zero unused bit in the character before the "=".
+    offCurve[96] ^= 0x01
+    // The same 97 bytes with a non-zero unused bit in the character before the "==".
     let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
-    let lastIndex = try #require(alphabet.firstIndex(of: Array(active)[active.count - 2]))
-    let nonCanonical = String(active.dropLast(2)) + String(alphabet[lastIndex ^ 1]) + "="
+    let lastIndex = try #require(alphabet.firstIndex(of: Array(active)[active.count - 3]))
+    let nonCanonical = String(active.dropLast(3)) + String(alphabet[lastIndex ^ 1]) + "=="
     #expect(SignatureEnvelope.canonicalBase64(nonCanonical) == nil)
 
     #expect(ResponseSigningRoots.releaseProblems(active: nil, standby: standby).count == 1)
@@ -249,14 +249,14 @@ struct ResponseVerifierTests {
 
   @Test("signatures must be strict DER")
   func strictDer() {
-    let r = Data(repeating: 0x11, count: 32)
-    let s = Data(repeating: 0x22, count: 32)
+    let r = Data(repeating: 0x11, count: 48)
+    let s = Data(repeating: 0x22, count: 48)
     func integer(_ content: Data) -> Data { Data([0x02, UInt8(content.count)]) + content }
     func sequence(_ content: Data) -> Data { Data([0x30, UInt8(content.count)]) + content }
     let strict = sequence(integer(r) + integer(s))
     #expect(ResponseVerifier.isStrictDerSignature(strict))
     // A leading zero is required before a byte with the top bit set.
-    let high = Data(repeating: 0x81, count: 32)
+    let high = Data(repeating: 0x81, count: 48)
     #expect(ResponseVerifier.isStrictDerSignature(sequence(integer(Data([0]) + high) + integer(s))))
 
     let rejected: [Data] = [
@@ -265,9 +265,9 @@ struct ResponseVerifierTests {
       Data([0x30, 0x82, 0x00, strict[1]]) + strict.dropFirst(2),
       // An unneeded leading zero, a negative integer, an empty integer.
       sequence(integer(Data([0]) + r) + integer(s)),
-      sequence(integer(Data([0x81]) + r.prefix(31)) + integer(s)),
+      sequence(integer(Data([0x81]) + r.prefix(47)) + integer(s)),
       sequence(Data([0x02, 0x00]) + integer(s)),
-      // 33 bytes of magnitude.
+      // 49 bytes of magnitude.
       sequence(integer(Data([0x01]) + r) + integer(s)),
       // Trailing bytes inside and after the sequence, a truncated one, nothing.
       sequence(integer(r) + integer(s) + Data([0])),
