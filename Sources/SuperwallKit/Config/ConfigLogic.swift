@@ -196,20 +196,37 @@ enum ConfigLogic {
     // If the available locales contains the exact device locale, load the response the old way.
     if config.locales.contains(deviceLocale) {
       return nil
-    } else {
-      guard let shortLocaleElement = deviceLocale.split(separator: "_").first else {
-        return nil
-      }
-      let shortLocale = String(shortLocaleElement)
-
-      // Otherwise, if the shortened locale contains "en", load the paywall responses from static config.
-      // Same if we can't find any matching locale in available locales.
-      if shortLocale == "en" || !config.locales.contains(shortLocale) {
-        return config.paywalls.first { $0.identifier == paywallId }
-      } else {
-        return nil
-      }
     }
+    if deviceLocale.split(separator: "_").first == nil {
+      return nil
+    }
+
+    // The same goes for a shorter locale that's available, unless it's "en": then, and when
+    // no matching locale is available, load the paywall responses from static config.
+    if let shortLocale = shortLocale(of: deviceLocale, in: config.locales),
+      shortLocale != "en" {
+      return nil
+    }
+    return config.paywalls.first { $0.identifier == paywallId }
+  }
+
+  /// The listed locale a paywall falls back to when `locale` itself isn't
+  /// listed: its part before the first `_` (`sr-Latn` for `sr-Latn_RS`),
+  /// else, for a locale with a script, the language before the `-` (`sr`).
+  /// `split` drops empty parts, so a locale of "" or "_" has none.
+  static func shortLocale(of locale: String, in locales: Set<String>) -> String? {
+    guard let short = locale.split(separator: "_").first.map(String.init) else {
+      return nil
+    }
+    if locales.contains(short) {
+      return short
+    }
+    if let language = short.split(separator: "-").first.map(String.init),
+      language != short,
+      locales.contains(language) {
+      return language
+    }
+    return nil
   }
 
   static func getActiveTreatmentPaywallIds(

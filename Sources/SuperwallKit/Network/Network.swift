@@ -53,6 +53,20 @@ class Network {
     )
   }
 
+  /// Whether a request made now would wait for the app to come to the
+  /// foreground before it's sent.
+  var isWaitingForForeground: Bool {
+    if Self.isShareExtension {
+      return false
+    }
+    return applicationStateSubject.value == .background
+  }
+
+  /// Share extensions shouldn't need to wait for the app to be in the foreground to run.
+  private static var isShareExtension: Bool {
+    Bundle.main.bundlePath.hasSuffix(".appex")
+  }
+
   @objc
   @MainActor
   private func applicationStateDidChange() {
@@ -228,9 +242,7 @@ class Network {
   private func appInForeground(
     _ injectedApplicationStatePublisher: (AnyPublisher<ApplicationState, Never>)? = nil
   ) async throws {
-    // Share extensions shouldn't need to wait for the app to be in the foreground to run.
-    let isShareExtension = Bundle.main.bundlePath.hasSuffix(".appex")
-    if isShareExtension {
+    if Self.isShareExtension {
       return
     }
 

@@ -878,9 +878,7 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// - Returns: An array of ``Assignment`` objects.
   public func confirmAllAssignments() async -> [Assignment] {
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
 
     let confirmAllAssignments = InternalSuperwallEvent.ConfirmAllAssignments()
     await track(confirmAllAssignments)
@@ -985,9 +983,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Returns: A `Set` of ``StoreProduct``s.
   public func products(for identifiers: Set<String>) async -> Set<StoreProduct> {
     // Await config because we must have entitlements before fetching products.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
 
     let products = try? await dependencyContainer.productsManager.products(identifiers: identifiers)
     return products ?? []
@@ -1511,9 +1507,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Returns: A ``RestorationResult`` object that defines if the restoration was successful or not.
   func restorePurchases(presentsFailureAlert: Bool) async -> RestorationResult {
     // Await config because we must have entitlements before restoring.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
     let result = await dependencyContainer.transactionManager.tryToRestore(
       .external,
       presentsFailureAlert: presentsFailureAlert
@@ -1574,8 +1568,9 @@ public final class Superwall: NSObject, ObservableObject {
 
     // The device's customer info loads once config is retrieved, so it never
     // arrives if config fails.
-    let configFailed = dependencyContainer.configManager.configState
-      .ignoreOutput()
+    let configManager: ConfigManager = dependencyContainer.configManager
+    let configFailed = configManager.configState
+      .first { configManager.isCurrentFailure($0) }
       .map { _ -> CustomerInfo? in nil }
       .catch { _ in Just(nil) }
     let loaded = $customerInfo
@@ -1619,9 +1614,7 @@ public final class Superwall: NSObject, ObservableObject {
   @discardableResult
   public func refreshCustomerInfo() async -> CustomerInfo {
     // Await config because it decides whether test mode is on.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
     if dependencyContainer.testModeManager?.isTestMode != true {
       await dependencyContainer.webEntitlementRedeemer.refreshWebEntitlements()
     }

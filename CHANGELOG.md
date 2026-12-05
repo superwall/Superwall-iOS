@@ -9,6 +9,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Sends Superwall the list of third-party SDKs your app includes, on app open when that list has changed since it was last sent, so the dashboard can suggest integrations for SDKs you already use and support can spot conflicts with other SDKs. It covers the Swift modules and Objective-C classes linked into your app and its embedded frameworks and resource bundles, without Apple's frameworks or your app's main module, and sends their names only as hashes. It describes your app's build, not your users, isn't passed to `SuperwallDelegate`, and isn't sent when `eventTrackingBehavior` is `.none`.
 - Adds support for paywalls asking for photo library access to read videos, which asks for the same access as reading images.
 - Keeps a `Date` or `URL` passed to `setUserAttributes(_:)`, also inside arrays and dictionaries, as an ISO 8601 UTC string or the URL's absolute string instead of dropping it.
+- Changes the default `SuperwallOptions.logging.level` to `.warn`, as its documentation says, so the SDK prints only warnings and errors unless you set it to `.info` or `.debug`.
 
 ### Fixes
 - Fixes a paywall waiting far too long for a paywall address that doesn't respond before trying the next one.
@@ -41,6 +42,10 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes a user attribute that's NaN or infinity stopping every audience filter from matching.
 - Fixes placement counts such as `device.placementsInDay_<name>` being missing from audience filters.
 - Fixes a null inside a list in placement parameters not matching `null` in audience filters.
+- Fixes the SDK staying without a configuration until the app restarted when it couldn't fetch one at launch, by fetching it again when the app becomes active and when you call `register`.
+- Fixes a crash when requesting a paywall with `SuperwallOptions.localeIdentifier` set to an empty string, which now means the device's locale.
+- Fixes paywalls not falling back to a language's translation, such as `sr`, for a locale with a script, such as `sr-Latn_RS`.
+- Fixes events going to Superwall's servers instead of your own domain when using a custom network environment.
 
 ## 4.19.2
 

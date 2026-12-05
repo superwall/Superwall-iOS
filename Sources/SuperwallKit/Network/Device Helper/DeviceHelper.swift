@@ -37,8 +37,12 @@ class DeviceHelper {
   private var publishedAdConsent: ReportedAdConsent?
   private let adConsentLock = NSLock()
   var localeIdentifier: String {
-    let localeIdentifier = factory.makeLocaleIdentifier()
-    return localeIdentifier ?? Locale.autoupdatingCurrent.identifier
+    // An empty override means none.
+    if let localeIdentifier = factory.makeLocaleIdentifier(),
+      !localeIdentifier.isEmpty {
+      return localeIdentifier
+    }
+    return Locale.autoupdatingCurrent.identifier
   }
 
   var preferredLocaleIdentifier: String {

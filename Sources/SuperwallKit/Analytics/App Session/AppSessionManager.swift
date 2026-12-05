@@ -129,6 +129,9 @@ class AppSessionManager {
   /// Handles the app becoming active. Internal so tests can await it rather than post
   /// the app-wide notification, which every live manager would react to.
   func didBecomeActive() async {
+    // A config that failed to load is fetched again each time the app becomes
+    // active.
+    configManager.fetchConfigurationIfFailed()
     await Superwall.shared.track(InternalSuperwallEvent.AppOpen())
     await sessionCouldRefresh()
     // After the session check, which may already have sent fresh device attributes.
