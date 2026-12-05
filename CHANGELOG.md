@@ -11,6 +11,13 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Keeps a `Date` or `URL` passed to `setUserAttributes(_:)`, also inside arrays and dictionaries, as an ISO 8601 UTC string or the URL's absolute string instead of dropping it.
 
 ### Fixes
+- Fixes a paywall waiting far too long for a paywall address that doesn't respond before trying the next one.
+- Fixes the config failing to load when a paywall's offline files settings can't be read.
+- Fixes a product missing from a paywall when it uses a billing plan this version doesn't know.
+- Fixes the config failing to load when preloading is turned off for some placements, or when its attribution or web checkout settings are incomplete.
+- Fixes the whole config failing to load when one campaign can't be read, by skipping just that campaign.
+- Fixes a crash when a refreshed config lists the same paywall twice, or when an audience's percentages add up to less than zero.
+- Preloads only the paywall of the first matching audience in each campaign, which is the one a placement shows.
 
 - Fixes a web checkout link that only had an expired entitlement for the paywall's product completing the restore and dismissing the paywall. Only active entitlements now count.
 - Fixes a web checkout link that didn't restore everything the paywall offers showing a purchase confirmation after the restore failed alert.

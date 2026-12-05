@@ -28,8 +28,11 @@ enum ConfigLogic {
       return variant.toExperimentVariant()
     }
 
+    // A negative percentage counts as 0%.
+    let percentages = variants.map { max(0, $0.percentage) }
+
     // Calculate the total sum of variant percentages.
-    let variantSum = variants.reduce(0) { $0 + $1.percentage }
+    let variantSum = percentages.reduce(0, +)
 
     // If all variants have 0% set, choose a random one.
     if variantSum == 0 {
@@ -42,8 +45,8 @@ enum ConfigLogic {
     var cumulativeSum = 0
 
     // Iterate through variants and return the first that crosses the threshold.
-    for variant in variants {
-      cumulativeSum += variant.percentage
+    for (variant, percentage) in zip(variants, percentages) {
+      cumulativeSum += percentage
       if randomThreshold < cumulativeSum {
         return variant.toExperimentVariant()
       }
@@ -216,29 +219,41 @@ enum ConfigLogic {
   ) async -> Set<String> {
     var assignments = assignments
 
-    let audienceFilters = getAudienceFiltersPerCampaign(from: triggers).flatMap { $0 }
+    let audienceFiltersPerCampaign = getAudienceFiltersPerCampaign(from: triggers)
 
     // Collect all experiment IDs and determine which ones should be skipped.
     var allExperimentIds = Set<String>()
     var skippedExperimentIds = Set<String>()
 
-    for audienceFilter in audienceFilters {
-      let experimentId = audienceFilter.experiment.id
-      allExperimentIds.insert(experimentId)
+    for campaignAudienceFilters in audienceFiltersPerCampaign {
+      // Within a campaign only the first matching IF_TRUE audience is preloaded, since a
+      // placement shows the first audience that matches.
+      var foundIfTrueMatch = false
 
-      switch audienceFilter.preload.behavior {
-      case .ifTrue:
-        let outcome = await expressionEvaluator.evaluateExpression(
-          fromAudienceFilter: audienceFilter,
-          placementData: nil
-        )
-        if case .noMatch = outcome {
+      for audienceFilter in campaignAudienceFilters {
+        let experimentId = audienceFilter.experiment.id
+        allExperimentIds.insert(experimentId)
+
+        switch audienceFilter.preload.behavior {
+        case .ifTrue:
+          if foundIfTrueMatch {
+            skippedExperimentIds.insert(experimentId)
+            continue
+          }
+          let outcome = await expressionEvaluator.evaluateExpression(
+            fromAudienceFilter: audienceFilter,
+            placementData: nil
+          )
+          if case .noMatch = outcome {
+            skippedExperimentIds.insert(experimentId)
+          } else {
+            foundIfTrueMatch = true
+          }
+        case .never:
           skippedExperimentIds.insert(experimentId)
+        case .always:
+          break
         }
-      case .never:
-        skippedExperimentIds.insert(experimentId)
-      case .always:
-        break
       }
     }
 
@@ -282,9 +297,11 @@ enum ConfigLogic {
     let oldPaywallIds = Set(oldPaywalls.map { $0.identifier })
     let newPaywallIds = Set(newPaywalls.map { $0.identifier })
 
-    // Create dictionary for quick lookup of cacheKeys
+    // The cache keys of each old identifier. An identifier listed more than once can have
+    // several, and the cached paywall may have come from any of them.
     let oldPaywallCacheKeys = Dictionary(
-      uniqueKeysWithValues: oldPaywalls.map { ($0.identifier, $0.cacheKey) })
+      oldPaywalls.map { ($0.identifier, Set([$0.cacheKey])) }
+    ) { $0.union($1) }
 
     let removedPaywallIds = oldPaywallIds.subtracting(newPaywallIds)
 
@@ -293,9 +310,10 @@ enum ConfigLogic {
       removedPaywallIds
       .union(
         newPaywalls.filter { paywall in
-          let cacheKeyExists = oldPaywallCacheKeys[paywall.identifier] != nil
-          let cacheKeyChanged = oldPaywallCacheKeys[paywall.identifier] != paywall.cacheKey
-          return cacheKeyExists && cacheKeyChanged
+          guard let oldCacheKeys = oldPaywallCacheKeys[paywall.identifier] else {
+            return false
+          }
+          return oldCacheKeys != [paywall.cacheKey]
         }
         .map { $0.identifier }
       )
