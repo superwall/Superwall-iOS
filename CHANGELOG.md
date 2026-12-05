@@ -32,6 +32,10 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes a crash working out `appVersionPadded` for a version such as `1-.`.
 - Fixes a crash when Objective-C code sets a user attribute whose key starts with `@`.
 - Fixes a placement that two campaigns share using a different campaign from one app launch to the next. It now always uses the last one in the config.
+- Fixes audience filters rounding down some decimal numbers in placement parameters and user attributes, so a price of 5.5 was read as 5.
+- Fixes a user attribute that's NaN or infinity stopping every audience filter from matching.
+- Fixes placement counts such as `device.placementsInDay_<name>` being missing from audience filters.
+- Fixes a null inside a list in placement parameters not matching `null` in audience filters.
 - Fixes the daily and weekly trial prices of introductory offers measured in weeks or days being a cent off.
 - Fixes a 12-month product's period variables reading as a month of 360 days instead of a year, and `periodly` reading `dayly` instead of `daily`, in paywalls and purchase events.
 - Fixes a custom or test mode product's daily, weekly, monthly and yearly prices showing `$0.00` or `NaN` instead of `n/a` when it isn't a subscription or has no period, and negative trial days counting as a trial.
