@@ -22,6 +22,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes the whole config failing to load when one campaign can't be read, by skipping just that campaign.
 - Fixes a crash when a refreshed config lists the same paywall twice, or when an audience's percentages add up to less than zero.
 - Preloads only the paywall of the first matching audience in each campaign, which is the one a placement shows.
+- Fixes a paywall's background and status bar ignoring `setInterfaceStyle(to:)` and the style your app sets on its window, which left white status bar text on a light paywall. The paywall now changes with them, while it's on screen too.
 - Fixes a web checkout link that only had an expired entitlement for the paywall's product completing the restore and dismissing the paywall. Only active entitlements now count.
 - Fixes a web checkout link that didn't restore everything the paywall offers showing a purchase confirmation after the restore failed alert.
 - Fixes a web checkout link reporting a failed restore when the app had granted the paywall's entitlement.

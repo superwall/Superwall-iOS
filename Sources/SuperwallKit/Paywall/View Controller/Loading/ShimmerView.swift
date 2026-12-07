@@ -19,7 +19,7 @@ import UIKit
 /// A Mac window has no orientation, so the placeholder follows the shape of
 /// the view: the landscape one when it's wider than it is tall.
 final class ShimmerView: NSView {
-  private let isLightBackground: Bool
+  private(set) var isLightBackground: Bool
   private let placeholderView = NSImageView()
   private let shimmerImageView = NSImageView()
   private var isShowingLandscape: Bool?
@@ -30,9 +30,7 @@ final class ShimmerView: NSView {
     gradientLayer.startPoint = CGPoint(x: 0.0, y: 1.0)
     gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
 
-    let edgesColor = NSColor.white.withAlphaComponent(0.0).cgColor
-    let centerColor = NSColor.white.withAlphaComponent(isLightBackground ? 0.5 : 0.2).cgColor
-    gradientLayer.colors = [edgesColor, centerColor, edgesColor]
+    gradientLayer.colors = Self.gradientColors(isLightBackground: isLightBackground)
     gradientLayer.locations = [0, 0.5, 1.0]
     gradientLayer.add(animation, forKey: animation.keyPath)
     return gradientLayer
@@ -57,7 +55,6 @@ final class ShimmerView: NSView {
     self.isLightBackground = isLightBackground
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.backgroundColor = backgroundColor.cgColor
     layer?.masksToBounds = true
     translatesAutoresizingMaskIntoConstraints = false
 
@@ -73,9 +70,32 @@ final class ShimmerView: NSView {
         imageView.bottomAnchor.constraint(equalTo: bottomAnchor)
       ])
     }
+    restyle(
+      backgroundColor: backgroundColor,
+      tintColor: tintColor,
+      isLightBackground: isLightBackground
+    )
+    updatePlaceholder()
+  }
+
+  /// Colours the placeholder for the paywall's background, when it's made and
+  /// whenever the paywall's interface style changes while it loads.
+  func restyle(
+    backgroundColor: NSColor,
+    tintColor: NSColor,
+    isLightBackground: Bool
+  ) {
+    self.isLightBackground = isLightBackground
+    layer?.backgroundColor = backgroundColor.cgColor
     placeholderView.contentTintColor = tintColor.withAlphaComponent(0.25)
     shimmerImageView.contentTintColor = tintColor.withAlphaComponent(1.0)
-    updatePlaceholder()
+    gradientLayer.colors = Self.gradientColors(isLightBackground: isLightBackground)
+  }
+
+  private static func gradientColors(isLightBackground: Bool) -> [CGColor] {
+    let edgesColor = NSColor.white.withAlphaComponent(0.0).cgColor
+    let centerColor = NSColor.white.withAlphaComponent(isLightBackground ? 0.5 : 0.2).cgColor
+    return [edgesColor, centerColor, edgesColor]
   }
 
   required init?(coder: NSCoder) {
@@ -107,16 +127,14 @@ final class ShimmerView: NSView {
 }
 #else
 final class ShimmerView: UIImageView {
-  private let isLightBackground: Bool
+  private(set) var isLightBackground: Bool
   private lazy var gradientLayer: CAGradientLayer = {
     let gradientLayer = CAGradientLayer()
     gradientLayer.frame = self.bounds
     gradientLayer.startPoint = CGPoint(x: 0.0, y: 1.0)
     gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
 
-    let edgesColor = UIColor.white.withAlphaComponent(0.0).cgColor
-    let centerColor = UIColor.white.withAlphaComponent(isLightBackground ? 0.5 : 0.2).cgColor
-    gradientLayer.colors = [edgesColor, centerColor, edgesColor]
+    gradientLayer.colors = Self.gradientColors(isLightBackground: isLightBackground)
     gradientLayer.locations = [0, 0.5, 1.0]
     gradientLayer.add(animation, forKey: animation.keyPath)
     return gradientLayer
@@ -176,12 +194,11 @@ final class ShimmerView: UIImageView {
       shimmerImageView.bottomAnchor.constraint(equalTo: bottomAnchor)
     ])
 
-    // style
-    self.tintColor = tintColor.withAlphaComponent(0.25)
-    shimmerImageView.tintColor = tintColor.withAlphaComponent(1.0)
-
-    self.backgroundColor = backgroundColor
-    shimmerImageView.backgroundColor = backgroundColor
+    restyle(
+      backgroundColor: backgroundColor,
+      tintColor: tintColor,
+      isLightBackground: isLightBackground
+    )
 
     translatesAutoresizingMaskIntoConstraints = false
     shimmerImageView.translatesAutoresizingMaskIntoConstraints = false
@@ -196,6 +213,27 @@ final class ShimmerView: UIImageView {
     shimmerImageView.clipsToBounds = true
 
     shimmerImageView.layer.mask = gradientLayer
+  }
+
+  /// Colours the placeholder for the paywall's background, when it's made and
+  /// whenever the paywall's interface style changes while it loads.
+  func restyle(
+    backgroundColor: UIColor,
+    tintColor: UIColor,
+    isLightBackground: Bool
+  ) {
+    self.isLightBackground = isLightBackground
+    self.tintColor = tintColor.withAlphaComponent(0.25)
+    shimmerImageView.tintColor = tintColor.withAlphaComponent(1.0)
+    self.backgroundColor = backgroundColor
+    shimmerImageView.backgroundColor = backgroundColor
+    gradientLayer.colors = Self.gradientColors(isLightBackground: isLightBackground)
+  }
+
+  private static func gradientColors(isLightBackground: Bool) -> [CGColor] {
+    let edgesColor = UIColor.white.withAlphaComponent(0.0).cgColor
+    let centerColor = UIColor.white.withAlphaComponent(isLightBackground ? 0.5 : 0.2).cgColor
+    return [edgesColor, centerColor, edgesColor]
   }
 
   override func layoutSubviews() {

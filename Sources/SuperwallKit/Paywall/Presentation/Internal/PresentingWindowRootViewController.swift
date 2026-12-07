@@ -107,6 +107,17 @@ final class PresentingWindowRootViewController: UIViewController {
   }
 }
 
+extension UIWindow {
+  /// Sets this window up to present a paywall over the app's window.
+  ///
+  /// It takes the light or dark style the app forces on its own window, which another window in
+  /// the scene doesn't get by itself, so the paywall has the style the rest of the app does.
+  func prepareToPresentPaywall(over hostWindow: UIWindow?) {
+    overrideUserInterfaceStyle = hostWindow?.overrideUserInterfaceStyle ?? .unspecified
+    rootViewController = PresentingWindowRootViewController(hostWindow: hostWindow)
+  }
+}
+
 extension UIViewController {
   /// Whether this view controller was presented over the whole window, rather than as a sheet,
   /// popover or alert.

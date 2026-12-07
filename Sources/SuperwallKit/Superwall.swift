@@ -1135,12 +1135,24 @@ public final class Superwall: NSObject, ObservableObject {
   /// Sets the user interface style, which overrides the system setting. Set to `nil` to revert
   /// back to using the system setting.
   public func setInterfaceStyle(to interfaceStyle: InterfaceStyle?) {
+    updateInterfaceStyle(to: interfaceStyle)
+  }
+
+  /// Does the work of ``setInterfaceStyle(to:)``. Returns the device attributes
+  /// send it starts, which tests wait on so it can't outlive them.
+  @discardableResult
+  func updateInterfaceStyle(to interfaceStyle: InterfaceStyle?) -> Task<Void, Never> {
     dependencyContainer.deviceHelper.interfaceStyleOverride = interfaceStyle
-    Task {
+    #if canImport(WebKit)
+    // A paywall on screen switches its background, status bar and page now,
+    // not the next time it appears.
+    Task { @MainActor [weak self] in
+      self?.paywallViewController?.applyInterfaceStyle()
+    }
+    #endif
+    return Task {
       let deviceAttributes = await dependencyContainer.makeSessionDeviceAttributes()
-      await Superwall.shared.track(
-        InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes)
-      )
+      await track(InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes))
     }
   }
 
