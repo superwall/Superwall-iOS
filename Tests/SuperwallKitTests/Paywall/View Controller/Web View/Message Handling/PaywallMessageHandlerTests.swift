@@ -74,7 +74,8 @@ struct PaywallMessageHandlerTests {
     func makeJsonVariables(
       products: [ProductVariable]?,
       computedPropertyRequests: [ComputedPropertyRequest],
-      placement: PlacementData?
+      placement: PlacementData?,
+      interfaceStyle: String?
     ) async -> JSON {
       while isHeld {
         try? await Task.sleep(nanoseconds: 10_000_000)
@@ -82,7 +83,8 @@ struct PaywallMessageHandlerTests {
       return await base.makeJsonVariables(
         products: products,
         computedPropertyRequests: computedPropertyRequests,
-        placement: placement
+        placement: placement,
+        interfaceStyle: interfaceStyle
       )
     }
   }
@@ -318,6 +320,118 @@ struct PaywallMessageHandlerTests {
       }
       try? await Task.sleep(nanoseconds: 20_000_000)
     }
+  }
+
+  /// The `device.interfaceStyle` of every set of templates sent to the page.
+  private func templatedInterfaceStyles(in webView: FakeWebView) -> [String] {
+    return passedEvents(in: webView).compactMap { event in
+      guard
+        event["event_name"] as? String == "template_variables",
+        let variables = event["variables"] as? [String: Any],
+        let device = variables["device"] as? [String: Any]
+      else {
+        return nil
+      }
+      return device["interfaceStyle"] as? String
+    }
+  }
+
+  private func templatedInterfaceStyles(
+    in webView: FakeWebView,
+    reaching expected: Int,
+    keeping delegate: PaywallMessageHandlerDelegateMock
+  ) async -> [String] {
+    for _ in 0..<250 {
+      if templatedInterfaceStyles(in: webView).count >= expected {
+        break
+      }
+      try? await Task.sleep(nanoseconds: 20_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    withExtendedLifetime(delegate) {}
+    return templatedInterfaceStyles(in: webView)
+  }
+
+  /// The page is told the paywall's own style, so it matches the native views
+  /// around it, and the device's when the paywall has none to give.
+  @Test
+  func templatesCarryThePaywallsInterfaceStyle() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+
+    delegate.templateInterfaceStyle = "PaywallStyle"
+    messageHandler.handle(.templateParamsAndUserAttributes)
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 1, keeping: delegate) == ["PaywallStyle"]
+    )
+
+    delegate.templateInterfaceStyle = nil
+    messageHandler.handle(.templateParamsAndUserAttributes)
+    let styles = await templatedInterfaceStyles(in: webView, reaching: 2, keeping: delegate)
+    #expect(styles.count == 2)
+    #expect(styles.last != "PaywallStyle")
+  }
+
+  /// A paywall whose style changes on screen sends its page new templates, so
+  /// the page restyles with the background and status bar. Only when the
+  /// style really changed.
+  @Test
+  func aStyleChangeSendsAReadyPageNewTemplates() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+    delegate.templateInterfaceStyle = "Light"
+
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    await waitForSetup(of: webView)
+    #expect(templatedInterfaceStyles(in: webView) == ["Light"])
+
+    messageHandler.interfaceStyleDidChange()
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 2, keeping: delegate) == ["Light"]
+    )
+
+    delegate.templateInterfaceStyle = "Dark"
+    messageHandler.interfaceStyleDidChange()
+    messageHandler.interfaceStyleDidChange()
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 3, keeping: delegate) == ["Light", "Dark"]
+    )
+  }
+
+  /// A page that hasn't loaded has nothing to restyle. It gets the style with
+  /// its first templates.
+  @Test
+  func aStyleChangeIsNotSentToAPageThatHasNotLoaded() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+    delegate.templateInterfaceStyle = "Dark"
+
+    messageHandler.interfaceStyleDidChange()
+
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    withExtendedLifetime(delegate) {}
+    #expect(webView.evaluatedScripts.isEmpty)
+  }
+
+  /// The style can change while a page's first templates are being built
+  /// with the old one. The page is sent new ones as soon as it's ready.
+  @Test
+  func aStyleChangeWhileThePageLoadsIsSentOnceItIsReady() async {
+    let dependencyContainer = DependencyContainer()
+    let variablesFactory = HeldVariablesFactory(base: dependencyContainer)
+    let (messageHandler, webView, delegate) = makeHandler(variablesFactory: variablesFactory)
+    delegate.templateInterfaceStyle = "Light"
+
+    variablesFactory.isHeld = true
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    delegate.templateInterfaceStyle = "Dark"
+    messageHandler.interfaceStyleDidChange()
+    #expect(templatedInterfaceStyles(in: webView).isEmpty)
+
+    variablesFactory.isHeld = false
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 2, keeping: delegate) == ["Light", "Dark"]
+    )
   }
 
   @Test

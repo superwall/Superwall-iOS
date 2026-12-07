@@ -43,6 +43,24 @@ enum PaywallInterfaceStyle {
     return light
   }
 
+  /// The style the paywall's page is told it has, in place of the device's, so
+  /// the page and the native views behind it can't disagree. One of the
+  /// `interfaceStyle` values the page already knows.
+  static func templateToken(isDark: Bool) -> String {
+    let style: InterfaceStyle = isDark ? .dark : .light
+    return style.description
+  }
+
+  /// What the app had set on the paywall when the SDK forced a style on it,
+  /// to put back once the override is cleared.
+  struct AppStyle {
+    #if os(macOS)
+    let appearance: NSAppearance?
+    #else
+    let style: UIUserInterfaceStyle
+    #endif
+  }
+
   #if os(macOS)
   /// The appearance to force on the paywall's view, or `nil` to inherit the
   /// window's.

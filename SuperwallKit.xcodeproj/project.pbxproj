@@ -715,6 +715,7 @@
 		87166B4D1D9873AF62454F5B /* PaywallManagerLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8012E350CCE22B0D892E0F96 /* PaywallManagerLogic.swift */; };
 		876A1A084299F93418C0B8A7 /* SWDebugManagerLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76CE4D7606C896027C76520E /* SWDebugManagerLogic.swift */; };
 		87B66787F6EB43DA80667C36 /* PageViewData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E321E7EEC07CA9A8B9A5619 /* PageViewData.swift */; };
+		8798CBB4B0A449666D5D77D8 /* PaywallInterfaceStyleMacTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB37FD64A98CEC7BFD11C89 /* PaywallInterfaceStyleMacTests.swift */; };
 		88020243B014FA3B148A5020 /* SubscriptionStatusPublishing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 469037ACFCAE3F46CF751E43 /* SubscriptionStatusPublishing.swift */; };
 		880BBB2099D3112F256E6AE2 /* IntroOfferEligibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93FACE677755EAA3EA4E67A8 /* IntroOfferEligibility.swift */; };
 		887BCB1FF42D00ACE25BEAC1 /* GetPaywallComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EF6F057A58A42193F279BE6 /* GetPaywallComponents.swift */; };
@@ -2068,6 +2069,7 @@
 		BCC728E79E36A4CDD87F3078 /* WebArchiveFileSytemManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebArchiveFileSytemManager.swift; sourceTree = "<group>"; };
 		BD75014714392592D708077C /* PermissionType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionType.swift; sourceTree = "<group>"; };
 		BE74F3A5DC833E4A72D7E75B /* CELEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CELEvaluatorTests.swift; sourceTree = "<group>"; };
+		BCB37FD64A98CEC7BFD11C89 /* PaywallInterfaceStyleMacTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallInterfaceStyleMacTests.swift; sourceTree = "<group>"; };
 		BEE2AED3E355128B1555EA7C /* StorageMock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageMock.swift; sourceTree = "<group>"; };
 		BF091A5565631C9F426F304B /* LocalizationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizationManager.swift; sourceTree = "<group>"; };
 		BF2058E8DDB0E30521DFADDA /* PermissionStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionStatusTests.swift; sourceTree = "<group>"; };
@@ -3407,6 +3409,7 @@
 				31A0E45E8458B75ABDAB5CB6 /* MacDeviceInfoTests.swift */,
 				1A45FB79DD65E075388661BB /* MacReviewFollowUpTests.swift */,
 				56746F53FB760E82269E6C05 /* MacTeleportReturnCoverTests.swift */,
+				BCB37FD64A98CEC7BFD11C89 /* PaywallInterfaceStyleMacTests.swift */,
 				FAF5344F4E3EA46B5E041F7E /* PaywallWindowTests.swift */,
 				3D5C571AC3A602E402CF67D2 /* SuperscriptMacTests.swift */,
 				DFD187AF612C4E33BFF191E2 /* SystemWindowHidingTests.swift */,
@@ -5679,6 +5682,7 @@
 				AB785564D30352943FCF14C1 /* MacDeviceInfoTests.swift in Sources */,
 				D008AC9E22039C457D4D78EF /* MacReviewFollowUpTests.swift in Sources */,
 				8D24B1CC09209F9F4CE3539D /* MacTeleportReturnCoverTests.swift in Sources */,
+				8798CBB4B0A449666D5D77D8 /* PaywallInterfaceStyleMacTests.swift in Sources */,
 				773F13297221A2F52297654D /* PaywallWindowTests.swift in Sources */,
 				9828A5D9B8420A57FAE97D50 /* StoreKitTransactionLookupMock.swift in Sources */,
 				41173AD080561308E8BC93E3 /* SuperscriptMacTests.swift in Sources */,

@@ -40,10 +40,13 @@ protocol PaywallArchiveManagerFactory: AnyObject {
 
 #if canImport(WebKit)
 protocol VariablesFactory: AnyObject {
+  /// - Parameter interfaceStyle: The paywall's own light or dark style, which
+  ///   replaces the device's. `nil` leaves the device's.
   func makeJsonVariables(
     products: [ProductVariable]?,
     computedPropertyRequests: [ComputedPropertyRequest],
-    placement: PlacementData?
+    placement: PlacementData?,
+    interfaceStyle: String?
   ) async -> JSON
 }
 

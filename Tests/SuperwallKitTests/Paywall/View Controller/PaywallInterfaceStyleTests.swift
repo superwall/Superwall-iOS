@@ -2,7 +2,7 @@
 //  PaywallInterfaceStyleTests.swift
 //  SuperwallKitTests
 //
-// swiftlint:disable force_unwrapping
+// swiftlint:disable force_unwrapping type_body_length
 
 import Testing
 import UIKit
@@ -53,6 +53,12 @@ struct PaywallInterfaceStyleTests {
     #expect(PaywallInterfaceStyle.statusBarStyle(over: .black) == .lightContent)
     #expect(PaywallInterfaceStyle.statusBarStyle(over: .white) == .darkContent)
     #expect(PaywallInterfaceStyle.statusBarStyle(over: nil) == .darkContent)
+  }
+
+  @Test("the page is told the style in the words it knows")
+  func templateToken() {
+    #expect(PaywallInterfaceStyle.templateToken(isDark: true) == "Dark")
+    #expect(PaywallInterfaceStyle.templateToken(isDark: false) == "Light")
   }
 
   @Test("the override is forced on the paywall, and nothing is forced without one")
@@ -200,6 +206,97 @@ struct PaywallInterfaceStyleTests {
     #expect(fixture.paywall.overrideUserInterfaceStyle == .unspecified)
   }
 
+  @Test("without an override, a style the app sets on the paywall is left alone")
+  func appStyleOnPaywallIsKept() {
+    let fixture = Fixture(windowStyle: .light, override: nil)
+
+    fixture.paywall.overrideUserInterfaceStyle = .dark
+    fixture.window.layoutIfNeeded()
+    fixture.paywall.applyInterfaceStyle()
+
+    #expect(fixture.paywall.overrideUserInterfaceStyle == .dark)
+    #expect(fixture.background == .black)
+    #expect(fixture.paywall.templateInterfaceStyle == "Dark")
+  }
+
+  @Test("clearing the override puts back the style the app set on the paywall")
+  func clearingOverrideRestoresAppStyle() {
+    let fixture = Fixture(windowStyle: .light, override: nil)
+    fixture.paywall.overrideUserInterfaceStyle = .dark
+    fixture.window.layoutIfNeeded()
+
+    fixture.paywall.testDeviceHelper.interfaceStyleOverride = .light
+    fixture.paywall.applyInterfaceStyle()
+    #expect(fixture.paywall.overrideUserInterfaceStyle == .light)
+    #expect(fixture.background == .white)
+
+    // Applying it again mustn't take the forced style for the app's.
+    fixture.paywall.applyInterfaceStyle()
+    fixture.paywall.testDeviceHelper.interfaceStyleOverride = nil
+    fixture.paywall.applyInterfaceStyle()
+
+    #expect(fixture.paywall.overrideUserInterfaceStyle == .dark)
+    #expect(fixture.background == .black)
+  }
+
+  @Test(
+    "the page is told the style the native views use, not the device's",
+    arguments: [
+      (UIUserInterfaceStyle.dark, InterfaceStyle?.none, "Dark"),
+      (UIUserInterfaceStyle.light, InterfaceStyle?.none, "Light"),
+      (UIUserInterfaceStyle.dark, InterfaceStyle?.some(.light), "Light"),
+      (UIUserInterfaceStyle.light, InterfaceStyle?.some(.dark), "Dark")
+    ]
+  )
+  func pageStyleMatchesNativeViews(
+    windowStyle: UIUserInterfaceStyle,
+    override: InterfaceStyle?,
+    expected: String
+  ) {
+    let fixture = Fixture(windowStyle: windowStyle, override: override)
+
+    #expect(fixture.paywall.templateInterfaceStyle == expected)
+    #expect(fixture.paywall.usesDarkInterfaceStyle == (expected == "Dark"))
+  }
+
+  @Test(
+    "a paywall presented in the SDK's window takes the style the app forces on its own",
+    arguments: [
+      (UIUserInterfaceStyle.dark, UIColor.black, "Dark"),
+      (UIUserInterfaceStyle.light, UIColor.white, "Light")
+    ]
+  )
+  func presentingWindowTakesHostStyle(
+    hostStyle: UIUserInterfaceStyle,
+    background: UIColor,
+    pageStyle: String
+  ) {
+    let host = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    host.overrideUserInterfaceStyle = hostStyle
+    // The style its scene would give it: the opposite of the app's.
+    let fixture = Fixture(windowStyle: hostStyle == .dark ? .light : .dark, override: nil)
+
+    fixture.window.prepareToPresentPaywall(over: host)
+    fixture.window.rootViewController = fixture.paywall
+    fixture.window.layoutIfNeeded()
+
+    #expect(fixture.window.overrideUserInterfaceStyle == hostStyle)
+    #expect(fixture.background == background)
+    #expect(fixture.paywall.templateInterfaceStyle == pageStyle)
+  }
+
+  @Test("the SDK's window forces no style when the app's window doesn't")
+  func presentingWindowForcesNothingWithoutHostStyle() {
+    let host = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let presentingWindow = UIWindow(frame: host.frame)
+    presentingWindow.overrideUserInterfaceStyle = .dark
+
+    presentingWindow.prepareToPresentPaywall(over: host)
+
+    #expect(presentingWindow.overrideUserInterfaceStyle == .unspecified)
+    #expect(presentingWindow.rootViewController is PresentingWindowRootViewController)
+  }
+
   @Test("a system change doesn't undo the override")
   func systemChangeKeepsOverride() {
     let fixture = Fixture(windowStyle: .light, override: .light)
@@ -271,7 +368,7 @@ struct PaywallInterfaceStyleTests {
     let superwall = Superwall(dependencyContainer: container)
     #expect(superwall.paywallViewController === fixture.paywall)
 
-    superwall.setInterfaceStyle(to: .light)
+    let lightTracking = superwall.updateInterfaceStyle(to: .light)
     // The paywall restyles on the main actor once this test yields to it.
     for _ in 0..<100 where fixture.background != .white {
       await Task.yield()
@@ -282,7 +379,7 @@ struct PaywallInterfaceStyleTests {
     #expect(fixture.paywall.preferredStatusBarStyle == .darkContent)
     #expect(fixture.paywall.overrideUserInterfaceStyle == .light)
 
-    superwall.setInterfaceStyle(to: nil)
+    let clearedTracking = superwall.updateInterfaceStyle(to: nil)
     for _ in 0..<100 where fixture.background != .black {
       await Task.yield()
     }
@@ -290,5 +387,8 @@ struct PaywallInterfaceStyleTests {
     #expect(fixture.background == .black)
     #expect(fixture.paywall.overrideUserInterfaceStyle == .unspecified)
     cache.markDismissed(fixture.paywall)
+    // The device attributes each change sends mustn't outlive the test.
+    await lightTracking.value
+    await clearedTracking.value
   }
 }

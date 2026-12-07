@@ -283,6 +283,10 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     )
   }
 
+  /// What the app had set on the paywall before the SDK forced a style on it.
+  /// `nil` while the SDK isn't forcing one.
+  private var appInterfaceStyle: PaywallInterfaceStyle.AppStyle?
+
   /// The background color of the paywall for its interface style.
   var backgroundColor: PlatformColor {
     #if os(visionOS)
@@ -494,10 +498,17 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
 
   /// Forces the style set with ``Superwall/setInterfaceStyle(to:)`` on the
   /// paywall, so the page's `prefers-color-scheme` and the native buttons agree
-  /// with it. Without one, the paywall inherits the app's style.
+  /// with it. Without one, the paywall keeps the style the app gave it, or
+  /// inherits the app's.
   private func forceInterfaceStyleOverride() {
-    let override = deviceHelper.interfaceStyleOverride
+    guard let override = deviceHelper.interfaceStyleOverride else {
+      restoreAppInterfaceStyle()
+      return
+    }
     #if os(macOS)
+      if appInterfaceStyle == nil {
+        appInterfaceStyle = PaywallInterfaceStyle.AppStyle(appearance: view.appearance)
+      }
       let appearance = PaywallInterfaceStyle.appearance(for: override)
       // Setting an equal appearance still reports a change, which would call
       // back in here.
@@ -505,9 +516,30 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
         view.appearance = appearance
       }
     #else
+      if appInterfaceStyle == nil {
+        appInterfaceStyle = PaywallInterfaceStyle.AppStyle(style: overrideUserInterfaceStyle)
+      }
       let style = PaywallInterfaceStyle.userInterfaceStyle(for: override)
       if overrideUserInterfaceStyle != style {
         overrideUserInterfaceStyle = style
+      }
+    #endif
+  }
+
+  /// Puts back the style the app had on the paywall before the SDK forced one.
+  /// A style the app sets while nothing is forced is left alone.
+  private func restoreAppInterfaceStyle() {
+    guard let appInterfaceStyle = appInterfaceStyle else {
+      return
+    }
+    self.appInterfaceStyle = nil
+    #if os(macOS)
+      if view.appearance?.name != appInterfaceStyle.appearance?.name {
+        view.appearance = appInterfaceStyle.appearance
+      }
+    #else
+      if overrideUserInterfaceStyle != appInterfaceStyle.style {
+        overrideUserInterfaceStyle = appInterfaceStyle.style
       }
     #endif
   }
@@ -537,6 +569,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     #if !os(visionOS) && !os(macOS)
       setNeedsStatusBarAppearanceUpdate()
     #endif
+    webView.messageHandler.interfaceStyleDidChange()
   }
 
   private func tintButtons() {
@@ -1530,6 +1563,14 @@ extension PaywallViewController {
 
 // MARK: - PaywallMessageHandlerDelegate
 extension PaywallViewController: PaywallMessageHandlerDelegate {
+  var templateInterfaceStyle: String? {
+    #if os(visionOS)
+      return nil
+    #else
+      return PaywallInterfaceStyle.templateToken(isDark: usesDarkInterfaceStyle)
+    #endif
+  }
+
   func openPaymentSheet(_ url: URL) {
     #if !os(visionOS)
       let checkoutId = UUID()
