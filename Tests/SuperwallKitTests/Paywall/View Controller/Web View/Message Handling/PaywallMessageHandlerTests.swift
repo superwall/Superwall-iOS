@@ -397,6 +397,82 @@ struct PaywallMessageHandlerTests {
     )
   }
 
+  /// New templates make an open page forget it's open, so a style change on
+  /// an open paywall tells the page it's open again after them, once.
+  @Test
+  func aStyleChangeOnAnOpenPaywallResendsPaywallOpenAfterTheTemplates() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+    delegate.templateInterfaceStyle = "Light"
+    let eventNames = {
+      self.passedEvents(in: webView).compactMap { $0["event_name"] as? String }
+    }
+
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    await waitForSetup(of: webView)
+    messageHandler.handle(.paywallOpen)
+    #expect(await paywallOpenCount(in: webView, reaching: 1, keeping: delegate) == 1)
+
+    delegate.templateInterfaceStyle = "Dark"
+    messageHandler.interfaceStyleDidChange()
+    #expect(await paywallOpenCount(in: webView, reaching: 2, keeping: delegate) == 2)
+
+    let names = eventNames()
+    let lastTemplates = names.lastIndex(of: "template_variables")
+    let lastOpen = names.lastIndex(of: "paywall_open")
+    #expect(lastTemplates != nil && lastOpen != nil)
+    if let lastTemplates, let lastOpen {
+      #expect(lastTemplates < lastOpen)
+    }
+
+    // No change, no refresh and no second open.
+    messageHandler.interfaceStyleDidChange()
+    #expect(await paywallOpenCount(in: webView, reaching: 3, keeping: delegate) == 2)
+  }
+
+  /// A style change on a page that is ready but not on screen restyles it
+  /// without telling it it's open.
+  @Test
+  func aStyleChangeOnAHiddenPaywallDoesNotSendPaywallOpen() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+    delegate.templateInterfaceStyle = "Light"
+
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    await waitForSetup(of: webView)
+
+    delegate.templateInterfaceStyle = "Dark"
+    messageHandler.interfaceStyleDidChange()
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 2, keeping: delegate) == ["Light", "Dark"]
+    )
+    #expect(await paywallOpenCount(in: webView, reaching: 1, keeping: delegate) == 0)
+  }
+
+  /// A page that becomes ready on an open paywall with a changed style gets
+  /// its refreshed templates and `paywall_open` once.
+  @Test
+  func aStyleChangeWhileAnOpenPaywallsPageLoadsSendsPaywallOpenOnce() async {
+    let dependencyContainer = DependencyContainer()
+    let variablesFactory = HeldVariablesFactory(base: dependencyContainer)
+    let (messageHandler, webView, delegate) = makeHandler(variablesFactory: variablesFactory)
+    delegate.templateInterfaceStyle = "Light"
+
+    variablesFactory.isHeld = true
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    messageHandler.handle(.paywallOpen)
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    delegate.templateInterfaceStyle = "Dark"
+    messageHandler.interfaceStyleDidChange()
+
+    variablesFactory.isHeld = false
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 2, keeping: delegate) == ["Light", "Dark"]
+    )
+    #expect(await paywallOpenCount(in: webView, reaching: 2, keeping: delegate) == 1)
+  }
+
   /// A page that hasn't loaded has nothing to restyle. It gets the style with
   /// its first templates.
   @Test

@@ -383,21 +383,37 @@ final class PaywallMessageHandler: WebEventDelegate {
   /// has its templates new ones if it has, so the page restyles along with
   /// the native views around it. A page still waiting on its first templates
   /// is checked once it has them.
+  ///
+  /// Templates sent after `paywall_open` make the page forget it's open and
+  /// drop later page views, so an open paywall's page is told it's open again
+  /// after them. Only the message to the page is repeated, not the analytics.
   func interfaceStyleDidChange() {
     guard let paywall = delegate?.paywall else {
       return
     }
-    if !isDocumentReady {
+    if !refreshTemplatesIfStyleChanged(from: paywall) {
       return
+    }
+    if isPaywallOpen {
+      sendPaywallOpen(from: paywall, documentId: documentId)
+    }
+  }
+
+  /// Sends a ready page new templates when the paywall's style differs from
+  /// the one its last templates were built with. Returns whether it did.
+  private func refreshTemplatesIfStyleChanged(from paywall: Paywall) -> Bool {
+    if !isDocumentReady {
+      return false
     }
     let interfaceStyle = delegate?.templateInterfaceStyle
     if interfaceStyle == templatedInterfaceStyle {
-      return
+      return false
     }
     templatedInterfaceStyle = interfaceStyle
     sendInOrder {
       await self.passTemplatesToWebView(from: paywall)
     }
+    return true
   }
 
   /// The paywall's style for templates that are about to be built, kept to
@@ -635,7 +651,8 @@ final class PaywallMessageHandler: WebEventDelegate {
         return
       }
       isDocumentReady = true
-      interfaceStyleDidChange()
+      // `paywall_open` below follows any refresh, so it isn't sent twice.
+      _ = refreshTemplatesIfStyleChanged(from: paywall)
       if isPaywallOpen {
         sendPaywallOpen(from: paywall, documentId: documentId)
       }
