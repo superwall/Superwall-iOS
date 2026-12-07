@@ -170,6 +170,8 @@ public final class StoreProduct: NSObject, StoreProductType, Sendable {
       "currencyCode": currencyCode ?? "n/a",
       "currencySymbol": currencySymbol ?? "n/a",
       "identifier": productIdentifier,
+      // The same ID under the name other platforms' paywalls read it by.
+      "productIdentifier": productIdentifier,
       "billingPlanType": billingPlanTypeAttribute,
       "isBillingPlanAvailable": "\(isBillingPlanAvailable)"
     ]

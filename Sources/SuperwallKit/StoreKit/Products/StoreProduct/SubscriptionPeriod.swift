@@ -201,6 +201,90 @@ extension SubscriptionPeriod {
   )
 }
 
+// MARK: - Template values
+// Shared by every product type, so App Store, Stripe and API products describe the same
+// (normalized) period the same way.
+extension SubscriptionPeriod {
+  /// `period`: "day", "week", "month", "2 months", "quarter", "6 months" or "year".
+  var periodName: String {
+    switch unit {
+    case .day:
+      return value == 7 ? "week" : "day"
+    case .week:
+      return "week"
+    case .month:
+      switch value {
+      case 2: return "2 months"
+      case 3: return "quarter"
+      case 6: return "6 months"
+      default: return "month"
+      }
+    case .year:
+      return "year"
+    }
+  }
+
+  /// `periodly`: "daily", "weekly", "monthly", "every 2 months", "quarterly",
+  /// "every 6 months" or "yearly".
+  var periodlyName: String {
+    if unit == .month, value == 2 || value == 6 {
+      return "every \(periodName)"
+    }
+    if periodName == "day" {
+      return "daily"
+    }
+    return "\(periodName)ly"
+  }
+
+  var periodDays: Int {
+    switch unit {
+    case .day: return value
+    case .week: return 7 * value
+    case .month: return 30 * value
+    case .year: return 365 * value
+    }
+  }
+
+  var periodWeeks: Int {
+    switch unit {
+    case .day: return value / 7
+    case .week: return value
+    case .month: return 4 * value
+    case .year: return 52 * value
+    }
+  }
+
+  var periodMonths: Int {
+    switch unit {
+    case .day: return value / 30
+    case .week: return value / 4
+    case .month: return value
+    case .year: return 12 * value
+    }
+  }
+
+  var periodYears: Int {
+    switch unit {
+    case .day: return value / 365
+    case .week: return value / 52
+    case .month: return value / 12
+    case .year: return value
+    }
+  }
+
+  /// The period in full words for the current locale, such as "1 month" or "2 weeks".
+  var localizedDescription: String {
+    let dateComponents: DateComponents
+    switch unit {
+    case .day: dateComponents = DateComponents(day: value)
+    case .week: dateComponents = DateComponents(weekOfMonth: value)
+    case .month: dateComponents = DateComponents(month: value)
+    case .year: dateComponents = DateComponents(year: value)
+    }
+    return DateComponentsFormatter.localizedString(from: dateComponents, unitsStyle: .full) ?? ""
+  }
+}
+
 extension Decimal {
   func roundedPrice() -> Decimal {
     (self as NSDecimalNumber)
