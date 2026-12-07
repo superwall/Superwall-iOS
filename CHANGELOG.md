@@ -10,8 +10,11 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Adds support for paywalls asking for photo library access to read videos, which asks for the same access as reading images.
 - Keeps a `Date` or `URL` passed to `setUserAttributes(_:)`, also inside arrays and dictionaries, as an ISO 8601 UTC string or the URL's absolute string instead of dropping it.
 - Changes the default `SuperwallOptions.logging.level` to `.warn`, as its documentation says, so the SDK prints only warnings and errors unless you set it to `.info` or `.debug`.
+- Spells out `localizedPeriod`, `periodAlt` and the period in purchase events in full, such as `1 month` instead of `1 mth`.
+- Adds `productIdentifier` to the product variables a paywall can use.
 
 ### Fixes
+
 - Fixes a paywall waiting far too long for a paywall address that doesn't respond before trying the next one.
 - Fixes the config failing to load when a paywall's offline files settings can't be read.
 - Fixes a product missing from a paywall when it uses a billing plan this version doesn't know.
@@ -46,6 +49,12 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes a crash when requesting a paywall with `SuperwallOptions.localeIdentifier` set to an empty string, which now means the device's locale.
 - Fixes paywalls not falling back to a language's translation, such as `sr`, for a locale with a script, such as `sr-Latn_RS`.
 - Fixes events going to Superwall's servers instead of your own domain when using a custom network environment.
+- Fixes the daily and weekly trial prices of introductory offers measured in weeks or days being a cent off.
+- Fixes a 12-month product's period variables reading as a month of 360 days instead of a year, and `periodly` reading `dayly` instead of `daily`, in paywalls and purchase events.
+- Fixes a custom or test mode product's daily, weekly, monthly and yearly prices showing `$0.00` or `NaN` instead of `n/a` when it isn't a subscription or has no period, and negative trial days counting as a trial.
+- Fixes a custom or test mode product's per-period trial prices rounding down a cent too far, such as a 7-day trial at $0.99 showing `$0.98` a week.
+- Fixes one unreadable custom or test mode product losing all the others, and products with optional fields left out failing to load.
+- Fixes custom and test mode product prices always being formatted as in the US, instead of for their store's country.
 
 ## 4.19.2
 
