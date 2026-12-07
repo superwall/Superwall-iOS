@@ -1144,8 +1144,8 @@ public final class Superwall: NSObject, ObservableObject {
   func updateInterfaceStyle(to interfaceStyle: InterfaceStyle?) -> Task<Void, Never> {
     dependencyContainer.deviceHelper.interfaceStyleOverride = interfaceStyle
     #if canImport(WebKit)
-    // A paywall on screen switches its background, status bar and page now,
-    // not the next time it appears.
+    // A paywall on screen switches its background and status bar now, not the
+    // next time it appears.
     Task { @MainActor [weak self] in
       self?.paywallViewController?.applyInterfaceStyle()
     }

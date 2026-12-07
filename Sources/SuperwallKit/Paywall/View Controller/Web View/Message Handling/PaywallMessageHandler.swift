@@ -380,40 +380,37 @@ final class PaywallMessageHandler: WebEventDelegate {
   }
 
   /// The paywall's light or dark style may have changed. Sends a page that
-  /// has its templates new ones if it has, so the page restyles along with
-  /// the native views around it. A page still waiting on its first templates
-  /// is checked once it has them.
+  /// has its templates new ones if it has, so the page has the style of the
+  /// native views around it when the paywall opens. A page still waiting on
+  /// its first templates is checked once it has them.
   ///
-  /// Templates sent after `paywall_open` make the page forget it's open and
-  /// drop later page views, so an open paywall's page is told it's open again
-  /// after them. Only the message to the page is repeated, not the analytics.
+  /// A page that's open takes new templates as the paywall opening again and
+  /// goes back to its first screen, so it keeps its style until it's next
+  /// shown.
   func interfaceStyleDidChange() {
-    guard let paywall = delegate?.paywall else {
-      return
-    }
-    if !refreshTemplatesIfStyleChanged(from: paywall) {
-      return
-    }
     if isPaywallOpen {
-      sendPaywallOpen(from: paywall, documentId: documentId)
+      return
     }
+    refreshTemplatesIfInterfaceStyleChanged()
   }
 
   /// Sends a ready page new templates when the paywall's style differs from
-  /// the one its last templates were built with. Returns whether it did.
-  private func refreshTemplatesIfStyleChanged(from paywall: Paywall) -> Bool {
+  /// the one its last templates were built with.
+  private func refreshTemplatesIfInterfaceStyleChanged() {
+    guard let paywall = delegate?.paywall else {
+      return
+    }
     if !isDocumentReady {
-      return false
+      return
     }
     let interfaceStyle = delegate?.templateInterfaceStyle
     if interfaceStyle == templatedInterfaceStyle {
-      return false
+      return
     }
     templatedInterfaceStyle = interfaceStyle
     sendInOrder {
       await self.passTemplatesToWebView(from: paywall)
     }
-    return true
   }
 
   /// The paywall's style for templates that are about to be built, kept to
@@ -651,8 +648,7 @@ final class PaywallMessageHandler: WebEventDelegate {
         return
       }
       isDocumentReady = true
-      // `paywall_open` below follows any refresh, so it isn't sent twice.
-      _ = refreshTemplatesIfStyleChanged(from: paywall)
+      refreshTemplatesIfInterfaceStyleChanged()
       if isPaywallOpen {
         sendPaywallOpen(from: paywall, documentId: documentId)
       }
