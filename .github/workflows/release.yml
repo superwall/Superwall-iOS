@@ -1,12 +1,12 @@
 # Releases SuperwallKit when a new version reaches master.
 #
 #   version ──┬─ unit tests ──────────┐
-#             └─ UI tests (if asked) ─┴─ release ──┬─ CocoaPods ── wrappers (Flutter, Expo, KMP)
-#                (4 schemes,               ├─ docs
-#                 on Limrun)               └─ Emerge
+#             └─ UI tests (if asked) ─┴─ release ──┬─ wrappers (Flutter, Expo, KMP)
+#                (4 schemes,                       ├─ docs
+#                 on Limrun)                       └─ Emerge
 #
-# 1. `version` reads the version from Constants.swift, checks the podspec and
-#    CHANGELOG.md agree, and stops the run if that version is already tagged
+# 1. `version` reads the version from Constants.swift, checks CHANGELOG.md has
+#    notes for it, and stops the run if that version is already tagged
 #    (a merge that doesn't bump the version releases nothing). A manual run
 #    carries on for a tagged version, as long as the code still matches the
 #    tag: it tests that version again and finishes whatever wasn't published.
@@ -21,21 +21,18 @@
 # 3. Only if every test that ran passes: tag the commit, push release/<version>, and
 #    publish a GitHub release titled with the version, with that version's
 #    CHANGELOG.md section as its notes.
-# 4. Publish to CocoaPods, build the docs and upload to Emerge.
-# 5. Once the version is on the CocoaPods CDN, tell the wrapper SDKs. Expo
-#    depends on SuperwallKit through CocoaPods, so it can't take the new
-#    version before then. Prereleases (-alpha, -beta, -rc) aren't sent to them.
+# 4. Build the docs and upload to Emerge.
+# 5. Tell the wrapper SDKs, which get SuperwallKit from the tag through Swift
+#    Package Manager. Prereleases (-alpha, -beta, -rc) aren't sent to them.
+# 6. Once the wrappers are told, announce the release in Slack (sdk-ops) with
+#    its notes. Docs and Emerge don't hold this up.
 #
-# 6. Once it's on CocoaPods and the wrappers are told, announce the release in
-#    Slack (sdk-ops) with its notes. Docs and Emerge don't hold this up.
-#
-# Any failure posts to Slack. Re-running failed jobs is safe: tagging,
-# releasing and publishing each skip what's already done.
+# Any failure posts to Slack. Re-running failed jobs is safe: tagging and
+# releasing each skip what's already done.
 #
 # Secrets: LIM_API_KEY, UI_TESTS_REPO_ACCESS_TOKEN (read access to
-# Superwall-iOS-UI-tests), COCOAPODS_TRUNK_TOKEN, EMERGE_API_KEY,
-# WRAPPER_DISPATCH_TOKEN, SLACK_WEBHOOK (sdk-ops: announcements and
-# failures).
+# Superwall-iOS-UI-tests), EMERGE_API_KEY, WRAPPER_DISPATCH_TOKEN,
+# SLACK_WEBHOOK (sdk-ops: announcements and failures).
 
 name: Release
 
@@ -79,8 +76,8 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if ! version=$(scripts/sdk-version.sh --check); then
-            echo "::error::Couldn't read the version, or SuperwallKit.podspec and Constants.swift disagree (see above)."
+          if ! version=$(scripts/sdk-version.sh); then
+            echo "::error::Couldn't read the version from Constants.swift (see above)."
             exit 1
           fi
           echo "Version: $version"
@@ -258,68 +255,6 @@ jobs:
             --notes-file notes.md \
             "${flags[@]}"
 
-  cocoapods:
-    needs: [version, release]
-    # A skipped job skips everything after it unless the job says otherwise,
-    # and the UI tests are skipped when the label is taken off.
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
-    runs-on: macos-26
-    timeout-minutes: 90
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      COCOAPODS_TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
-        with:
-          xcode-version: latest-stable
-
-      # The CDN lists every published version in a file named after the first
-      # characters of the pod name's MD5 (SuperwallKit: 2c1).
-      - name: Publish to CocoaPods
-        run: |
-          on_cdn() {
-            curl -fsS "https://cdn.cocoapods.org/all_pods_versions_2_c_1.txt" |
-              grep '^SuperwallKit/' | tr '/' '\n' | grep -qxF "$VERSION"
-          }
-          on_trunk() {
-            curl -fsS "https://trunk.cocoapods.org/api/v1/pods/SuperwallKit" |
-              python3 -c 'import json, sys; sys.exit(0 if sys.argv[1] in [v["name"] for v in json.load(sys.stdin)["versions"]] else 1)' "$VERSION"
-          }
-          if on_trunk; then
-            echo "$VERSION is already on CocoaPods trunk."
-          else
-            # Trunk sometimes times out calling GitHub after the spec has
-            # validated ("Calling the GitHub commit API timed out"); 4.18.3
-            # was lost that way. Retry before giving up.
-            for attempt in 1 2 3; do
-              if pod trunk push SuperwallKit.podspec --allow-warnings; then
-                break
-              fi
-              if on_trunk; then
-                break
-              fi
-              if [ "$attempt" = 3 ]; then
-                echo "::error::pod trunk push failed three times."
-                exit 1
-              fi
-              sleep $((attempt * 60))
-            done
-          fi
-
-          echo "Waiting for $VERSION to reach the CocoaPods CDN..."
-          for _ in $(seq 1 60); do
-            if on_cdn; then
-              echo "$VERSION is on the CDN."
-              exit 0
-            fi
-            sleep 30
-          done
-          echo "::error::$VERSION is on trunk but hasn't reached the CDN after 30 minutes."
-          exit 1
-
   docs:
     needs: release
     # A skipped job skips everything after it unless the job says otherwise,
@@ -338,10 +273,12 @@ jobs:
     secrets: inherit
 
   wrappers:
-    needs: [version, cocoapods]
+    needs: [version, release]
+    # A skipped job skips everything after it unless the job says otherwise,
+    # and the UI tests are skipped when the label is taken off.
     if: >-
       !cancelled()
-      && needs.cocoapods.result == 'success'
+      && needs.release.result == 'success'
       && needs.version.outputs.prerelease == 'false'
     uses: ./.github/workflows/notify-wrappers.yml
     with:
@@ -349,13 +286,12 @@ jobs:
     secrets: inherit
 
   announce:
-    needs: [version, ui-tests, release, cocoapods, wrappers]
-    # Out on SPM and CocoaPods, and the wrappers told (skipped for prereleases).
+    needs: [version, ui-tests, release, wrappers]
+    # Released, and the wrappers told (skipped for prereleases).
     # Docs and Emerge don't hold it up; their failures still post to Slack.
     if: >-
       !cancelled()
       && needs.release.result == 'success'
-      && needs.cocoapods.result == 'success'
       && (needs.wrappers.result == 'success' || needs.wrappers.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
@@ -409,7 +345,7 @@ jobs:
           curl -fsS -X POST -H 'Content-Type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL"
 
   report-failure:
-    needs: [version, unit-tests, ui-tests, release, cocoapods, docs, emerge, wrappers, announce]
+    needs: [version, unit-tests, ui-tests, release, docs, emerge, wrappers, announce]
     if: failure()
     runs-on: ubuntu-latest
     steps:
