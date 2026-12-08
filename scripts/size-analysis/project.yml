@@ -1,0 +1,33 @@
+# A near-empty app that links SuperwallKit the way an app does, through the
+# Swift package. size-analysis.yml archives it and uploads it to Sentry Size
+# Analysis, which measures apps, not frameworks. Almost all of its size is the SDK.
+name: SizeAnalysis
+options:
+  bundleIdPrefix: com.superwall
+  deploymentTarget:
+    iOS: "15.0"
+packages:
+  SuperwallKit:
+    path: ../..
+targets:
+  SizeAnalysis:
+    type: application
+    platform: iOS
+    sources: [SizeAnalysis]
+    dependencies:
+      - package: SuperwallKit
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.superwall.SuperwallKit.SizeAnalysis
+      INFOPLIST_KEY_CFBundleDisplayName: SuperwallKit
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      SWIFT_VERSION: "5.0"
+      MARKETING_VERSION: "1.0"
+      CURRENT_PROJECT_VERSION: "1"
+schemes:
+  SizeAnalysis:
+    build:
+      targets:
+        SizeAnalysis: all
+    archive:
+      config: Release
