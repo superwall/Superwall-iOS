@@ -594,6 +594,30 @@ struct SDKEnvironmentTests {
     #expect(reporter.storedHash.value == SDKEnvironmentInfo.stub().sdkHash)
   }
 
+  @Test func reporter_withTrackingOff_doesNotScan() async {
+    let scans = Counter()
+    let sends = Counter()
+    let reporter = SDKEnvironmentReporter(
+      isTrackingOn: { false },
+      scan: {
+        scans.increment()
+        return .stub()
+      },
+      savedHash: { nil },
+      saveHash: { _ in },
+      send: { _ in
+        sends.increment()
+        return true
+      }
+    )
+
+    let didSend = await reporter.reportIfChanged()
+
+    #expect(didSend == false)
+    #expect(scans.value == 0)
+    #expect(sends.value == 0)
+  }
+
   @Test func reporter_withTheSameHash_sendsNothing() async {
     let reporter = ReporterHarness(scan: .stub(), savedHash: SDKEnvironmentInfo.stub().sdkHash)
 
