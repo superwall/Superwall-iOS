@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Setup
 - Run `scripts/setup.sh` to initialize the development environment - installs SwiftLint and sets up git hooks
 - Install `xcodegen` if not already installed: `brew install xcodegen`
-- Pre-commit hooks automatically run `xcodegen` and update podspec version from Constants.swift
+- Pre-commit hooks automatically run `xcodegen`
 
 ### Building and Testing
 - **Build**: 
@@ -20,9 +20,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Project Generation**: Run `xcodegen` to regenerate Xcode project from `project.yml`
 
 ### Package Management
-- Swift Package Manager: Primary dependency management via `Package.swift`
-- CocoaPods: Also supported via `SuperwallKit.podspec`
-- Dependencies: `superscript-ios-next` at exact version 1.0.18 (slim binary-target distribution; replaces the legacy `Superscript-iOS` repo whose committed xcframework bloated clones). The podspec stays on the `Superscript` pod 1.0.17, since CocoaPods Trunk didn't accept 1.0.18; 1.0.18 only adds watchOS and tvOS slices, which CocoaPods doesn't install anyway
+- Swift Package Manager is the only way SuperwallKit is distributed, via `Package.swift`. CocoaPods no longer accepts new versions, so there's no podspec; 4.18.3 is the last version published there.
+- Dependencies: `superscript-ios-next` at exact version 1.0.18 (slim binary-target distribution; replaces the legacy `Superscript-iOS` repo whose committed xcframework bloated clones)
 
 ## Architecture Overview
 
@@ -62,7 +61,7 @@ SuperwallKit is an iOS SDK for remote paywall configuration and A/B testing. The
 - Don't add `#if compiler(...)` checks for anything below 6.2; only gate APIs newer than that (e.g. `compiler(>=6.3.2)` for iOS 26.4 StoreKit APIs).
 - Don't add `@available`/`#available` checks or fallback branches for iOS 15 or older (StoreKit 2, sheet detents, `UIMenu` buttons and friends are always there).
 - The package pins `swiftLanguageModes: [.v5]`. Moving to Swift 6 language mode is a separate change.
-- Keep the iOS and macOS deployment targets in `Package.swift`, `SuperwallKit.podspec` and `project.yml` in sync. watchOS and tvOS are Swift Package Manager only.
+- Keep the iOS and macOS deployment targets in `Package.swift` and `project.yml` in sync.
 
 ### watchOS and tvOS
 
@@ -81,16 +80,15 @@ SuperwallKit is an iOS SDK for remote paywall configuration and A/B testing. The
 
 ### Version Management
 
-When bumping the version, update all three files:
+When bumping the version, update both files:
 1. `Sources/SuperwallKit/Misc/Constants.swift` (line 21)
-2. `SuperwallKit.podspec` (s.version)
-3. `CHANGELOG.md` (add new version entry at top)
+2. `CHANGELOG.md` (add new version entry at top)
 
 - Follows semantic versioning
 - **Never use an `## Unreleased` heading in `CHANGELOG.md`.** Unreleased changes always live under the next concrete version number (e.g. `## 4.16.4`).
 - To pick that number, compare the version on `develop` with the version on `master`:
   - If develop's version is **above** master's, a release is already staged — add your entries to that existing top section. Do not bump again.
-  - If develop's version **equals** master's, start the next release: add a new version section and bump all three files together (patch/minor/major per the change).
+  - If develop's version **equals** master's, start the next release: add a new version section and bump both files together (patch/minor/major per the change).
 - A release pull request (into `master`) carries the `uitests-required` label, which makes the release run the UI tests first. `label-release-pr.yml` adds it when the pull request is opened; add it yourself if it's missing, and only take it off when asked.
 
 ### Testing
