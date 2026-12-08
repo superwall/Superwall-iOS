@@ -64,23 +64,6 @@ In Xcode, choose **File ▸ Add Package Dependencies…** and add this URL, usin
 https://github.com/superwall/Superwall-iOS
 ```
 
-<details>
-<summary>Install with CocoaPods</summary>
-
-Add this to your Podfile:
-
-```ruby
-pod 'SuperwallKit', '< 5.0.0'
-```
-
-Then run:
-
-```bash
-pod install --repo-update
-```
-
-</details>
-
 ### 2. Configure the SDK
 
 [Create a Superwall account](https://superwall.com/sign-up) and copy your app’s public API key from the dashboard. Call `configure` once when your app launches:
