@@ -3202,7 +3202,8 @@ struct WebEntitlementRedeemerTests {
     result: RedemptionResult? = nil,
     automaticallyDismiss: Bool = true,
     showsConfirmationAlert: Bool = false,
-    paywall: Paywall = .stub()
+    paywall: Paywall = .stub(),
+    previousResponse: RedeemResponse? = nil
   ) async -> WebPurchaseHarness {
     let cache = dependencyContainer.paywallManager.cache
     let messageHandler = await PaywallMessageHandler(
@@ -3283,7 +3284,7 @@ struct WebEntitlementRedeemerTests {
 
     let redeemer = WebEntitlementRedeemer(
       network: mockNetwork,
-      storage: StorageMock(internalRedeemResponse: nil),
+      storage: StorageMock(internalRedeemResponse: previousResponse),
       entitlementsInfo: dependencyContainer.entitlementsInfo,
       delegate: dependencyContainer.delegateAdapter,
       purchaseController: MockPurchaseController(),
@@ -3672,6 +3673,48 @@ struct WebEntitlementRedeemerTests {
     let events = harness.delegate.eventsReceived.map { $0.backingData.objcEvent }
     #expect(events.contains(SuperwallEventObjc.restoreComplete))
     #expect(!events.contains(SuperwallEventObjc.restoreFail))
+  }
+
+  @Test("A web restore doesn't count a web entitlement the app copied from the last response")
+  func testStripeCheckoutComplete_restore_ignoresStaleWebEntitlementInStatus() async {
+    final class ExternalPurchaseController: PurchaseController {
+      @MainActor
+      func purchase(product: StoreProduct) async -> PurchaseResult {
+        return .purchased
+      }
+
+      @MainActor
+      func restorePurchases() async -> RestorationResult {
+        return .restored
+      }
+    }
+    dependencyContainer.purchaseController = ExternalPurchaseController()
+    // The last response had the other tier, and the app merged it into its status.
+    let staleWebEntitlement = Entitlement(id: "other_tier", store: .stripe)
+    let harness = await makeWebPurchaseHarness(
+      paywall: makeTieredPaywall(),
+      previousResponse: RedeemResponse(
+        results: [],
+        customerInfo: CustomerInfo(
+          subscriptions: [],
+          nonSubscriptions: [],
+          entitlements: [staleWebEntitlement]
+        )
+      )
+    )
+    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(
+      .active([staleWebEntitlement])
+    )
+
+    // This response restores one tier only.
+    await harness.redeemer.handleStripeCheckoutComplete(
+      contextId: "ctx_1",
+      productId: "stripe|price_1"
+    )
+
+    let events = harness.delegate.eventsReceived.map { $0.backingData.objcEvent }
+    #expect(events.contains(SuperwallEventObjc.restoreFail))
+    #expect(!events.contains(SuperwallEventObjc.restoreComplete))
   }
 
   @Test("A web purchase recovered on foreground after a failed poll still finishes as a purchase")

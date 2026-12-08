@@ -297,6 +297,31 @@ struct PaywallInterfaceStyleTests {
     #expect(presentingWindow.rootViewController is PresentingWindowRootViewController)
   }
 
+  @Test("the SDK's window follows the app's window as the app changes or clears its style")
+  func presentingWindowFollowsHostStyleChanges() {
+    let host = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    host.overrideUserInterfaceStyle = .dark
+    let presentingWindow = UIWindow(frame: host.frame)
+    presentingWindow.prepareToPresentPaywall(over: host)
+    #expect(presentingWindow.overrideUserInterfaceStyle == .dark)
+
+    host.overrideUserInterfaceStyle = .light
+    #expect(presentingWindow.overrideUserInterfaceStyle == .light)
+
+    host.overrideUserInterfaceStyle = .unspecified
+    #expect(presentingWindow.overrideUserInterfaceStyle == .unspecified)
+  }
+
+  @Test("a window set up to present over itself keeps its own style")
+  func presentingOverItselfKeepsStyle() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.overrideUserInterfaceStyle = .dark
+
+    window.prepareToPresentPaywall(over: window)
+
+    #expect(window.overrideUserInterfaceStyle == .dark)
+  }
+
   @Test("a system change doesn't undo the override")
   func systemChangeKeepsOverride() {
     let fixture = Fixture(windowStyle: .light, override: .light)

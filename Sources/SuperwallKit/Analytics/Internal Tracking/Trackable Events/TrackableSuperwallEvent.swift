@@ -223,7 +223,7 @@ enum InternalSuperwallEvent {
         }
         return value
       } else if
-        value.range(of: #"^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil,
+        value.range(of: #"^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil,
         let double = Double(value),
         double.isFinite {
         return double
