@@ -3,7 +3,7 @@
 #   version ──┬─ unit tests ──────────┐
 #             └─ UI tests (if asked) ─┴─ release ──┬─ CocoaPods ── wrappers (Flutter, Expo, KMP)
 #                (4 schemes,               ├─ docs
-#                 on Limrun)               └─ Emerge
+#                 on Limrun)               └─ size analysis
 #
 # 1. `version` reads the version from Constants.swift, checks the podspec and
 #    CHANGELOG.md agree, and stops the run if that version is already tagged
@@ -21,19 +21,20 @@
 # 3. Only if every test that ran passes: tag the commit, push release/<version>, and
 #    publish a GitHub release titled with the version, with that version's
 #    CHANGELOG.md section as its notes.
-# 4. Publish to CocoaPods, build the docs and upload to Emerge.
+# 4. Publish to CocoaPods, build the docs and upload a build to Sentry
+#    Size Analysis.
 # 5. Once the version is on the CocoaPods CDN, tell the wrapper SDKs. Expo
 #    depends on SuperwallKit through CocoaPods, so it can't take the new
 #    version before then. Prereleases (-alpha, -beta, -rc) aren't sent to them.
 #
 # 6. Once it's on CocoaPods and the wrappers are told, announce the release in
-#    Slack (sdk-ops) with its notes. Docs and Emerge don't hold this up.
+#    Slack (sdk-ops) with its notes. Docs and size analysis don't hold this up.
 #
 # Any failure posts to Slack. Re-running failed jobs is safe: tagging,
 # releasing and publishing each skip what's already done.
 #
 # Secrets: LIM_API_KEY, UI_TESTS_REPO_ACCESS_TOKEN (read access to
-# Superwall-iOS-UI-tests), COCOAPODS_TRUNK_TOKEN, EMERGE_API_KEY,
+# Superwall-iOS-UI-tests), COCOAPODS_TRUNK_TOKEN, SENTRY_AUTH_TOKEN,
 # WRAPPER_DISPATCH_TOKEN, SLACK_WEBHOOK (sdk-ops: announcements and
 # failures).
 
@@ -329,12 +330,12 @@ jobs:
       contents: write
     uses: ./.github/workflows/docs.yml
 
-  emerge:
+  size-analysis:
     needs: release
     # A skipped job skips everything after it unless the job says otherwise,
     # and the UI tests are skipped when the label is taken off.
     if: ${{ !cancelled() && needs.release.result == 'success' }}
-    uses: ./.github/workflows/emerge-tools-upload.yml
+    uses: ./.github/workflows/size-analysis.yml
     secrets: inherit
 
   wrappers:
@@ -351,7 +352,7 @@ jobs:
   announce:
     needs: [version, ui-tests, release, cocoapods, wrappers]
     # Out on SPM and CocoaPods, and the wrappers told (skipped for prereleases).
-    # Docs and Emerge don't hold it up; their failures still post to Slack.
+    # Docs and size analysis don't hold it up; their failures still post to Slack.
     if: >-
       !cancelled()
       && needs.release.result == 'success'
@@ -409,7 +410,7 @@ jobs:
           curl -fsS -X POST -H 'Content-Type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL"
 
   report-failure:
-    needs: [version, unit-tests, ui-tests, release, cocoapods, docs, emerge, wrappers, announce]
+    needs: [version, unit-tests, ui-tests, release, cocoapods, docs, size-analysis, wrappers, announce]
     if: failure()
     runs-on: ubuntu-latest
     steps:
