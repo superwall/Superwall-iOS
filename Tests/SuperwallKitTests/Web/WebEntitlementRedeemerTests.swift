@@ -3717,6 +3717,37 @@ struct WebEntitlementRedeemerTests {
     #expect(!events.contains(SuperwallEventObjc.restoreComplete))
   }
 
+  @Test("A second web restore doesn't count the stale web entitlement either")
+  func testStripeCheckoutComplete_secondRestore_ignoresStaleWebEntitlementInStatus() async {
+    final class ExternalPurchaseController: PurchaseController {
+      @MainActor
+      func purchase(product: StoreProduct) async -> PurchaseResult {
+        return .purchased
+      }
+
+      @MainActor
+      func restorePurchases() async -> RestorationResult {
+        return .restored
+      }
+    }
+    dependencyContainer.purchaseController = ExternalPurchaseController()
+    // The app's status still has a web entitlement that no saved response has any more, as it
+    // does between a restore that dropped it and the app updating its status.
+    let harness = await makeWebPurchaseHarness(paywall: makeTieredPaywall())
+    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(
+      .active([Entitlement(id: "other_tier", store: .stripe)])
+    )
+
+    await harness.redeemer.handleStripeCheckoutComplete(
+      contextId: "ctx_1",
+      productId: "stripe|price_1"
+    )
+
+    let events = harness.delegate.eventsReceived.map { $0.backingData.objcEvent }
+    #expect(events.contains(SuperwallEventObjc.restoreFail))
+    #expect(!events.contains(SuperwallEventObjc.restoreComplete))
+  }
+
   @Test("A web purchase recovered on foreground after a failed poll still finishes as a purchase")
   func testStripeForegroundRecovery_keepsPurchaseCompletion() async {
     guard #available(iOS 14.0, *) else {

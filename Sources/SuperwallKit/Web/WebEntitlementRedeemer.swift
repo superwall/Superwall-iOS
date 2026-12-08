@@ -871,9 +871,11 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
     checkoutContextId: String? = nil
   ) async {
     var response = response
+    #if canImport(WebKit)
     let previousWebEntitlements = Set(
       storage.get(LatestRedeemResponse.self)?.customerInfo.entitlements ?? []
     )
+    #endif
     // A later fetch has already saved newer customer info. The codes' results are still this
     // response's, but its customer info is out of date. Saved before anything suspends, so a
     // fetch finishing meanwhile can't be overwritten.
@@ -896,7 +898,6 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
 
     let (activeEntitlementIds, paywallEntitlementIds) = await processEntitlements(
       response: response,
-      previousWebEntitlements: previousWebEntitlements,
       type: type,
       completion: completion,
       superwall: superwall
@@ -945,21 +946,23 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
 
   private func processEntitlements(
     response: RedeemResponse,
-    previousWebEntitlements: Set<Entitlement>,
     type: RedeemType,
     completion: StripeCheckoutCompletion,
     superwall: Superwall
   ) async -> (activeEntitlementIds: Set<String>, paywallEntitlementIds: Set<String>) {
     // An expired web entitlement restores nothing, so only active ones count. Active granted
     // entitlements count too, as they do in the subscription status. So do the ones an external
-    // purchase controller has set as active, which only the status knows about. The status
-    // isn't updated until this response has been processed, so a web entitlement the app copied
-    // into it from the last response is left out: only this response says whether it's still
-    // active.
+    // purchase controller has set as active, which only the status knows about. An app can copy
+    // Superwall's web entitlements into its status, and doesn't update it until after this
+    // response has been processed, so only the controller's own count from the status: the App
+    // Store's and custom products'. This response says which of the rest are still active.
     var entitlements = mergedEntitlements(webCustomerInfo: response.customerInfo)
       .union(entitlementsInfo.granted)
     if factory.makeHasExternalPurchaseController() {
-      entitlements.formUnion(entitlementsInfo.active.subtracting(previousWebEntitlements))
+      let controllerEntitlements = entitlementsInfo.active.filter {
+        $0.store == .appStore || $0.store == .custom
+      }
+      entitlements.formUnion(controllerEntitlements)
     }
     let activeEntitlementIds = Set(entitlements.filter { $0.isActive }.map { $0.id })
 

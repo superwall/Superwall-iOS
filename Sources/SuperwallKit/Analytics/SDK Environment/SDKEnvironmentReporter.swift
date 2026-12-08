@@ -13,6 +13,9 @@ import Foundation
 /// is handed over for sending, so an upload that fails isn't sent again until the
 /// SDKs change.
 struct SDKEnvironmentReporter {
+  /// Whether the event could be sent at all. Checked first, so an app with
+  /// tracking off isn't scanned for nothing.
+  var isTrackingOn: () -> Bool = { true }
   var scan: () async -> SDKEnvironmentScan
   var savedHash: () -> String?
   var saveHash: (String) -> Void
@@ -22,6 +25,9 @@ struct SDKEnvironmentReporter {
   /// Returns whether it sent the event.
   @discardableResult
   func reportIfChanged() async -> Bool {
+    if !isTrackingOn() {
+      return false
+    }
     let scan = await scan()
     guard scan.sdkHash != savedHash() else {
       return false
@@ -38,6 +44,9 @@ struct SDKEnvironmentReporter {
   static func live(superwall: Superwall) -> SDKEnvironmentReporter {
     let storage: Storage = superwall.dependencyContainer.storage
     return SDKEnvironmentReporter(
+      isTrackingOn: {
+        superwall.dependencyContainer.configManager.options.eventTrackingBehavior != .none
+      },
       scan: {
         await SDKEnvironmentCollector.shared.scan()
       },
@@ -48,8 +57,8 @@ struct SDKEnvironmentReporter {
         storage.save(hash, forType: SDKEnvironmentHash.self)
       },
       send: { info in
-        // The queue learns of a tracking-behavior change asynchronously, so check
-        // the options too.
+        // Tracking can be turned off during the scan, and the queue learns of
+        // that asynchronously, so check the options again.
         if superwall.dependencyContainer.configManager.options.eventTrackingBehavior == .none {
           return false
         }
