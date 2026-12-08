@@ -312,6 +312,16 @@ struct PaywallInterfaceStyleTests {
     #expect(presentingWindow.overrideUserInterfaceStyle == .unspecified)
   }
 
+  @Test("a window set up to present over itself keeps its own style")
+  func presentingOverItselfKeepsStyle() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.overrideUserInterfaceStyle = .dark
+
+    window.prepareToPresentPaywall(over: window)
+
+    #expect(window.overrideUserInterfaceStyle == .dark)
+  }
+
   @Test("a system change doesn't undo the override")
   func systemChangeKeepsOverride() {
     let fixture = Fixture(windowStyle: .light, override: .light)

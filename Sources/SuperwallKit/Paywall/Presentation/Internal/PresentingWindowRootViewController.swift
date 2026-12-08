@@ -139,7 +139,9 @@ extension UIWindow {
   /// It takes the light or dark style the app forces on its own window, and follows it as the app
   /// changes it, so the paywall has the style the rest of the app does.
   func prepareToPresentPaywall(over hostWindow: UIWindow?) {
-    overrideUserInterfaceStyle = .unspecified
+    if hostWindow !== self {
+      overrideUserInterfaceStyle = hostWindow?.overrideUserInterfaceStyle ?? .unspecified
+    }
     let rootViewController = PresentingWindowRootViewController(hostWindow: hostWindow)
     rootViewController.matchHostInterfaceStyle(in: self)
     self.rootViewController = rootViewController
