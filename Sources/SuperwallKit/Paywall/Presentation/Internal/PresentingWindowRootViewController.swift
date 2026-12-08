@@ -29,6 +29,32 @@ final class PresentingWindowRootViewController: UIViewController {
     fatalError("init(coder:) has not been implemented")
   }
 
+  /// Watches the light or dark style the app forces on its own window.
+  private var hostInterfaceStyleObservation: NSKeyValueObservation?
+
+  /// Gives `window` the light or dark style the app forces on its own window, and keeps it in
+  /// step when the app changes or clears that style while the paywall is on screen. Another
+  /// window in the scene doesn't get that style by itself.
+  func matchHostInterfaceStyle(in window: UIWindow) {
+    guard
+      let hostWindow = hostWindow,
+      hostWindow !== window
+    else {
+      return
+    }
+    hostInterfaceStyleObservation = hostWindow.observe(
+      \.overrideUserInterfaceStyle,
+      options: [.initial]
+    ) { [weak window] hostWindow, _ in
+      MainActor.assumeIsolated {
+        let style = hostWindow.overrideUserInterfaceStyle
+        if window?.overrideUserInterfaceStyle != style {
+          window?.overrideUserInterfaceStyle = style
+        }
+      }
+    }
+  }
+
   /// The root of the app's window, unless this view controller is in that window itself.
   private var hostRootViewController: UIViewController? {
     guard
@@ -110,11 +136,13 @@ final class PresentingWindowRootViewController: UIViewController {
 extension UIWindow {
   /// Sets this window up to present a paywall over the app's window.
   ///
-  /// It takes the light or dark style the app forces on its own window, which another window in
-  /// the scene doesn't get by itself, so the paywall has the style the rest of the app does.
+  /// It takes the light or dark style the app forces on its own window, and follows it as the app
+  /// changes it, so the paywall has the style the rest of the app does.
   func prepareToPresentPaywall(over hostWindow: UIWindow?) {
-    overrideUserInterfaceStyle = hostWindow?.overrideUserInterfaceStyle ?? .unspecified
-    rootViewController = PresentingWindowRootViewController(hostWindow: hostWindow)
+    overrideUserInterfaceStyle = .unspecified
+    let rootViewController = PresentingWindowRootViewController(hostWindow: hostWindow)
+    rootViewController.matchHostInterfaceStyle(in: self)
+    self.rootViewController = rootViewController
   }
 }
 
