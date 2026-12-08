@@ -23,6 +23,20 @@ jobs:
       # sha256 of that version's sentry-cli-Darwin-arm64, from its GitHub release.
       SENTRY_CLI_SHA256: c80d92b6d34eb64fe7402f56cc7968fbb15aab1c763254ad428b55cc98ec7dcf
     steps:
+      - name: Check the Sentry settings
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+        # sentry-cli carries on with an empty value, so stop before the build.
+        run: |
+          for name in SENTRY_AUTH_TOKEN SENTRY_ORG SENTRY_PROJECT; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name isn't set on this repository."
+              exit 1
+            fi
+          done
+
       - name: Git Checkout
         uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3
 
