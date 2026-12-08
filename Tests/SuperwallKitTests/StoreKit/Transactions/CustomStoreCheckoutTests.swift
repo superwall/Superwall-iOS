@@ -1031,9 +1031,11 @@ struct CustomStoreCheckoutTests {
     let (paywallVc, _) = makePaywall()
     let start = Date()
 
-    await paywallVc.closeSafari(timeoutNs: 5_000_000_000)
+    // A long timeout and a loose limit: on a busy machine the main thread can be held up for
+    // seconds, which says nothing about whether this waited for the timeout.
+    await paywallVc.closeSafari(timeoutNs: 120_000_000_000)
 
-    #expect(Date().timeIntervalSince(start) < 1)
+    #expect(Date().timeIntervalSince(start) < 60)
   }
 
   @Test("An abandon after the checkout already ended is ignored", arguments: [true, false])

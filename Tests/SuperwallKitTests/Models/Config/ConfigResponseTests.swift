@@ -1128,6 +1128,11 @@ struct ConfigDecodingCompatibilityTests {
 
     let lowercase = try decode(mutate(rule + ["preload", "behavior"]) { _ in "always" })
     #expect(lowercase.triggers.first?.audiences.first?.preload.behavior == .always)
+
+    let unknownWithReevaluation = try decode(mutate(rule + ["preload"]) { _ in
+      ["behavior": "SOMETIMES", "requires_re_evaluation": true]
+    })
+    #expect(unknownWithReevaluation.triggers.first?.audiences.first?.preload.behavior == .never)
   }
 
   @Test func aTriggerThatCantBeDecodedIsDropped() throws {
