@@ -1665,4 +1665,99 @@ struct ConfigLogicTests {
 
     #expect(ConfigLogic.extractEntitlements(from: config)["com.app.annual"] == [pro, plus])
   }
+
+  // MARK: - getAssignedPaywallIds
+
+  private func trigger(_ placementName: String, experimentIds: [String]) -> Trigger {
+    return Trigger.stub()
+      .setting(\.placementName, to: placementName)
+      .setting(
+        \.audiences,
+        to: experimentIds.map { id in
+          TriggerRule.stub()
+            .setting(\.experiment, to: .stub().setting(\.id, to: id))
+        }
+      )
+  }
+
+  private func assignment(
+    _ experimentId: String,
+    type: Experiment.Variant.VariantType = .treatment,
+    paywallId: String?
+  ) -> Assignment {
+    return Assignment(
+      experimentId: experimentId,
+      variant: .init(id: "v_\(experimentId)", type: type, paywallId: paywallId),
+      isSentToServer: true
+    )
+  }
+
+  @Test func getAssignedPaywallIds_everyAudienceOfTheTriggers() {
+    let triggers: Set<Trigger> = [
+      trigger("car", experimentIds: ["car1", "car2"]),
+      trigger("cdl", experimentIds: ["cdl1"])
+    ]
+    let assignments: Set<Assignment> = [
+      assignment("car1", paywallId: "pw_car1"),
+      assignment("car2", paywallId: "pw_car2"),
+      assignment("cdl1", paywallId: "pw_cdl1")
+    ]
+
+    let ids = ConfigLogic.getAssignedPaywallIds(fromTriggers: triggers, assignments: assignments)
+
+    #expect(ids == ["pw_car1", "pw_car2", "pw_cdl1"])
+  }
+
+  @Test func getAssignedPaywallIds_leavesOutOtherTriggersAssignments() {
+    let triggers: Set<Trigger> = [trigger("car", experimentIds: ["car1"])]
+    let assignments: Set<Assignment> = [
+      assignment("car1", paywallId: "pw_car1"),
+      assignment("moto1", paywallId: "pw_moto1")
+    ]
+
+    let ids = ConfigLogic.getAssignedPaywallIds(fromTriggers: triggers, assignments: assignments)
+
+    #expect(ids == ["pw_car1"])
+  }
+
+  @Test func getAssignedPaywallIds_leavesOutHoldouts() {
+    let triggers: Set<Trigger> = [trigger("car", experimentIds: ["car1", "car2"])]
+    let assignments: Set<Assignment> = [
+      assignment("car1", type: .holdout, paywallId: nil),
+      assignment("car2", paywallId: "pw_car2")
+    ]
+
+    let ids = ConfigLogic.getAssignedPaywallIds(fromTriggers: triggers, assignments: assignments)
+
+    #expect(ids == ["pw_car2"])
+  }
+
+  @Test func getAssignedPaywallIds_countsAnAudienceThatIsNeverPreloaded() {
+    let neverPreloaded = Trigger.stub()
+      .setting(\.placementName, to: "car")
+      .setting(
+        \.audiences,
+        to: [
+          TriggerRule.stub()
+            .setting(\.experiment, to: .stub().setting(\.id, to: "car1"))
+            .setting(\.preload, to: .init(behavior: .never))
+        ]
+      )
+
+    let ids = ConfigLogic.getAssignedPaywallIds(
+      fromTriggers: [neverPreloaded],
+      assignments: [assignment("car1", paywallId: "pw_car1")]
+    )
+
+    #expect(ids == ["pw_car1"])
+  }
+
+  @Test func getAssignedPaywallIds_noTriggers() {
+    let ids = ConfigLogic.getAssignedPaywallIds(
+      fromTriggers: [],
+      assignments: [assignment("car1", paywallId: "pw_car1")]
+    )
+
+    #expect(ids.isEmpty)
+  }
 }

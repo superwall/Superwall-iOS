@@ -347,3 +347,27 @@ enum ConfigLogic {
     ) { $0.union($1) }
   }
 }
+
+// MARK: - Unloading Paywalls
+extension ConfigLogic {
+  /// The paywalls the user is assigned to in any audience of `triggers`,
+  /// whether or not they'd be preloaded.
+  static func getAssignedPaywallIds(
+    fromTriggers triggers: Set<Trigger>,
+    assignments: Set<Assignment>
+  ) -> Set<String> {
+    let experimentIds = Set(
+      triggers.flatMap { $0.audiences.map { $0.experiment.id } }
+    )
+    let paywallIds = assignments.compactMap { assignment -> String? in
+      if !experimentIds.contains(assignment.experimentId) {
+        return nil
+      }
+      if assignment.variant.type != .treatment {
+        return nil
+      }
+      return assignment.variant.paywallId
+    }
+    return Set(paywallIds)
+  }
+}

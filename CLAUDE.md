@@ -258,9 +258,14 @@ behind itself. Use `enqueue` for follow-up work, as the fetch does for its refre
 
 `PaywallViewControllerCache` keeps its controllers and the key of the one on screen in a `StateStore`,
 changed only by `PaywallViewControllerCacheUpdate` reducers, applied by
-`PaywallViewControllerCacheAction`s (save, remove, `removeAll`, presented, dismissed). The reducers
+`PaywallViewControllerCacheAction`s (save, remove, `removeAll`, unload, presented, dismissed). The reducers
 keep the on-screen key pointing at a cached controller: removing or replacing that controller clears
 it, and marking a controller that isn't the one cached under its key as presented sets nothing.
+The one exception is a controller an unload dropped: the app or a presentation may still hold it,
+so the state remembers it without keeping it alive (`unloaded`), and if it appears before anything
+else is cached under its key it's cached again and marked as on screen. A removed controller isn't
+remembered, since a config refresh removes one whose paywall is out of date, and `removeAll` forgets
+the remembered ones, so a reset doesn't bring one back.
 Otherwise a controller saved later under the key would be taken for the one on screen and survive
 `removeAll`. An action that drops a
 controller hands it to `release` with `deferUntilUnlocked`, which lets go of it on the main thread.
@@ -271,6 +276,21 @@ A paywall reports its own appearing and dismissal with itself (`markPresented`, 
 there's no way to mark one by key alone. One that finishes closing after another appeared leaves the
 other marked as on screen, and a controller the app still holds after a newer one replaced it in the
 cache isn't taken for the new one.
+
+### Preloading and unloading paywalls
+
+`preloadAllPaywalls()`, `preloadPaywalls(forPlacements:)`, `unloadPaywalls(forPlacements:)` and
+`unloadAllPaywalls()` each add one operation to `ConfigManager.preloadingCoordinator`, from the
+calling thread, so they run in the order the app calls them. Don't wrap one in a `Task` or run it
+off that queue: an unload that overtakes an earlier preload finds nothing to remove, and the
+preload then leaves its paywalls loaded. Unloading by placement removes the paywalls the user is
+assigned to in any audience of those placements, whether or not they'd be preloaded, and doesn't
+check whether another placement shows the same paywall. It drops only view controllers
+(`PaywallViewControllerCache.unload`), never one in a presentation (`isInPresentation`: asked to be
+shown, on screen or still closing), and keeps the fetched `Paywall`, so loading again needs no
+request. Controllers are matched by paywall id, not cache key, because the key holds the locale the
+paywall was loaded with. Each controller's own state is read before the cache is locked, and the
+`unload` action then removes only the ones still cached, in one step.
 
 ### Purchase and restore stores
 

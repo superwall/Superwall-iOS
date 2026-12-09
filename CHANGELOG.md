@@ -2,7 +2,7 @@
 
 The changelog for `SuperwallKit`. Also see the [releases](https://github.com/superwall/Superwall-iOS/releases) on GitHub.
 
-## 4.19.3
+## 4.20.0
 
 ### Enhancements
 
@@ -12,6 +12,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Changes the default `SuperwallOptions.logging.level` to `.warn`, as its documentation says, so the SDK prints only warnings and errors unless you set it to `.info` or `.debug`.
 - Spells out `localizedPeriod`, `periodAlt` and the period in purchase events in full, such as `1 month` instead of `1 mth`.
 - Adds `productIdentifier` to the product variables a paywall can use.
+- Adds `unloadPaywalls(forPlacements:)` and `unloadAllPaywalls()` to free the memory of preloaded paywalls you no longer need. A paywall on screen stays loaded.
 - Removes CocoaPods support, since CocoaPods no longer accepts new versions. 4.18.3 is the last version there, so install later ones with Swift Package Manager.
 
 ### Fixes
