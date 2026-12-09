@@ -189,6 +189,11 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     store.read { $0.isPresented }
   }
 
+  /// Whether the paywall is on screen, on its way there or on its way off.
+  var isInPresentation: Bool {
+    store.read { $0.isInPresentation }
+  }
+
   /// A timer that shows the refresh buttons/modal when it fires.
   private var showRefreshTimer: Timer?
 

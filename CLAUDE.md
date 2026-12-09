@@ -272,6 +272,19 @@ there's no way to mark one by key alone. One that finishes closing after another
 other marked as on screen, and a controller the app still holds after a newer one replaced it in the
 cache isn't taken for the new one.
 
+### Preloading and unloading paywalls
+
+`preloadAllPaywalls()`, `preloadPaywalls(forPlacements:)`, `unloadPaywalls(forPlacements:)` and
+`unloadAllPaywalls()` each add one operation to `ConfigManager.preloadingCoordinator`, from the
+calling thread, so they run in the order the app calls them. Don't wrap one in a `Task` or run it
+off that queue: an unload that overtakes an earlier preload finds nothing to remove, and the
+preload then leaves its paywalls loaded. Unloading by placement removes the paywalls the user is
+assigned to in any audience of those placements, whether or not they'd be preloaded, and doesn't
+check whether another placement shows the same paywall. It drops only view controllers
+(`PaywallViewControllerCache.unload`), never one in a presentation (`isInPresentation`: asked to be
+shown, on screen or still closing), and keeps the fetched `Paywall`, so loading again needs no
+request.
+
 ### Purchase and restore stores
 
 `PurchasingCoordinator` keeps the purchase flow in a `StateStore<PurchaseContext, PurchaseState>`.

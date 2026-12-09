@@ -1013,9 +1013,7 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// Note: This will not reload any paywalls you've already preloaded via ``preloadPaywalls(forPlacements:)``.
   public func preloadAllPaywalls() {
-    Task { [weak self] in
-      await self?.dependencyContainer.configManager.preloadAllPaywalls()
-    }
+    dependencyContainer.configManager.preloadAllPaywalls()
   }
 
   /// Preloads paywalls for specific placements.
@@ -1026,9 +1024,41 @@ public final class Superwall: NSObject, ObservableObject {
   /// Note: This will not reload any paywalls you've already preloaded.
   /// - Parameter placements: A set of placement names whose paywalls you want to preload.
   public func preloadPaywalls(forPlacements placements: Set<String>) {
-    Task { [weak self] in
-      await self?.dependencyContainer.configManager.preloadPaywalls(for: placements)
-    }
+    dependencyContainer.configManager.preloadPaywalls(for: placements)
+  }
+
+  /// Unloads the paywalls for specific placements, freeing the memory they use.
+  ///
+  /// Use this when you've preloaded paywalls with ``preloadPaywalls(forPlacements:)`` that the user no longer
+  /// needs, for example after they switch to a part of your app that shows different paywalls. An unloaded
+  /// paywall loads again the next time it's preloaded or presented.
+  ///
+  /// Preloading and unloading happen in the order you call them. A paywall is unloaded even if another placement
+  /// also shows it, so to swap one set of paywalls for another, unload the old placements and then preload the
+  /// new ones.
+  ///
+  /// A paywall that's on screen stays loaded, as does one you got from
+  /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.
+  ///
+  /// Note: While ``PaywallOptions/shouldPreload`` is `true`, the SDK loads them again the next time it preloads
+  /// by itself, such as when the config refreshes or after ``reset()``.
+  /// - Parameter placements: A set of placement names whose paywalls you want to unload.
+  public func unloadPaywalls(forPlacements placements: Set<String>) {
+    dependencyContainer.configManager.unloadPaywalls(for: placements)
+  }
+
+  /// Unloads all paywalls, freeing the memory they use.
+  ///
+  /// An unloaded paywall loads again the next time it's preloaded or presented. Preloading and unloading happen
+  /// in the order you call them.
+  ///
+  /// A paywall that's on screen stays loaded, as does one you got from
+  /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.
+  ///
+  /// Note: While ``PaywallOptions/shouldPreload`` is `true`, the SDK loads them again the next time it preloads
+  /// by itself, such as when the config refreshes or after ``reset()``.
+  public func unloadAllPaywalls() {
+    dependencyContainer.configManager.unloadAllPaywalls()
   }
 
   /// Refreshes the configuration from the Superwall dashboard.

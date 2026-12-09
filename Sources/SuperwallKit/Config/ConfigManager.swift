@@ -63,9 +63,10 @@ class ConfigManager {
   private unowned let webEntitlementRedeemer: WebEntitlementRedeemer
   let expressionEvaluator: CELEvaluator
 
-  /// Runs preloads one at a time so concurrent callers can't race on the task
-  /// reference. See ``preloadAllPaywalls()``.
-  private let preloadingCoordinator = SerialTaskCoordinator()
+  /// Runs preloads and unloads one at a time, in the order they were asked
+  /// for, so an unload never runs in the middle of an earlier preload and
+  /// leaves its paywalls loaded.
+  let preloadingCoordinator = SerialTaskCoordinator()
 
   typealias Factory = RequestFactory
     & AudienceFilterAttributesFactory
@@ -808,13 +809,13 @@ class ConfigManager {
     else {
       return
     }
-    await preloadAllPaywalls()
+    preloadAllPaywalls()
   }
 
   /// Preloads paywalls referenced by triggers.
   ///
   /// watchOS and tvOS can't show paywalls, so they preload nothing.
-  func preloadAllPaywalls() async {
+  func preloadAllPaywalls() {
     #if canImport(WebKit)
     // Queue the preload behind any that's already in flight and return. It's
     // kicked off from several places (config refresh, retry, reset, public
@@ -862,21 +863,61 @@ class ConfigManager {
   /// Preloads paywalls referenced by the provided triggers.
   ///
   /// watchOS and tvOS can't show paywalls, so they preload nothing.
-  func preloadPaywalls(for placementNames: Set<String>) async {
+  func preloadPaywalls(for placementNames: Set<String>) {
     #if canImport(WebKit)
-    guard
-      let config =
-        try? await configOrThrow()
-    else {
-      return
+    preloadingCoordinator.enqueue { [weak self] in
+      guard let self = self else {
+        return
+      }
+      guard let config = try? await self.configOrThrow() else {
+        return
+      }
+      let triggersToPreload = config.triggers.filter { placementNames.contains($0.placementName) }
+      var paywallIds = await self.getTreatmentPaywallIds(from: triggersToPreload)
+      // Do not preload the presented paywall.
+      if let presentedPaywallId = await self.paywallManager.presentedViewController?.paywall.identifier {
+        paywallIds.remove(presentedPaywallId)
+      }
+      await self.preloadPaywalls(withIdentifiers: paywallIds)
     }
-    let triggersToPreload = config.triggers.filter { placementNames.contains($0.placementName) }
-    var paywallIds = await getTreatmentPaywallIds(from: triggersToPreload)
-    // Do not preload the presented paywall.
-    if let presentedPaywallId = await self.paywallManager.presentedViewController?.paywall.identifier {
-      paywallIds.remove(presentedPaywallId)
+    #endif
+  }
+
+  // MARK: - Unloading Paywalls
+
+  /// Unloads the paywalls the user is assigned to for the given placements,
+  /// apart from any that's on screen.
+  ///
+  /// watchOS and tvOS load no paywalls, so there's nothing to unload.
+  func unloadPaywalls(for placementNames: Set<String>) {
+    #if canImport(WebKit)
+    preloadingCoordinator.enqueue { [weak self] in
+      guard let self = self else {
+        return
+      }
+      // Any preload queued before this has finished, so with no config
+      // nothing is loaded.
+      guard let config = self.config else {
+        return
+      }
+      let triggers = config.triggers.filter { placementNames.contains($0.placementName) }
+      let paywallIds = ConfigLogic.getAssignedPaywallIds(
+        fromTriggers: triggers,
+        assignments: self.storage.getAssignments()
+      )
+      await self.paywallManager.unloadViewControllers(forPaywallIds: paywallIds)
     }
-    await preloadPaywalls(withIdentifiers: paywallIds)
+    #endif
+  }
+
+  /// Unloads every paywall, apart from any that's on screen.
+  ///
+  /// watchOS and tvOS load no paywalls, so there's nothing to unload.
+  func unloadAllPaywalls() {
+    #if canImport(WebKit)
+    preloadingCoordinator.enqueue { [weak self] in
+      await self?.paywallManager.unloadViewControllers(forPaywallIds: nil)
+    }
     #endif
   }
 

@@ -73,6 +73,23 @@ class PaywallManager {
 	}
   #endif
 
+  #if canImport(WebKit)
+  /// Lets go of the view controllers of the paywalls with these ids, or of
+  /// every paywall when `ids` is `nil`, apart from any in a presentation.
+  ///
+  /// The `Paywall` objects stay cached, so loading one again needs no request.
+  @MainActor
+  func unloadViewControllers(forPaywallIds ids: Set<String>?) {
+    guard let ids = ids else {
+      cache.unload(keys: nil)
+      return
+    }
+    let locale = factory.makeDeviceInfo().locale
+    let keys = ids.map { PaywallCacheLogic.key(identifier: $0, locale: locale) }
+    cache.unload(keys: Set(keys))
+  }
+  #endif
+
   /// Removes cached `Paywall` and `PaywallViewController` objects so that
   /// they can be fetched again when the config refreshes.
   func removePaywalls(withIds ids: Set<String>) async {

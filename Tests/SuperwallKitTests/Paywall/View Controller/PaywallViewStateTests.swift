@@ -285,6 +285,29 @@ struct PaywallViewPresentationTests {
     }
   }
 
+  @Test("A paywall is in a presentation from when the SDK asks to show it until its dismissal has finished")
+  func isInPresentation() {
+    let claim = makeClaim()
+    var state = PaywallViewState(paywall: .stub())
+    #expect(!state.isInPresentation)
+
+    state = PaywallViewUpdate.sdkPresentationRequested.reduce(state)
+    #expect(state.isInPresentation)
+
+    let presentation = PaywallViewState.Presentation(isPresentedBySDK: true, claimId: claim.id)
+    state = PaywallViewUpdate.presentationWillBegin(presentation).reduce(state)
+    #expect(state.isInPresentation)
+
+    state = PaywallViewUpdate.presentationDidFinish.reduce(state)
+    #expect(state.isInPresentation)
+
+    state = PaywallViewUpdate.disappeared.reduce(state)
+    #expect(state.isInPresentation)
+
+    state = PaywallViewUpdate.dismissalFinished(presentation.id).reduce(state)
+    #expect(!state.isInPresentation)
+  }
+
   @Test("Finishing appearing only moves an appearing presentation on, and disappearing only a presented one")
   func outOfOrderEvents() {
     let idle = PaywallViewState(paywall: .stub())

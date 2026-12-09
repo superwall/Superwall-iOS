@@ -69,6 +69,30 @@ final class PaywallViewControllerCache: PaywallViewControllerCacheContext, @unch
     store.dispatch(PaywallViewControllerCacheAction.removeAllExceptPresented, in: self)
   }
 
+  /// Removes the view controllers under `keys`, or every one when `keys` is
+  /// `nil`, so their web views are freed. One that's on screen, on its way
+  /// there or on its way off is kept.
+  ///
+  /// It runs on the main thread because the controllers read here have to be
+  /// let go of there.
+  @MainActor
+  func unload(keys: Set<String>?) {
+    let candidates = store.read { state in
+      state.controllers.filter { key, _ in
+        if key == state.presentedKey {
+          return false
+        }
+        return keys?.contains(key) ?? true
+      }
+    }
+    for (key, controller) in candidates {
+      if controller.isInPresentation {
+        continue
+      }
+      removePaywallViewController(forKey: key)
+    }
+  }
+
   func release(_ released: ReleasedControllers) {
     if Thread.isMainThread {
       released.empty()
