@@ -447,6 +447,29 @@ struct PaywallViewControllerCacheActionTests {
     #expect(context.released.count == 1)
   }
 
+  @Test("a controller shown after it was unloaded and everything was removed isn't cached again")
+  @MainActor
+  func presentedAfterUnloadAndRemoveAll() {
+    let dependencyContainer = DependencyContainer()
+    let heldByApp = makeController(dependencyContainer)
+    let onScreen = makeController(dependencyContainer)
+    let context = FakeCacheContext()
+    context.dispatch(.save(heldByApp, key: "a"))
+    context.dispatch(.save(onScreen, key: "b"))
+    context.dispatch(.presented(onScreen, key: "b"))
+    context.dispatch(.unload([heldByApp]))
+
+    context.dispatch(.removeAllExceptPresented)
+    #expect(context.store.state.unloaded.isEmpty)
+    #expect(context.store.state.presentedController === onScreen)
+
+    context.dispatch(.dismissed(onScreen))
+    context.dispatch(.presented(heldByApp, key: "a"))
+
+    #expect(context.store.state.controllers["a"] == nil)
+    #expect(context.store.state.presentedKey == nil)
+  }
+
   @Test("removeAllExceptPresented with nothing on screen removes everything")
   @MainActor
   func removeAllWithNothingPresented() {

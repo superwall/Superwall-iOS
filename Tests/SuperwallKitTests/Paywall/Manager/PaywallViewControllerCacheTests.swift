@@ -252,6 +252,21 @@ struct PaywallViewControllerCacheTests {
     #expect(cached(cache) == [ObjectIdentifier(reloaded)])
   }
 
+  @Test("A view controller shown after its paywall was unloaded and the cache was reset isn't cached again")
+  @MainActor
+  func presentedAfterUnloadAndReset() throws {
+    let dependencyContainer = DependencyContainer()
+    let (cache, controllers) = makeCache(paywallIds: ["a"], dependencyContainer: dependencyContainer)
+    let heldByApp = try #require(controllers["a"])
+    cache.unload(paywallIds: nil)
+    cache.removeAll()
+
+    cache.markPresented(heldByApp, forKey: heldByApp.cacheKey)
+
+    #expect(cache.activePaywallViewController == nil)
+    #expect(cached(cache).isEmpty)
+  }
+
   @Test("Unloading lets go of the view controller")
   @MainActor
   func unloadReleases() {
