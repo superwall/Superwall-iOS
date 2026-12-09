@@ -192,6 +192,25 @@ struct ConfigManagerUnloadPaywallsTests {
     #expect(isLoaded("pw_shared"))
   }
 
+  @Test("Unloading placements unloads a paywall loaded before the app changed locale")
+  func unloadPlacementsAfterLocaleChange() async {
+    configArrives()
+    await MainActor.run {
+      let viewController = dependencyContainer.makePaywallViewController(
+        for: .stub().setting(\.identifier, to: "pw_car"),
+        withCache: paywallManager.cache,
+        withPaywallArchiveManager: nil,
+        delegate: nil
+      )
+      paywallManager.cache.save(viewController, forKey: "pw_car_another_locale")
+    }
+
+    configManager.unloadPaywalls(for: ["car"])
+    await configManager.preloadingCoordinator.flush()
+
+    #expect(paywallManager.cache.getPaywallViewController(forKey: "pw_car_another_locale") == nil)
+  }
+
   @Test("Unloading a placement unloads a paywall another placement also shows")
   func unloadSharedPaywall() async {
     configArrives()

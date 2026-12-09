@@ -269,6 +269,59 @@ struct PaywallViewControllerCacheActionTests {
     #expect(context.released.first?.first === other)
   }
 
+  @Test("unload removes the controllers it's given and releases them together")
+  @MainActor
+  func unload() {
+    let dependencyContainer = DependencyContainer()
+    let first = makeController(dependencyContainer)
+    let second = makeController(dependencyContainer)
+    let kept = makeController(dependencyContainer)
+    let context = FakeCacheContext()
+    context.dispatch(.save(first, key: "first"))
+    context.dispatch(.save(second, key: "second"))
+    context.dispatch(.save(kept, key: "kept"))
+
+    context.dispatch(.unload([first, second]))
+
+    #expect(Set(context.store.state.controllers.keys) == ["kept"])
+    #expect(context.released.count == 1)
+    #expect(context.released.first?.count == 2)
+    #expect(context.storeWasReadableDuringRelease == [true])
+  }
+
+  @Test("unload keeps the paywall on screen")
+  @MainActor
+  func unloadPresented() {
+    let dependencyContainer = DependencyContainer()
+    let active = makeController(dependencyContainer)
+    let other = makeController(dependencyContainer)
+    let context = FakeCacheContext()
+    context.dispatch(.save(active, key: "active"))
+    context.dispatch(.save(other, key: "other"))
+    context.dispatch(.presented(active, key: "active"))
+
+    context.dispatch(.unload([active, other]))
+
+    #expect(Set(context.store.state.controllers.keys) == ["active"])
+    #expect(context.store.state.presentedController === active)
+    #expect(context.released.first?.first === other)
+  }
+
+  @Test("unload leaves a controller that replaced the one it was given, and releases nothing")
+  @MainActor
+  func unloadReplaced() {
+    let dependencyContainer = DependencyContainer()
+    let old = makeController(dependencyContainer)
+    let replacement = makeController(dependencyContainer)
+    let context = FakeCacheContext()
+    context.dispatch(.save(replacement, key: "a"))
+
+    context.dispatch(.unload([old]))
+
+    #expect(context.store.state.controllers["a"] === replacement)
+    #expect(context.released.isEmpty)
+  }
+
   @Test("removeAllExceptPresented with nothing on screen removes everything")
   @MainActor
   func removeAllWithNothingPresented() {

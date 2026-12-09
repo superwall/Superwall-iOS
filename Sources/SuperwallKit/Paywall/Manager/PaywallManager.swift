@@ -80,13 +80,7 @@ class PaywallManager {
   /// The `Paywall` objects stay cached, so loading one again needs no request.
   @MainActor
   func unloadViewControllers(forPaywallIds ids: Set<String>?) {
-    guard let ids = ids else {
-      cache.unload(keys: nil)
-      return
-    }
-    let locale = factory.makeDeviceInfo().locale
-    let keys = ids.map { PaywallCacheLogic.key(identifier: $0, locale: locale) }
-    cache.unload(keys: Set(keys))
+    cache.unload(paywallIds: ids)
   }
   #endif
 

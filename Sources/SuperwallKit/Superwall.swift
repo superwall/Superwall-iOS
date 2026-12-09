@@ -1033,9 +1033,9 @@ public final class Superwall: NSObject, ObservableObject {
   /// needs, for example after they switch to a part of your app that shows different paywalls. An unloaded
   /// paywall loads again the next time it's preloaded or presented.
   ///
-  /// Preloading and unloading happen in the order you call them. A paywall is unloaded even if another placement
-  /// also shows it, so to swap one set of paywalls for another, unload the old placements and then preload the
-  /// new ones.
+  /// Preloading and unloading happen in the order you call them, so an unload waits for any preloading you
+  /// started before it. A paywall is unloaded even if another placement also shows it, so to swap one set of
+  /// paywalls for another, unload the old placements and then preload the new ones.
   ///
   /// A paywall that's on screen stays loaded, as does one you got from
   /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.
@@ -1050,7 +1050,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// Unloads all paywalls, freeing the memory they use.
   ///
   /// An unloaded paywall loads again the next time it's preloaded or presented. Preloading and unloading happen
-  /// in the order you call them.
+  /// in the order you call them, so an unload waits for any preloading that started before it.
   ///
   /// A paywall that's on screen stays loaded, as does one you got from
   /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.

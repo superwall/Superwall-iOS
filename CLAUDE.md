@@ -258,7 +258,7 @@ behind itself. Use `enqueue` for follow-up work, as the fetch does for its refre
 
 `PaywallViewControllerCache` keeps its controllers and the key of the one on screen in a `StateStore`,
 changed only by `PaywallViewControllerCacheUpdate` reducers, applied by
-`PaywallViewControllerCacheAction`s (save, remove, `removeAll`, presented, dismissed). The reducers
+`PaywallViewControllerCacheAction`s (save, remove, `removeAll`, unload, presented, dismissed). The reducers
 keep the on-screen key pointing at a cached controller: removing or replacing that controller clears
 it, and marking a controller that isn't the one cached under its key as presented sets nothing.
 Otherwise a controller saved later under the key would be taken for the one on screen and survive
@@ -283,7 +283,9 @@ assigned to in any audience of those placements, whether or not they'd be preloa
 check whether another placement shows the same paywall. It drops only view controllers
 (`PaywallViewControllerCache.unload`), never one in a presentation (`isInPresentation`: asked to be
 shown, on screen or still closing), and keeps the fetched `Paywall`, so loading again needs no
-request.
+request. Controllers are matched by paywall id, not cache key, because the key holds the locale the
+paywall was loaded with. Each controller's own state is read before the cache is locked, and the
+`unload` action then removes only the ones still cached, in one step.
 
 ### Purchase and restore stores
 

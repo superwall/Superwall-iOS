@@ -126,6 +126,9 @@ enum PaywallViewControllerCacheAction: StoreAction {
   case remove(key: String)
   /// Removes every view controller but the one on screen.
   case removeAllExceptPresented
+  /// Removes these view controllers, apart from the one on screen and any
+  /// that's no longer the one cached under its key.
+  case unload([PaywallViewController])
   /// This view controller appeared, with this key.
   case presented(PaywallViewController, key: String)
   /// This view controller was dismissed.
@@ -148,6 +151,17 @@ enum PaywallViewControllerCacheAction: StoreAction {
     case .removeAllExceptPresented:
       let removed = context.store.read { state in
         state.controllers.filter { $0.key != state.presentedKey }
+      }
+      update = .removed(keys: Set(removed.keys))
+      dropped = Array(removed.values)
+    case .unload(let controllers):
+      let removed = context.store.read { state in
+        state.controllers.filter { key, cached in
+          if key == state.presentedKey {
+            return false
+          }
+          return controllers.contains { $0 === cached }
+        }
       }
       update = .removed(keys: Set(removed.keys))
       dropped = Array(removed.values)

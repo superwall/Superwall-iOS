@@ -120,105 +120,116 @@ struct PaywallViewControllerCacheTests {
 
   // MARK: - Unloading
 
-  /// A cache holding a view controller under each of `keys`.
+  /// A cache holding a view controller for each of `paywallIds`, under a key
+  /// for `locale`.
   @MainActor
   private func makeCache(
-    keys: [String],
+    paywallIds: [String],
+    locale: String = "en_US",
     dependencyContainer: DependencyContainer
   ) -> (PaywallViewControllerCache, [String: PaywallViewController]) {
-    let locale = dependencyContainer.deviceHelper.localeIdentifier
     let cache = PaywallViewControllerCache(deviceLocaleString: locale)
     var controllers: [String: PaywallViewController] = [:]
-    for key in keys {
+    for paywallId in paywallIds {
       let controller = dependencyContainer.makePaywallViewController(
-        for: .stub(),
+        for: .stub().setting(\.identifier, to: paywallId),
         withCache: cache,
         withPaywallArchiveManager: nil,
         delegate: nil
       )
+      let key = PaywallCacheLogic.key(identifier: paywallId, locale: locale)
       controller.cacheKey = key
       cache.save(controller, forKey: key)
-      controllers[key] = controller
+      controllers[paywallId] = controller
     }
     return (cache, controllers)
   }
 
-  @Test("Unloading keys removes those view controllers and leaves the rest")
-  @MainActor
-  func unloadKeys() {
-    let dependencyContainer = DependencyContainer()
-    let (cache, controllers) = makeCache(keys: ["a", "b", "c"], dependencyContainer: dependencyContainer)
-
-    cache.unload(keys: ["a", "b", "not cached"])
-
-    #expect(cache.getPaywallViewController(forKey: "a") == nil)
-    #expect(cache.getPaywallViewController(forKey: "b") == nil)
-    #expect(cache.getPaywallViewController(forKey: "c") === controllers["c"])
+  private func cached(_ cache: PaywallViewControllerCache) -> Set<ObjectIdentifier> {
+    return cache.store.read { Set($0.controllers.values.map(ObjectIdentifier.init)) }
   }
 
-  @Test("Unloading without keys removes every view controller")
+  @Test("Unloading paywalls removes their view controllers and leaves the rest")
+  @MainActor
+  func unloadPaywallIds() throws {
+    let dependencyContainer = DependencyContainer()
+    let (cache, controllers) = makeCache(paywallIds: ["a", "b", "c"], dependencyContainer: dependencyContainer)
+
+    cache.unload(paywallIds: ["a", "b", "not cached"])
+
+    #expect(cached(cache) == [ObjectIdentifier(try #require(controllers["c"]))])
+  }
+
+  @Test("Unloading a paywall removes the view controller cached for it under another locale")
+  @MainActor
+  func unloadPaywallCachedUnderAnotherLocale() {
+    let dependencyContainer = DependencyContainer()
+    let (cache, _) = makeCache(paywallIds: ["a"], locale: "fr_FR", dependencyContainer: dependencyContainer)
+
+    cache.unload(paywallIds: ["a"])
+
+    #expect(cached(cache).isEmpty)
+  }
+
+  @Test("Unloading without ids removes every view controller")
   @MainActor
   func unloadAll() {
     let dependencyContainer = DependencyContainer()
-    let (cache, _) = makeCache(keys: ["a", "b"], dependencyContainer: dependencyContainer)
+    let (cache, _) = makeCache(paywallIds: ["a", "b"], dependencyContainer: dependencyContainer)
 
-    cache.unload(keys: nil)
+    cache.unload(paywallIds: nil)
 
-    #expect(cache.getPaywallViewController(forKey: "a") == nil)
-    #expect(cache.getPaywallViewController(forKey: "b") == nil)
+    #expect(cached(cache).isEmpty)
   }
 
   @Test("Unloading keeps the view controller on screen", arguments: [true, false])
   @MainActor
-  func unloadKeepsPresented(byKey: Bool) throws {
+  func unloadKeepsPresented(byId: Bool) throws {
     let dependencyContainer = DependencyContainer()
-    let (cache, controllers) = makeCache(keys: ["a", "b"], dependencyContainer: dependencyContainer)
+    let (cache, controllers) = makeCache(paywallIds: ["a", "b"], dependencyContainer: dependencyContainer)
     let onScreen = try #require(controllers["a"])
-    cache.markPresented(onScreen, forKey: "a")
+    cache.markPresented(onScreen, forKey: onScreen.cacheKey)
 
-    cache.unload(keys: byKey ? ["a", "b"] : nil)
+    cache.unload(paywallIds: byId ? ["a", "b"] : nil)
 
-    #expect(cache.getPaywallViewController(forKey: "a") === onScreen)
+    #expect(cached(cache) == [ObjectIdentifier(onScreen)])
     #expect(cache.activePaywallViewController === onScreen)
-    #expect(cache.getPaywallViewController(forKey: "b") == nil)
   }
 
   @Test("Unloading keeps a view controller the SDK has asked to show before it appears", arguments: [true, false])
   @MainActor
-  func unloadKeepsRequested(byKey: Bool) throws {
+  func unloadKeepsRequested(byId: Bool) throws {
     let dependencyContainer = DependencyContainer()
-    let (cache, controllers) = makeCache(keys: ["a", "b"], dependencyContainer: dependencyContainer)
+    let (cache, controllers) = makeCache(paywallIds: ["a", "b"], dependencyContainer: dependencyContainer)
     let requested = try #require(controllers["a"])
     requested.store.update(PaywallViewUpdate.sdkPresentationRequested)
     #expect(cache.activePaywallViewController == nil)
 
-    cache.unload(keys: byKey ? ["a", "b"] : nil)
+    cache.unload(paywallIds: byId ? ["a", "b"] : nil)
 
-    #expect(cache.getPaywallViewController(forKey: "a") === requested)
-    #expect(cache.getPaywallViewController(forKey: "b") == nil)
+    #expect(cached(cache) == [ObjectIdentifier(requested)])
   }
 
   @Test("Unloading lets go of the view controller")
   @MainActor
   func unloadReleases() {
     let dependencyContainer = DependencyContainer()
-    let locale = dependencyContainer.deviceHelper.localeIdentifier
-    let cache = PaywallViewControllerCache(deviceLocaleString: locale)
+    let cache = PaywallViewControllerCache(deviceLocaleString: "en_US")
     weak var unloaded: PaywallViewController?
     autoreleasepool {
       let controller = dependencyContainer.makePaywallViewController(
-        for: .stub(),
+        for: .stub().setting(\.identifier, to: "a"),
         withCache: cache,
         withPaywallArchiveManager: nil,
         delegate: nil
       )
-      cache.save(controller, forKey: "a")
+      cache.save(controller, forKey: "a_en_US")
       unloaded = controller
     }
     #expect(unloaded != nil)
 
     autoreleasepool {
-      cache.unload(keys: ["a"])
+      cache.unload(paywallIds: ["a"])
     }
 
     #expect(unloaded == nil)
