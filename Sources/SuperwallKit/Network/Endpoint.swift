@@ -93,8 +93,11 @@ struct Endpoint<Kind: EndpointKind, Response: Decodable> {
 extension Endpoint where
   Kind == EndpointKinds.Superwall,
   Response == EventsResponse {
-  static func events(eventsRequest: EventsRequest) -> Self {
-    let bodyData = try? Kind.jsonEncoder.encode(eventsRequest)
+  /// Returns `nil` when none of the events can be encoded, so there's nothing to send.
+  static func events(eventsRequest: EventsRequest) -> Self? {
+    guard let bodyData = encodedEvents(eventsRequest) else {
+      return nil
+    }
 
     return Endpoint(
       components: Components(
@@ -104,6 +107,31 @@ extension Endpoint where
       ),
       method: .post
     )
+  }
+
+  /// Encodes the batch, leaving out any event that can't be encoded rather than
+  /// sending a request with no body and losing every event in the batch with it.
+  /// Returns `nil` when no event is left.
+  static func encodedEvents(_ eventsRequest: EventsRequest) -> Data? {
+    if let data = try? Kind.jsonEncoder.encode(eventsRequest) {
+      return data
+    }
+    let encodable = eventsRequest.events.filter { event in
+      if (try? Kind.jsonEncoder.encode(EventsRequest(events: [event]))) != nil {
+        return true
+      }
+      Logger.debug(
+        logLevel: .warn,
+        scope: .network,
+        message: "Dropped an event that couldn't be encoded",
+        info: ["event_name": event["event_name"].stringValue]
+      )
+      return false
+    }
+    if encodable.isEmpty {
+      return nil
+    }
+    return try? Kind.jsonEncoder.encode(EventsRequest(events: encodable))
   }
 
   static func sessionEvents(_ session: SessionEventsRequest) -> Self {
@@ -176,9 +204,10 @@ extension Endpoint where
 
     // In the config endpoint we return all the locales, this code will check if:
     // 1. The device locale (ex: en_US) exists in the locales list
-    // 2. The shortend device locale (ex: en) exists in the locale list
-    // If either exist (preferring the most specific) include the locale in the
-    // the url as a query param.
+    // 2. The shortened device locale (ex: en, or sr-Latn for sr-Latn_RS) exists in it
+    // 3. For a locale with a script, its language alone (ex: sr) exists in it
+    // If any exist (preferring the most specific) include the locale in the
+    // url as a query param.
     if let config = config {
       if config.locales.contains(locale) {
         let localeQuery = URLQueryItem(
@@ -186,15 +215,12 @@ extension Endpoint where
           value: locale
         )
         queryItems.append(localeQuery)
-      } else {
-        let shortLocale = locale.split(separator: "_")[0]
-        if config.locales.contains(String(shortLocale)) {
-          let localeQuery = URLQueryItem(
-            name: "locale",
-            value: String(shortLocale)
-          )
-          queryItems.append(localeQuery)
-        }
+      } else if let shortLocale = ConfigLogic.shortLocale(of: locale, in: config.locales) {
+        let localeQuery = URLQueryItem(
+          name: "locale",
+          value: shortLocale
+        )
+        queryItems.append(localeQuery)
       }
     }
 

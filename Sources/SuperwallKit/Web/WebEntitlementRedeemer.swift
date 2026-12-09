@@ -896,7 +896,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
       break
     }
 
-    let (allEntitlements, paywallEntitlementIds) = await processEntitlements(
+    let (activeEntitlementIds, paywallEntitlementIds) = await processEntitlements(
       response: response,
       type: type,
       completion: completion,
@@ -934,7 +934,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
       await handleCodeRedemptionCompletion(
         code: code,
         response: response,
-        allEntitlementIds: Set(allEntitlements.map { $0.id }),
+        activeEntitlementIds: activeEntitlementIds,
         paywallEntitlementIds: paywallEntitlementIds,
         superwall: superwall,
         callbackMode: callbackMode,
@@ -949,8 +949,22 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
     type: RedeemType,
     completion: StripeCheckoutCompletion,
     superwall: Superwall
-  ) async -> (allEntitlements: Set<Entitlement>, paywallEntitlementIds: Set<String>) {
-    let allEntitlements = mergedEntitlements(webCustomerInfo: response.customerInfo)
+  ) async -> (activeEntitlementIds: Set<String>, paywallEntitlementIds: Set<String>) {
+    // An expired web entitlement restores nothing, so only active ones count. Active granted
+    // entitlements count too, as they do in the subscription status. So do the ones an external
+    // purchase controller has set as active, which only the status knows about. An app can copy
+    // Superwall's web entitlements into its status, and doesn't update it until after this
+    // response has been processed, so only the controller's own count from the status: the App
+    // Store's and custom products'. This response says which of the rest are still active.
+    var entitlements = mergedEntitlements(webCustomerInfo: response.customerInfo)
+      .union(entitlementsInfo.granted)
+    if factory.makeHasExternalPurchaseController() {
+      let controllerEntitlements = entitlementsInfo.active.filter {
+        $0.store == .appStore || $0.store == .custom
+      }
+      entitlements.formUnion(controllerEntitlements)
+    }
+    let activeEntitlementIds = Set(entitlements.filter { $0.isActive }.map { $0.id })
 
     var paywallEntitlementIds: Set<String> = []
 
@@ -964,11 +978,10 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
         paywallEntitlementIds.formUnion(entitlements.map { $0.id })
       }
 
-      let allEntitlementIds = Set(allEntitlements.map { $0.id })
       // Need to check that entitlements aren't empty because if they are then
       // it can't be claimed that you've restored the entitlements.
       if !paywallEntitlementIds.isEmpty {
-        if paywallEntitlementIds.subtracting(allEntitlementIds).isEmpty {
+        if paywallEntitlementIds.subtracting(activeEntitlementIds).isEmpty {
           let trackedEvent = await InternalSuperwallEvent.Restore(
             state: .complete,
             paywallInfo: paywallVc.info
@@ -986,7 +999,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
     }
 
     #endif
-    return (allEntitlements, paywallEntitlementIds)
+    return (activeEntitlementIds, paywallEntitlementIds)
   }
 
   /// The device's active entitlements merged with `webCustomerInfo`'s.
@@ -1041,7 +1054,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
   private func handleCodeRedemptionCompletion(
     code: String,
     response: RedeemResponse,
-    allEntitlementIds: Set<String>,
+    activeEntitlementIds: Set<String>,
     paywallEntitlementIds: Set<String>,
     superwall: Superwall,
     callbackMode: RedemptionCallbackMode,
@@ -1052,7 +1065,12 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
 
     let superwallOptions = factory.makeSuperwallOptions()
     #if canImport(WebKit)
+    // A restore that didn't cover the paywall has already shown the restore failed alert.
+    let isUncoveredRestore = completion == .restore
+      && !paywallEntitlementIds.isEmpty
+      && !paywallEntitlementIds.isSubset(of: activeEntitlementIds)
     let showConfirmation = superwallOptions.paywalls.shouldShowWebPurchaseConfirmationAlert
+      && !isUncoveredRestore
     #endif
 
     func afterRedeem() async {
@@ -1097,7 +1115,7 @@ actor WebEntitlementRedeemer: PostPurchaseRedeeming {
         #if canImport(WebKit)
         if let paywallVc = superwall.paywallViewController,
           !paywallEntitlementIds.isEmpty,
-          paywallEntitlementIds.subtracting(allEntitlementIds).isEmpty,
+          !isUncoveredRestore,
           superwallOptions.paywalls.automaticallyDismiss {
           await superwall.dismiss(paywallVc, result: .restored)
         }

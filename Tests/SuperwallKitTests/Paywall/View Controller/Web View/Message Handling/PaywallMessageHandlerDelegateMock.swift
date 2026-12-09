@@ -65,6 +65,8 @@ final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
 
   var isActive = false
 
+  var templateInterfaceStyle: String?
+
   var pageRestartCount = 0
 
   init(

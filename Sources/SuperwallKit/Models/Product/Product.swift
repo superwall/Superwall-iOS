@@ -139,7 +139,8 @@ public final class Product: NSObject, Codable, Sendable {
 
     // These will throw an error if the StoreProduct is not an AppStoreProduct/StripeProduct/PaddleProduct
     // or if the entitlement type is not `SERVICE_LEVEL`, which must be caught in a
-    // `Throwable` and ignored in the paywall object.
+    // `Throwable` and ignored in the paywall object. Missing entitlements also throw: kept with
+    // none, the product could be bought without unlocking anything.
     entitlements = try container.decode(Set<Entitlement>.self, forKey: .entitlements)
 
     do {

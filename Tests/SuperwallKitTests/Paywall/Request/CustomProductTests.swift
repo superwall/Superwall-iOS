@@ -750,3 +750,118 @@ struct CustomProductTests {
     #expect(response.productVariables.isEmpty)
   }
 }
+
+/// Expected values shared with the other Superwall SDKs.
+@Suite("Custom product variables parity")
+struct CustomProductVariablesParityTests {
+  private func product(
+    price: String = #"{"amount":999,"currency":"USD"}"#,
+    subscription: String? = #"{"period":"month","period_count":1}"#,
+    storefront: String = "USA"
+  ) throws -> StoreProduct {
+    let json = """
+    {"object":"product","identifier":"custom","platform":"custom","price":\(price),\
+    "subscription":\(subscription ?? "null"),"entitlements":[],"storefront":"\(storefront)"}
+    """
+    let superwallProduct = try JSONDecoder.subscriptionsApi.decode(SuperwallProduct.self, from: Data(json.utf8))
+    return StoreProduct(customProduct: APIStoreProduct(superwallProduct: superwallProduct, entitlements: []))
+  }
+
+  // products-3: per-unit trial prices are exact.
+  @Test
+  func paidTrialPerUnitPricesAreExact() throws {
+    let attributes = try product(
+      subscription: #"{"period":"month","period_count":1,"trial_period_days":7,"trial_period_price":{"amount":99,"currency":"USD"}}"#
+    ).attributes
+    #expect(attributes["trialPeriodPrice"] == "$0.99")
+    #expect(attributes["trialPeriodDailyPrice"] == "$0.14")
+    #expect(attributes["trialPeriodWeeklyPrice"] == "$0.99")
+    #expect(attributes["trialPeriodMonthlyPrice"] == "$4.30")
+    #expect(attributes["trialPeriodYearlyPrice"] == "$51.62")
+  }
+
+  // products-9: a non-subscription product has no per-period prices.
+  @Test
+  func lifetimeProductHasNoPeriodPrices() throws {
+    let attributes = try product(price: #"{"amount":4999,"currency":"USD"}"#, subscription: nil).attributes
+    #expect(attributes["price"] == "$49.99")
+    #expect(attributes["dailyPrice"] == "n/a")
+    #expect(attributes["monthlyPrice"] == "n/a")
+    #expect(attributes["yearlyPrice"] == "n/a")
+  }
+
+  // products-10: negative trial days count as no trial.
+  @Test
+  func negativeTrialDaysAreZero() throws {
+    let product = try product(subscription: #"{"period":"month","period_count":1,"trial_period_days":-3}"#)
+    #expect(product.attributes["trialPeriodDays"] == "0")
+    #expect(product.hasFreeTrial == false)
+  }
+
+  // products-11: 12 months reads as a year.
+  @Test
+  func twelveMonthsIsAYear() throws {
+    let attributes = try product(subscription: #"{"period":"month","period_count":12}"#).attributes
+    #expect(attributes["period"] == "year")
+    #expect(attributes["periodly"] == "yearly")
+    #expect(attributes["periodDays"] == "365")
+  }
+
+  // products-13: the product ID is also under productIdentifier.
+  @Test
+  func productIdentifierKeyIsPresent() throws {
+    #expect(try product().attributes["productIdentifier"] == "custom")
+  }
+
+  // products-15: period_count 0 gave NaN.
+  @Test
+  func zeroPeriodCountHasNoPeriodPrices() throws {
+    let attributes = try product(subscription: #"{"period":"month","period_count":0}"#).attributes
+    #expect(attributes["dailyPrice"] == "n/a")
+    #expect(attributes["yearlyPrice"] == "n/a")
+    #expect(attributes["price"] == "$9.99")
+  }
+
+  // products-16: missing fields don't fail the product, or the whole response.
+  @Test
+  func decodingIsLenient() throws {
+    let json = """
+    {"data":[
+      {"identifier":"a","platform":"custom","price":{"amount":999,"currency":"USD"},\
+    "subscription":{"period":"month"},"entitlements":[{"identifier":"pro"}]},
+      {"identifier":"b","platform":"amazon"}
+    ]}
+    """
+    let response = try JSONDecoder.subscriptionsApi.decode(SuperwallProductsResponse.self, from: Data(json.utf8))
+    #expect(response.data.map(\.identifier) == ["a"])
+    #expect(response.data.first?.subscription?.periodCount == 1)
+    #expect(response.data.first?.entitlements.first?.type == "")
+  }
+
+  // products-16: a three-letter storefront sets the region the price is formatted for.
+  @Test
+  func threeLetterStorefrontFormatsForItsRegion() throws {
+    let deu = try product(price: #"{"amount":999,"currency":"EUR"}"#, storefront: "DEU")
+    let de = try product(price: #"{"amount":999,"currency":"EUR"}"#, storefront: "DE")
+    #expect(deu.localizedPrice == de.localizedPrice)
+    #expect(deu.localizedPrice.contains("9,99"))
+  }
+
+  @Test
+  func transactionPeriodMatchesThePaywallPeriodly() throws {
+    let daily = try product(subscription: #"{"period":"day","period_count":3}"#)
+    #expect(TransactionProduct(product: daily).period?.ly == "daily")
+
+    let twoMonths = try product(subscription: #"{"period":"month","period_count":2}"#)
+    #expect(TransactionProduct(product: twoMonths).period?.ly == "every 2 months")
+    #expect(TransactionProduct(product: twoMonths).period?.ly == twoMonths.periodly)
+  }
+
+  @Test
+  func storefrontWithAnotherCurrencyFormatsAsInTheUS() throws {
+    let gbr = try product(storefront: "GBR")
+    #expect(gbr.localizedPrice == "$9.99")
+    #expect(gbr.attributes["monthlyPrice"] == "$9.99")
+    #expect(try product(storefront: "DEU").localizedPrice == "$9.99")
+  }
+}

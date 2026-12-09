@@ -192,6 +192,114 @@ struct PaywallViewControllerCacheUpdateTests {
     #expect(shownReplaced.presentedKey == nil)
   }
 
+  @Test("unloaded removes the controllers under the keys")
+  @MainActor
+  func unloaded() {
+    let dependencyContainer = DependencyContainer()
+    let first = makeController(dependencyContainer)
+    let second = makeController(dependencyContainer)
+
+    let result = state(.saved(first, key: "a"), .saved(second, key: "b"), .unloaded(keys: ["a", "missing"]))
+
+    #expect(result.controllers["a"] == nil)
+    #expect(result.controllers["b"] === second)
+    #expect(result.unloaded["a"]?.controller === first)
+    #expect(result.unloaded["missing"] == nil)
+  }
+
+  @Test("unloaded doesn't keep the controller alive, and forgets one that's gone")
+  @MainActor
+  func unloadedIsWeak() {
+    let dependencyContainer = DependencyContainer()
+    var result = PaywallViewControllerCacheState()
+    autoreleasepool {
+      let controller = makeController(dependencyContainer)
+      result = state(.saved(controller, key: "a"), .unloaded(keys: ["a"]))
+    }
+    #expect(result.unloaded["a"] != nil)
+    #expect(result.unloaded["a"]?.controller == nil)
+
+    result = PaywallViewControllerCacheUpdate.unloaded(keys: []).reduce(result)
+    #expect(result.unloaded.isEmpty)
+  }
+
+  @Test("presented caches an unloaded controller again and marks it as on screen")
+  @MainActor
+  func presentedUnloaded() {
+    let dependencyContainer = DependencyContainer()
+    let controller = makeController(dependencyContainer)
+
+    let result = state(.saved(controller, key: "a"), .unloaded(keys: ["a"]), .presented(controller, key: "a"))
+
+    #expect(result.controllers["a"] === controller)
+    #expect(result.presentedController === controller)
+    #expect(result.unloaded.isEmpty)
+  }
+
+  @Test("presented doesn't cache an unloaded controller again once another is cached under its key, or was")
+  @MainActor
+  func presentedUnloadedAfterAnotherWasCached() {
+    let dependencyContainer = DependencyContainer()
+    let unloaded = makeController(dependencyContainer)
+    let newer = makeController(dependencyContainer)
+
+    let replaced = state(
+      .saved(unloaded, key: "a"),
+      .unloaded(keys: ["a"]),
+      .saved(newer, key: "a"),
+      .presented(unloaded, key: "a")
+    )
+    #expect(replaced.controllers["a"] === newer)
+    #expect(replaced.presentedKey == nil)
+
+    let newerRemoved = PaywallViewControllerCacheUpdate.presented(unloaded, key: "a").reduce(
+      state(
+        .saved(unloaded, key: "a"),
+        .unloaded(keys: ["a"]),
+        .saved(newer, key: "a"),
+        .removed(keys: ["a"])
+      )
+    )
+    #expect(newerRemoved.controllers.isEmpty)
+    #expect(newerRemoved.presentedKey == nil)
+  }
+
+  @Test("presented doesn't cache a removed controller again, or an unloaded one under another key")
+  @MainActor
+  func presentedRemoved() {
+    let dependencyContainer = DependencyContainer()
+    let controller = makeController(dependencyContainer)
+
+    let removed = state(.saved(controller, key: "a"), .removed(keys: ["a"]), .presented(controller, key: "a"))
+    #expect(removed.controllers.isEmpty)
+    #expect(removed.presentedKey == nil)
+
+    let unloadedThenRemoved = state(
+      .saved(controller, key: "a"),
+      .unloaded(keys: ["a"]),
+      .removed(keys: ["a"]),
+      .presented(controller, key: "a")
+    )
+    #expect(unloadedThenRemoved.controllers.isEmpty)
+    #expect(unloadedThenRemoved.presentedKey == nil)
+
+    let otherKey = state(.saved(controller, key: "a"), .unloaded(keys: ["a"]), .presented(controller, key: "b"))
+    #expect(otherKey.controllers.isEmpty)
+    #expect(otherKey.presentedKey == nil)
+  }
+
+  @Test("unloaded of the controller on screen means nothing cached is on screen")
+  @MainActor
+  func unloadedPresented() {
+    let dependencyContainer = DependencyContainer()
+    let onScreen = makeController(dependencyContainer)
+
+    let result = state(.saved(onScreen, key: "a"), .presented(onScreen, key: "a"), .unloaded(keys: ["a"]))
+
+    #expect(result.controllers.isEmpty)
+    #expect(result.presentedKey == nil)
+  }
+
   @Test("presented moves from one cached controller to another")
   @MainActor
   func presentedAnother() {
@@ -267,6 +375,99 @@ struct PaywallViewControllerCacheActionTests {
     #expect(context.released.count == 1)
     #expect(context.released.first?.count == 1)
     #expect(context.released.first?.first === other)
+  }
+
+  @Test("unload removes the controllers it's given and releases them together")
+  @MainActor
+  func unload() {
+    let dependencyContainer = DependencyContainer()
+    let first = makeController(dependencyContainer)
+    let second = makeController(dependencyContainer)
+    let kept = makeController(dependencyContainer)
+    let context = FakeCacheContext()
+    context.dispatch(.save(first, key: "first"))
+    context.dispatch(.save(second, key: "second"))
+    context.dispatch(.save(kept, key: "kept"))
+
+    context.dispatch(.unload([first, second]))
+
+    #expect(Set(context.store.state.controllers.keys) == ["kept"])
+    #expect(context.released.count == 1)
+    #expect(context.released.first?.count == 2)
+    #expect(context.storeWasReadableDuringRelease == [true])
+  }
+
+  @Test("unload keeps the paywall on screen")
+  @MainActor
+  func unloadPresented() {
+    let dependencyContainer = DependencyContainer()
+    let active = makeController(dependencyContainer)
+    let other = makeController(dependencyContainer)
+    let context = FakeCacheContext()
+    context.dispatch(.save(active, key: "active"))
+    context.dispatch(.save(other, key: "other"))
+    context.dispatch(.presented(active, key: "active"))
+
+    context.dispatch(.unload([active, other]))
+
+    #expect(Set(context.store.state.controllers.keys) == ["active"])
+    #expect(context.store.state.presentedController === active)
+    #expect(context.released.first?.first === other)
+  }
+
+  @Test("unload leaves a controller that replaced the one it was given, and releases nothing")
+  @MainActor
+  func unloadReplaced() {
+    let dependencyContainer = DependencyContainer()
+    let old = makeController(dependencyContainer)
+    let replacement = makeController(dependencyContainer)
+    let context = FakeCacheContext()
+    context.dispatch(.save(replacement, key: "a"))
+
+    context.dispatch(.unload([old]))
+
+    #expect(context.store.state.controllers["a"] === replacement)
+    #expect(context.released.isEmpty)
+  }
+
+  @Test("a controller shown after it was unloaded is cached again and on screen, and nothing more is released")
+  @MainActor
+  func presentedAfterUnload() {
+    let dependencyContainer = DependencyContainer()
+    let heldByApp = makeController(dependencyContainer)
+    let context = FakeCacheContext()
+    context.dispatch(.save(heldByApp, key: "a"))
+    context.dispatch(.unload([heldByApp]))
+    #expect(context.store.state.controllers.isEmpty)
+
+    context.dispatch(.presented(heldByApp, key: "a"))
+
+    #expect(context.store.state.controllers["a"] === heldByApp)
+    #expect(context.store.state.presentedController === heldByApp)
+    #expect(context.released.count == 1)
+  }
+
+  @Test("a controller shown after it was unloaded and everything was removed isn't cached again")
+  @MainActor
+  func presentedAfterUnloadAndRemoveAll() {
+    let dependencyContainer = DependencyContainer()
+    let heldByApp = makeController(dependencyContainer)
+    let onScreen = makeController(dependencyContainer)
+    let context = FakeCacheContext()
+    context.dispatch(.save(heldByApp, key: "a"))
+    context.dispatch(.save(onScreen, key: "b"))
+    context.dispatch(.presented(onScreen, key: "b"))
+    context.dispatch(.unload([heldByApp]))
+
+    context.dispatch(.removeAllExceptPresented)
+    #expect(context.store.state.unloaded.isEmpty)
+    #expect(context.store.state.presentedController === onScreen)
+
+    context.dispatch(.dismissed(onScreen))
+    context.dispatch(.presented(heldByApp, key: "a"))
+
+    #expect(context.store.state.controllers["a"] == nil)
+    #expect(context.store.state.presentedKey == nil)
   }
 
   @Test("removeAllExceptPresented with nothing on screen removes everything")

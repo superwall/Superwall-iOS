@@ -29,7 +29,8 @@ final class PaywallViewControllerCache: PaywallViewControllerCacheContext, @unch
   }
 
   /// `controller` appeared, with this key. It's only marked as on screen if
-  /// it's the one cached under the key.
+  /// it's the one cached under the key. One that was unloaded is cached again
+  /// first, unless another has been cached under the key since.
   func markPresented(_ controller: PaywallViewController, forKey key: String) {
     store.dispatch(
       PaywallViewControllerCacheAction.presented(controller, key: key),
@@ -67,6 +68,27 @@ final class PaywallViewControllerCache: PaywallViewControllerCacheContext, @unch
   /// Removes every view controller except the one on screen.
   func removeAll() {
     store.dispatch(PaywallViewControllerCacheAction.removeAllExceptPresented, in: self)
+  }
+
+  /// Removes the view controllers of the paywalls with these ids, or every
+  /// one when `paywallIds` is `nil`, so their web views are freed. One that's
+  /// on screen, on its way there or on its way off is kept.
+  ///
+  /// A paywall is matched by its id rather than its key, since one cached
+  /// before the app changed locale is under a key for the old locale.
+  ///
+  /// It runs on the main thread because the controllers read here have to be
+  /// let go of there.
+  @MainActor
+  func unload(paywallIds: Set<String>?) {
+    let cached = store.read { Array($0.controllers.values) }
+    let unloadable = cached.filter { controller in
+      if controller.isInPresentation {
+        return false
+      }
+      return paywallIds?.contains(controller.paywall.identifier) ?? true
+    }
+    store.dispatch(PaywallViewControllerCacheAction.unload(unloadable), in: self)
   }
 
   func release(_ released: ReleasedControllers) {

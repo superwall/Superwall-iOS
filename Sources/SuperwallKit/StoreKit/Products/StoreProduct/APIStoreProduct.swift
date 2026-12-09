@@ -4,7 +4,6 @@
 //
 //  Created by Yusuf Tör on 2026-01-27.
 //
-// swiftlint:disable type_body_length
 
 import Foundation
 import StoreKit
@@ -20,8 +19,15 @@ struct APIStoreProduct: StoreProductType {
 
   private let priceFormatterProvider = PriceFormatterProvider()
 
+  /// The billing period's unit, or `nil` for a non-subscription product or a `period_count`
+  /// below 1, which then shows "n/a" for the computed prices instead of dividing by zero.
   private var subscriptionUnit: SubscriptionPeriod.Unit? {
-    guard let sub = superwallProduct.subscription else { return nil }
+    guard
+      let sub = superwallProduct.subscription,
+      sub.periodCount > 0
+    else {
+      return nil
+    }
     switch sub.period {
     case .day: return .day
     case .week: return .week
@@ -63,118 +69,60 @@ struct APIStoreProduct: StoreProductType {
   }
 
   var localizedSubscriptionPeriod: String {
-    guard let unit = subscriptionUnit else { return "" }
-    let dateComponents: DateComponents
-    switch unit {
-    case .day: dateComponents = DateComponents(day: subscriptionValue)
-    case .week: dateComponents = DateComponents(weekOfMonth: subscriptionValue)
-    case .month: dateComponents = DateComponents(month: subscriptionValue)
-    case .year: dateComponents = DateComponents(year: subscriptionValue)
-    @unknown default: dateComponents = DateComponents(month: subscriptionValue)
-    }
-    return DateComponentsFormatter.localizedString(from: dateComponents, unitsStyle: .short) ?? ""
+    subscriptionPeriod?.localizedDescription ?? ""
   }
 
   var period: String {
-    guard let unit = subscriptionUnit else { return "" }
-    switch unit {
-    case .day:
-      return subscriptionValue == 7 ? "week" : "day"
-    case .week:
-      return "week"
-    case .month:
-      switch subscriptionValue {
-      case 2: return "2 months"
-      case 3: return "quarter"
-      case 6: return "6 months"
-      default: return "month"
-      }
-    case .year:
-      return "year"
-    @unknown default:
-      return ""
-    }
+    subscriptionPeriod?.periodName ?? ""
   }
 
   var periodly: String {
-    guard let unit = subscriptionUnit else { return "" }
-    if unit == .month {
-      switch subscriptionValue {
-      case 2, 6:
-        return "every \(period)"
-      default:
-        break
-      }
-    }
-    return "\(period)ly"
+    subscriptionPeriod?.periodlyName ?? ""
   }
 
   var periodWeeks: Int {
-    guard let unit = subscriptionUnit else { return 0 }
-    switch unit {
-    case .day: return subscriptionValue / 7
-    case .week: return subscriptionValue
-    case .month: return 4 * subscriptionValue
-    case .year: return 52 * subscriptionValue
-    @unknown default: return 0
-    }
+    subscriptionPeriod?.periodWeeks ?? 0
   }
 
   var periodWeeksString: String { "\(periodWeeks)" }
 
   var periodMonths: Int {
-    guard let unit = subscriptionUnit else { return 0 }
-    switch unit {
-    case .day: return subscriptionValue / 30
-    case .week: return subscriptionValue / 4
-    case .month: return subscriptionValue
-    case .year: return 12 * subscriptionValue
-    @unknown default: return 0
-    }
+    subscriptionPeriod?.periodMonths ?? 0
   }
 
   var periodMonthsString: String { "\(periodMonths)" }
 
   var periodYears: Int {
-    guard let unit = subscriptionUnit else { return 0 }
-    switch unit {
-    case .day: return subscriptionValue / 365
-    case .week: return subscriptionValue / 52
-    case .month: return subscriptionValue / 12
-    case .year: return subscriptionValue
-    @unknown default: return 0
-    }
+    subscriptionPeriod?.periodYears ?? 0
   }
 
   var periodYearsString: String { "\(periodYears)" }
 
   var periodDays: Int {
-    guard let unit = subscriptionUnit else { return 0 }
-    switch unit {
-    case .day: return subscriptionValue
-    case .week: return 7 * subscriptionValue
-    case .month: return 30 * subscriptionValue
-    case .year: return 365 * subscriptionValue
-    @unknown default: return 0
-    }
+    subscriptionPeriod?.periodDays ?? 0
   }
 
   var periodDaysString: String { "\(periodDays)" }
 
   // MARK: - Computed Prices
 
-  /// A locale derived from the product's `storefront` country code so
-  /// currency rendering matches what Apple returns for App Store products
-  /// (e.g. USD on any device → `$3.99`, not `US$3.99`). Unrecognized
-  /// storefronts fall back to `en_US` since Superwall products are USD-only
-  /// today.
+  /// A locale for the product's `storefront` country, so a price is formatted the way that
+  /// country formats its own currency (`9,99 €` for EUR in `DEU`). A storefront whose
+  /// currency isn't the product's, or that isn't recognized, uses `en_US`, so USD on any
+  /// device reads `$3.99`, not `US$3.99`.
   private var storefrontLocale: Locale {
     if #available(iOS 16.0, macOS 13.0, watchOS 9.0, tvOS 16.0, *) {
-      let region = Locale.Region(superwallProduct.storefront)
+      // The backend sends three-letter codes ("USA", "DEU").
+      let storefront = CountryCode.alpha2(fromAlpha3: superwallProduct.storefront)
+        ?? superwallProduct.storefront
+      let region = Locale.Region(storefront)
       if Locale.Region.isoRegions.contains(region) {
         var components = Locale.Components(languageCode: .english)
         components.region = region
-        return Locale(components: components)
+        let locale = Locale(components: components)
+        if locale.currency?.identifier == (currencyCode ?? "USD") {
+          return locale
+        }
       }
     }
     return Locale(identifier: "en_US")
@@ -188,81 +136,44 @@ struct APIStoreProduct: StoreProductType {
   }
 
   var dailyPrice: String {
-    guard price != 0, let unit = subscriptionUnit else {
-      return priceFormatter.string(from: 0) ?? "$0.00"
-    }
-    let days: Decimal
-    switch unit {
-    case .day: days = Decimal(subscriptionValue)
-    case .week: days = Decimal(7) * Decimal(subscriptionValue)
-    case .month: days = Decimal(365) / Decimal(12) * Decimal(subscriptionValue)
-    case .year: days = Decimal(365 * subscriptionValue)
-    @unknown default: days = 1
-    }
-    let rounded = (price / days).roundedPrice()
-    return priceFormatter.string(from: NSDecimalNumber(decimal: rounded)) ?? "n/a"
+    computedPrice { $0.pricePerDay(withTotalPrice: price) }
   }
 
   var weeklyPrice: String {
-    guard price != 0, let unit = subscriptionUnit else {
-      return priceFormatter.string(from: 0) ?? "$0.00"
-    }
-    let weeks: Decimal
-    switch unit {
-    case .day: weeks = Decimal(subscriptionValue) / Decimal(7)
-    case .week: weeks = Decimal(subscriptionValue)
-    case .month: weeks = Decimal(52) / Decimal(12) * Decimal(subscriptionValue)
-    case .year: weeks = Decimal(52 * subscriptionValue)
-    @unknown default: weeks = 1
-    }
-    let rounded = (price / weeks).roundedPrice()
-    return priceFormatter.string(from: NSDecimalNumber(decimal: rounded)) ?? "n/a"
+    computedPrice { $0.pricePerWeek(withTotalPrice: price) }
   }
 
   var monthlyPrice: String {
-    guard price != 0, let unit = subscriptionUnit else {
-      return priceFormatter.string(from: 0) ?? "$0.00"
-    }
-    let months: Decimal
-    switch unit {
-    case .day: months = Decimal(subscriptionValue) * Decimal(12) / Decimal(365)
-    case .week: months = Decimal(subscriptionValue) * Decimal(12) / Decimal(52)
-    case .month: months = Decimal(subscriptionValue)
-    case .year: months = Decimal(12 * subscriptionValue)
-    @unknown default: months = 1
-    }
-    let rounded = (price / months).roundedPrice()
-    return priceFormatter.string(from: NSDecimalNumber(decimal: rounded)) ?? "n/a"
+    computedPrice { $0.pricePerMonth(withTotalPrice: price) }
   }
 
   var yearlyPrice: String {
-    guard price != 0, let unit = subscriptionUnit else {
+    computedPrice { $0.pricePerYear(withTotalPrice: price) }
+  }
+
+  /// "n/a" for a product that isn't a subscription, as for App Store products, and the
+  /// formatted zero for a free one.
+  private func computedPrice(_ compute: (SubscriptionPeriod) -> Decimal) -> String {
+    guard let subscriptionPeriod else {
+      return "n/a"
+    }
+    guard price != 0 else {
       return priceFormatter.string(from: 0) ?? "$0.00"
     }
-    let years: Decimal
-    switch unit {
-    case .day: years = Decimal(subscriptionValue) / 365
-    case .week: years = Decimal(subscriptionValue) / 52
-    case .month: years = Decimal(subscriptionValue) / 12
-    case .year: years = Decimal(subscriptionValue)
-    @unknown default: years = 1
-    }
-    let rounded = (price / years).roundedPrice()
-    return priceFormatter.string(from: NSDecimalNumber(decimal: rounded)) ?? "n/a"
+    return priceFormatter.string(from: NSDecimalNumber(decimal: compute(subscriptionPeriod))) ?? "n/a"
   }
 
   // MARK: - Trial
 
   var hasFreeTrial: Bool {
-    guard let trialDays = superwallProduct.subscription?.trialPeriodDays else { return false }
-    return trialDays > 0
+    return trialPeriodDays > 0
   }
 
   var trialPeriodEndDate: Date? {
-    guard let trialDays = superwallProduct.subscription?.trialPeriodDays, trialDays > 0 else {
+    guard trialPeriodDays > 0 else {
       return nil
     }
-    return Calendar.current.date(byAdding: .day, value: trialDays, to: Date())
+    return Calendar.current.date(byAdding: .day, value: trialPeriodDays, to: Date())
   }
 
   var trialPeriodEndDateString: String {
@@ -292,25 +203,28 @@ struct APIStoreProduct: StoreProductType {
     else {
       return priceFormatter.string(from: NSDecimalNumber(decimal: rawTrialPeriodPrice)) ?? "$0.00"
     }
-    let trialDays = Decimal(superwallProduct.subscription?.trialPeriodDays ?? 0)
-    guard trialDays > 0 else {
+    guard trialPeriodDays > 0 else {
       return priceFormatter.string(from: NSDecimalNumber(decimal: rawTrialPeriodPrice)) ?? "$0.00"
     }
-    let dailyPrice = rawTrialPeriodPrice / trialDays
-    let multiplier: Decimal
+    // The trial price per day times the days in the unit (1, 7, 365/12 or 365). Multiply
+    // before dividing so a 7-day trial at 0.99 is 0.99 a week, not 0.98.
+    let daysInUnit: (numerator: Decimal, denominator: Decimal)
     switch unit {
-    case .day: multiplier = 1
-    case .week: multiplier = 7
-    case .month: multiplier = Decimal(365) / Decimal(12)
-    case .year: multiplier = 365
-    @unknown default: multiplier = 1
+    case .day: daysInUnit = (1, 1)
+    case .week: daysInUnit = (7, 1)
+    case .month: daysInUnit = (365, 12)
+    case .year: daysInUnit = (365, 1)
+    @unknown default: daysInUnit = (1, 1)
     }
-    let unitPrice = (dailyPrice * multiplier).roundedPrice()
+    let unitPrice = (
+      rawTrialPeriodPrice * daysInUnit.numerator / (daysInUnit.denominator * Decimal(trialPeriodDays))
+    ).roundedPrice()
     return priceFormatter.string(from: NSDecimalNumber(decimal: unitPrice)) ?? "n/a"
   }
 
+  /// The trial length in days, as `/v1/products` sends it. Negative values count as no trial.
   var trialPeriodDays: Int {
-    superwallProduct.subscription?.trialPeriodDays ?? 0
+    max(0, superwallProduct.subscription?.trialPeriodDays ?? 0)
   }
 
   var trialPeriodDaysString: String { "\(trialPeriodDays)" }
@@ -356,7 +270,7 @@ struct APIStoreProduct: StoreProductType {
 
   var subscriptionPeriod: SubscriptionPeriod? {
     guard let unit = subscriptionUnit else { return nil }
-    return SubscriptionPeriod(value: subscriptionValue, unit: unit)
+    return SubscriptionPeriod(value: subscriptionValue, unit: unit).normalized()
   }
 
   var introductoryDiscount: StoreProductDiscount? { nil }

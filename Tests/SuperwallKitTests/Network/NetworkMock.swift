@@ -19,6 +19,10 @@ final class NetworkMock: Network {
   /// When set, `getConfig` returns what this returns instead of
   /// `configReturnValue`, so a test can hold a request open.
   var getConfigHandler: (() async throws -> Config)?
+  /// What `isWaitingForForeground` returns.
+  var isWaitingForForegroundValue = false
+  /// The `maxRetry` of each `getConfig` call, in order.
+  var getConfigMaxRetries: [Int?] = []
   var getWebEntitlementsResponse: RedeemResponse?
   var getEntitlementsResponse: EntitlementsResponse?
   /// Returned in order, one per call, before falling back to `getEntitlementsResponse`.
@@ -48,12 +52,36 @@ final class NetworkMock: Network {
   var enrichmentResponse = Enrichment(user: JSON([:]), device: JSON(["demandScore": 42]))
   var enrichmentError: Error?
 
+  /// When set, `getPaywall` returns this instead of making a request.
+  var getPaywallResult: Result<Paywall, Error>?
+  var getPaywallCallCount = 0
+
+  override func getPaywall(
+    withId identifier: String? = nil,
+    fromPlacement placement: PlacementData? = nil,
+    retryCount: Int
+  ) async throws -> Paywall {
+    getPaywallCallCount += 1
+    guard let getPaywallResult = getPaywallResult else {
+      return try await super.getPaywall(
+        withId: identifier,
+        fromPlacement: placement,
+        retryCount: retryCount
+      )
+    }
+    return try getPaywallResult.get()
+  }
+
   override func sendEvents(events: EventsRequest) async {
     sentEvents.append(events)
   }
 
   override func sendSessionEvents(_ session: SessionEventsRequest) async {
     sentSessionEvents = session
+  }
+
+  override var isWaitingForForeground: Bool {
+    isWaitingForForegroundValue
   }
 
   @MainActor
@@ -64,6 +92,7 @@ final class NetworkMock: Network {
     timeout: Seconds? = nil
   ) async throws -> Config {
     getConfigCalled = true
+    getConfigMaxRetries.append(maxRetry)
     if let getConfigHandler = getConfigHandler {
       return try await getConfigHandler()
     }

@@ -242,6 +242,19 @@ struct PaywallViewState {
     }
   }
 
+  /// Whether the paywall is on screen, on its way there or on its way off.
+  var isInPresentation: Bool {
+    switch phase {
+    case .idle:
+      return false
+    case .requested,
+      .appearing,
+      .presented,
+      .dismissing:
+      return true
+    }
+  }
+
   /// Whether the next appearance starts a presentation.
   var startsPresentationOnAppear: Bool {
     switch phase {
