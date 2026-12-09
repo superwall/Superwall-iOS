@@ -210,6 +210,48 @@ struct PaywallViewControllerCacheTests {
     #expect(cached(cache) == [ObjectIdentifier(requested)])
   }
 
+  @Test("A view controller shown after its paywall was unloaded is the one on screen, and is cached again")
+  @MainActor
+  func presentedAfterUnload() throws {
+    let dependencyContainer = DependencyContainer()
+    let (cache, controllers) = makeCache(paywallIds: ["a"], dependencyContainer: dependencyContainer)
+    let heldByApp = try #require(controllers["a"])
+    cache.unload(paywallIds: nil)
+    #expect(cached(cache).isEmpty)
+
+    cache.markPresented(heldByApp, forKey: heldByApp.cacheKey)
+
+    #expect(cache.activePaywallViewController === heldByApp)
+    cache.unload(paywallIds: nil)
+    #expect(cached(cache) == [ObjectIdentifier(heldByApp)])
+
+    cache.markDismissed(heldByApp)
+    #expect(cache.activePaywallViewController == nil)
+    cache.unload(paywallIds: nil)
+    #expect(cached(cache).isEmpty)
+  }
+
+  @Test("A view controller shown after its paywall was unloaded and loaded again isn't taken for the new one")
+  @MainActor
+  func presentedAfterUnloadAndReload() throws {
+    let dependencyContainer = DependencyContainer()
+    let (cache, controllers) = makeCache(paywallIds: ["a"], dependencyContainer: dependencyContainer)
+    let heldByApp = try #require(controllers["a"])
+    cache.unload(paywallIds: nil)
+    let reloaded = dependencyContainer.makePaywallViewController(
+      for: .stub().setting(\.identifier, to: "a"),
+      withCache: cache,
+      withPaywallArchiveManager: nil,
+      delegate: nil
+    )
+    cache.save(reloaded, forKey: heldByApp.cacheKey)
+
+    cache.markPresented(heldByApp, forKey: heldByApp.cacheKey)
+
+    #expect(cache.activePaywallViewController == nil)
+    #expect(cached(cache) == [ObjectIdentifier(reloaded)])
+  }
+
   @Test("Unloading lets go of the view controller")
   @MainActor
   func unloadReleases() {

@@ -27,6 +27,10 @@ struct PaywallViewControllerCacheState {
   /// The key of the cached view controller on screen, if any. Always one of
   /// the keys in ``controllers``.
   private(set) var presentedKey: String?
+  /// The view controllers an unload dropped, by key, without keeping them
+  /// alive. The app or a presentation may still hold one and show it, and it's
+  /// then cached again.
+  private(set) var unloaded: [String: UnloadedController] = [:]
 
   var presentedController: PaywallViewController? {
     guard let presentedKey else {
@@ -34,6 +38,12 @@ struct PaywallViewControllerCacheState {
     }
     return controllers[presentedKey]
   }
+}
+
+/// A view controller an unload dropped, for as long as something else keeps
+/// it alive.
+struct UnloadedController {
+  weak var controller: PaywallViewController?
 }
 
 /// The ways ``PaywallViewControllerCacheState`` can change.
@@ -45,8 +55,12 @@ enum PaywallViewControllerCacheUpdate: Reducer {
   /// The controllers under these keys were removed. Removing the one on
   /// screen means nothing cached is on screen.
   case removed(keys: Set<String>)
-  /// This controller appeared, with this key. Nothing cached is on screen if
-  /// another controller is cached under the key, or none is.
+  /// The controllers under these keys were unloaded. Unlike a removed one, an
+  /// unloaded controller that appears later is cached again.
+  case unloaded(keys: Set<String>)
+  /// This controller appeared, with this key. If it was unloaded and nothing
+  /// has been cached under the key since, it's cached again. Nothing cached is
+  /// on screen if another controller is cached under the key, or none is.
   case presented(PaywallViewController, key: String)
   /// This controller was dismissed. Does nothing if another controller is the
   /// one on screen, as when one paywall is shown while another finishes
@@ -69,15 +83,33 @@ extension PaywallViewControllerCacheState {
         state.presentedKey = nil
       }
       state.controllers[key] = controller
+      state.unloaded.removeValue(forKey: key)
     case .removed(let keys):
       for key in keys {
         state.controllers.removeValue(forKey: key)
+        state.unloaded.removeValue(forKey: key)
+      }
+      if let presentedKey = state.presentedKey,
+        keys.contains(presentedKey) {
+        state.presentedKey = nil
+      }
+    case .unloaded(let keys):
+      state.unloaded = state.unloaded.filter { $0.value.controller != nil }
+      for key in keys {
+        if let controller = state.controllers.removeValue(forKey: key) {
+          state.unloaded[key] = UnloadedController(controller: controller)
+        }
       }
       if let presentedKey = state.presentedKey,
         keys.contains(presentedKey) {
         state.presentedKey = nil
       }
     case let .presented(controller, key):
+      if state.controllers[key] == nil,
+        state.unloaded[key]?.controller === controller {
+        state.controllers[key] = controller
+        state.unloaded.removeValue(forKey: key)
+      }
       state.presentedKey = state.controllers[key] === controller ? key : nil
     case .dismissed(let controller):
       if state.presentedController === controller {
@@ -163,7 +195,7 @@ enum PaywallViewControllerCacheAction: StoreAction {
           return controllers.contains { $0 === cached }
         }
       }
-      update = .removed(keys: Set(removed.keys))
+      update = .unloaded(keys: Set(removed.keys))
       dropped = Array(removed.values)
     case let .presented(controller, key):
       update = .presented(controller, key: key)

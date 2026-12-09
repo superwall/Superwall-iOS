@@ -261,6 +261,10 @@ changed only by `PaywallViewControllerCacheUpdate` reducers, applied by
 `PaywallViewControllerCacheAction`s (save, remove, `removeAll`, unload, presented, dismissed). The reducers
 keep the on-screen key pointing at a cached controller: removing or replacing that controller clears
 it, and marking a controller that isn't the one cached under its key as presented sets nothing.
+The one exception is a controller an unload dropped: the app or a presentation may still hold it,
+so the state remembers it without keeping it alive (`unloaded`), and if it appears before anything
+else is cached under its key it's cached again and marked as on screen. A removed controller isn't
+remembered, since a config refresh removes one whose paywall is out of date.
 Otherwise a controller saved later under the key would be taken for the one on screen and survive
 `removeAll`. An action that drops a
 controller hands it to `release` with `deferUntilUnlocked`, which lets go of it on the main thread.

@@ -29,7 +29,8 @@ final class PaywallViewControllerCache: PaywallViewControllerCacheContext, @unch
   }
 
   /// `controller` appeared, with this key. It's only marked as on screen if
-  /// it's the one cached under the key.
+  /// it's the one cached under the key. One that was unloaded is cached again
+  /// first, unless another has been cached under the key since.
   func markPresented(_ controller: PaywallViewController, forKey key: String) {
     store.dispatch(
       PaywallViewControllerCacheAction.presented(controller, key: key),
