@@ -20,8 +20,8 @@ protocol TestModeContext: AnyObject {
   /// wait on a thread that's reading test mode.
   func clearSavedSettings()
 
-  /// Saves whether the tester's choice includes an active entitlement, so the
-  /// next launch doesn't take it for a real subscription.
+  /// Saves whether the entitlements test mode keeps include an active one, so
+  /// the next launch doesn't take it for a real subscription.
   func saveHasActiveSubscription(_ hasActiveSubscription: Bool)
 
   /// Sends the customer info and subscription status test mode keeps to the
@@ -88,7 +88,7 @@ enum TestModeAction: StoreAction {
         break
       }
       store.update(TestModeUpdate.purchased(entitlementIds: entitlementIds))
-      context.publishOverrides()
+      saveAndPublish(in: context)
     case let .modalClosed(entitlements, freeTrialOverride):
       if !before.isActive {
         break
@@ -96,23 +96,30 @@ enum TestModeAction: StoreAction {
       store.update(
         TestModeUpdate.settingsChosen(entitlements: entitlements, freeTrialOverride: freeTrialOverride)
       )
-      context.saveHasActiveSubscription(entitlements.contains { $0.isActive })
-      context.publishOverrides()
+      saveAndPublish(in: context)
     case .restored(let entitlements):
       if !before.isActive {
         break
       }
       store.update(TestModeUpdate.restored(entitlements))
-      context.publishOverrides()
+      saveAndPublish(in: context)
     case .defaultsApplied:
       if !before.isActive {
         break
       }
       store.update(TestModeUpdate.defaultsApplied)
-      context.saveHasActiveSubscription(false)
-      context.publishOverrides()
+      saveAndPublish(in: context)
     }
 
     return TestModeChange(before: before, after: store.state)
+  }
+
+  /// Runs after every change to the entitlements test mode keeps. The status
+  /// that's published is saved too, so whether it's active has to be saved
+  /// with it.
+  private func saveAndPublish(in context: TestModeContext) {
+    let hasActiveEntitlement = context.store.read { $0.session?.hasActiveEntitlement ?? false }
+    context.saveHasActiveSubscription(hasActiveEntitlement)
+    context.publishOverrides()
   }
 }
