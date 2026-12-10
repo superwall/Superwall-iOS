@@ -256,7 +256,8 @@ public final class SuperwallOptions: NSObject, Encodable {
       case .local:
         return "localhost:3000"
       case .custom:
-        return "collector.superwall.dev"
+        // Its scheme and port apply to every host, so events go to the custom domain too.
+        return hostDomain
       default:
         return "collector.\(hostDomain)"
       }
@@ -268,6 +269,8 @@ public final class SuperwallOptions: NSObject, Encodable {
         return "enrichment-api.superwall.dev"
       case .local:
         return "localhost:5999"
+      case .custom:
+        return hostDomain
       default:
         return "enrichment-api.superwall.com"
       }
@@ -543,7 +546,7 @@ public final class SuperwallOptions: NSObject, Encodable {
   @objcMembers
   public final class Logging: NSObject, Encodable {
     /// Defines the minimum log level to print to the console. Defaults to `warn`.
-    public var level: LogLevel = .info
+    public var level: LogLevel = .warn
 
     /// Defines the scope of logs to print to the console. Defaults to .all.
     public var scopes: Set<LogScope> = [.all]

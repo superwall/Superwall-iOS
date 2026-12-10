@@ -3,10 +3,9 @@
 # its pinned native version, and opens a PR (with any integration work done by
 # an agent on top).
 #
-# The release workflow (release.yml) calls this once the version is published
-# and has reached the CocoaPods CDN: Expo depends on SuperwallKit through
-# CocoaPods, so its bump can't build any earlier. It can also be run by hand
-# to announce a version again.
+# The release workflow (release.yml) calls this once the version is tagged,
+# which is all Swift Package Manager needs to resolve it. It can also be run
+# by hand to announce a version again.
 #
 # Requires the WRAPPER_DISPATCH_TOKEN secret: a fine-grained PAT (or GitHub App
 # token) with "Contents: read & write" on every repo in WRAPPER_REPOS — that is

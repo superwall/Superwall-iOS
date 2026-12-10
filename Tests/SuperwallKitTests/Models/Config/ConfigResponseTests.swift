@@ -1,6 +1,7 @@
 import Testing
 @testable import SuperwallKit
 import CoreMedia
+import Foundation
 
 // swiftlint:disable all
 
@@ -593,6 +594,46 @@ struct ConfigTypeTests {
     }
   }
 
+  /// The response's two triggers under one placement name, in the given order.
+  private func configSharingPlacementName(reversed: Bool) throws -> Config {
+    var json = try JSONSerialization.jsonObject(with: response.data(using: .utf8)!) as! [String: Any]
+    var triggers = json["trigger_options"] as! [[String: Any]]
+    triggers[1]["event_name"] = "MyEvent"
+    json["trigger_options"] = reversed ? Array(triggers.reversed()) : triggers
+    return try JSONDecoder.fromSnakeCase.decode(
+      Config.self,
+      from: JSONSerialization.data(withJSONObject: json)
+    )
+  }
+
+  @Test(arguments: [false, true])
+  func triggersSharingAPlacementName_lastInConfigIsUsed(reversed: Bool) throws {
+    let config = try configSharingPlacementName(reversed: reversed)
+    let lastExperimentId = reversed ? "80" : "66"
+
+    #expect(config.triggers.count == 2)
+    let picked = ConfigLogic.getTriggersByPlacementName(from: config.triggers)["MyEvent"]
+    #expect(picked?.audiences.first?.experiment.id == lastExperimentId)
+
+    // The same triggers held in Sets that iterate in other orders.
+    let triggers = Array(config.triggers)
+    for capacity in 1...32 {
+      for order in [triggers, triggers.reversed()] {
+        var layout = Set<Trigger>(minimumCapacity: capacity)
+        for trigger in order {
+          layout.insert(trigger)
+        }
+        let pick = ConfigLogic.getTriggersByPlacementName(from: layout)["MyEvent"]
+        #expect(pick?.audiences.first?.experiment.id == lastExperimentId)
+      }
+    }
+
+    // A config saved for the next launch keeps the choice.
+    let cached = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(config))
+    let cachedPick = ConfigLogic.getTriggersByPlacementName(from: cached.triggers)["MyEvent"]
+    #expect(cachedPick?.audiences.first?.experiment.id == lastExperimentId)
+  }
+
   @Test func encodeThenDecode() throws {
     let config = Config(
       buildId: "abc",
@@ -625,5 +666,479 @@ struct ConfigTypeTests {
     let decoded = try JSONDecoder().decode(Config.self, from: data)
 
     #expect(config == decoded)
+  }
+}
+
+/// The backend's `/static_config` shape, used as the starting point for the decoding tests below.
+private let parityStaticConfig = #"""
+{
+  "toggles": [
+    {
+      "key": "enable_userid_seed",
+      "enabled": true
+    },
+    {
+      "key": "disable_verbose_events",
+      "enabled": true
+    },
+    {
+      "key": "enable_config_refresh_v2",
+      "enabled": true
+    },
+    {
+      "key": "enable_multiple_paywall_urls",
+      "enabled": false
+    }
+  ],
+  "product_identifier_groups": [],
+  "paywalls": [],
+  "log_level": 10,
+  "localization": {
+    "locales": [
+      {
+        "locale": "en"
+      },
+      {
+        "locale": "de_DE"
+      }
+    ]
+  },
+  "postback": {
+    "delay": 5000,
+    "products": []
+  },
+  "app_session_timeout_ms": 3600000,
+  "tests": {
+    "dns_resolution": []
+  },
+  "build_id": "b_1",
+  "ts": 1763000000000,
+  "web2app_config": {
+    "url_schema": null,
+    "entitlements_max_age_ms": 86400000,
+    "restore_access_url": "https://x.superwall.app/manage"
+  },
+  "attribution_options": {
+    "apple_search_ads": {
+      "enabled": false
+    },
+    "mmp": {
+      "enabled": true
+    }
+  },
+  "products": [
+    {
+      "store_product": {
+        "store": "APP_STORE",
+        "product_identifier": "com.app.annual"
+      },
+      "entitlements": [
+        {
+          "identifier": "pro",
+          "type": "SERVICE_LEVEL"
+        }
+      ]
+    }
+  ],
+  "products_v3": [
+    {
+      "sw_composite_product_id": "com.app.annual",
+      "store_product": {
+        "store": "APP_STORE",
+        "product_identifier": "com.app.annual"
+      },
+      "entitlements": [
+        {
+          "identifier": "pro",
+          "type": "SERVICE_LEVEL"
+        }
+      ]
+    },
+    {
+      "sw_composite_product_id": "annual:base:offer",
+      "store_product": {
+        "store": "PLAY_STORE",
+        "product_identifier": "annual",
+        "base_plan_identifier": "base",
+        "offer": {
+          "type": "SPECIFIED",
+          "offer_identifier": "offer"
+        }
+      },
+      "entitlements": [
+        {
+          "identifier": "pro",
+          "type": "SERVICE_LEVEL"
+        }
+      ]
+    }
+  ],
+  "trigger_options": [
+    {
+      "event_name": "paywall_open",
+      "trigger_version": "V2",
+      "rules": [
+        {
+          "experiment_group_id": "1",
+          "experiment_id": "2",
+          "expression": null,
+          "expression_js": null,
+          "expression_cel": "user.plan == 'free'",
+          "variants": [
+            {
+              "variant_type": "HOLDOUT",
+              "variant_id": "3",
+              "percentage": 10
+            },
+            {
+              "variant_type": "TREATMENT",
+              "variant_id": "4",
+              "paywall_identifier": "main",
+              "percentage": 90
+            }
+          ],
+          "computed_properties": [
+            {
+              "type": "MINUTES_SINCE",
+              "event_name": "session_start"
+            }
+          ],
+          "referenced_properties": [
+            {
+              "path": [
+                "user",
+                "plan"
+              ]
+            }
+          ],
+          "occurrence": {
+            "key": "occ",
+            "max_count": 2,
+            "interval": {
+              "type": "MINUTES",
+              "minutes": 60
+            }
+          },
+          "preload": {
+            "behavior": "IF_TRUE"
+          }
+        }
+      ]
+    }
+  ],
+  "paywall_responses": [
+    {
+      "id": "123",
+      "build_id": "b_1",
+      "cache_key": "ck",
+      "url": "https://templates.superwallusercontent.com/p/1",
+      "url_config": {
+        "endpoints": [
+          {
+            "url": "https://a.example.com",
+            "percentage": 100,
+            "timeout_ms": 15000
+          }
+        ],
+        "max_attempts": 3
+      },
+      "name": "Main",
+      "identifier": "main",
+      "slug": "main",
+      "substitutions": [],
+      "presentation_style": "MODAL",
+      "presentation_style_v2": "DRAWER",
+      "presentation_style_v3": {
+        "type": "DRAWER",
+        "height": 70,
+        "corner_radius": 15
+      },
+      "presentation_condition": "CHECK_USER_SUBSCRIPTION",
+      "presentation_delay": 0,
+      "manifest": {
+        "use": "IF_AVAILABLE_ON_PAYWALL_OPEN",
+        "document": {
+          "url": "https://a.example.com/index.html",
+          "mime_type": "text/html"
+        },
+        "resources": [
+          {
+            "url": "https://a.example.com/a.js",
+            "mime_type": "text/javascript"
+          }
+        ]
+      },
+      "background_color_hex": "#000000",
+      "dark_background_color_hex": null,
+      "feature_gating": "GATED",
+      "reroute_back_button": "DISABLED",
+      "game_controller_support": "DISABLED",
+      "introductory_offer_eligibility": "ALWAYS_ELIGIBLE",
+      "web_checkout_destination": null,
+      "on_device_cache": "ENABLED",
+      "is_scroll_enabled": false,
+      "launch_option": "EXPLICIT",
+      "dismissal_option": "NORMAL",
+      "computed_properties": [
+        {
+          "type": "DAYS_SINCE",
+          "event_name": "app_open"
+        }
+      ],
+      "local_notifications": [
+        {
+          "type": "TRIAL_STARTED",
+          "title": "t",
+          "body": "b",
+          "delay": 86400000
+        }
+      ],
+      "products_v2": [
+        {
+          "sw_composite_product_id": "com.app.annual",
+          "reference_name": "primary",
+          "store_product": {
+            "store": "APP_STORE",
+            "product_identifier": "com.app.annual",
+            "billing_plan_type": "UP_FRONT"
+          },
+          "entitlements": [
+            {
+              "identifier": "pro",
+              "type": "SERVICE_LEVEL"
+            }
+          ]
+        },
+        {
+          "sw_composite_product_id": "annual:base:sw-auto",
+          "reference_name": "secondary",
+          "store_product": {
+            "store": "PLAY_STORE",
+            "product_identifier": "annual",
+            "base_plan_identifier": "base",
+            "offer": {
+              "type": "AUTOMATIC"
+            }
+          },
+          "entitlements": [
+            {
+              "identifier": "pro",
+              "type": "SERVICE_LEVEL"
+            }
+          ]
+        },
+        {
+          "sw_composite_product_id": "live:price_1:no-trial",
+          "reference_name": "tertiary",
+          "store_product": {
+            "store": "STRIPE",
+            "environment": "live",
+            "product_identifier": "price_1",
+            "trial_days": null
+          },
+          "entitlements": []
+        }
+      ],
+      "products": [
+        {
+          "product": "primary",
+          "productId": "com.app.annual",
+          "product_id": "com.app.annual",
+          "product_id_android": "x"
+        }
+      ],
+      "paywalljs_event": "eyJldmVudCI6InRlc3QifQ==",
+      "survey": {
+        "id": "s_1",
+        "assignment_key": "k",
+        "title": "Why not?",
+        "message": "Tell us",
+        "options": [
+          {
+            "id": "o1",
+            "title": "Too expensive"
+          }
+        ],
+        "presentation_probability": 0.5,
+        "locale": "en",
+        "include_other_option": true,
+        "include_close_option": false
+      },
+      "surveys": [
+        {
+          "id": "s_1",
+          "assignment_key": "k",
+          "title": "Why not?",
+          "message": "Tell us",
+          "options": [
+            {
+              "id": "o1",
+              "title": "Too expensive"
+            }
+          ],
+          "presentation_probability": 0.5,
+          "locale": "en",
+          "include_other_option": true,
+          "include_close_option": false,
+          "presentation_condition": "ON_MANUAL_CLOSE"
+        }
+      ]
+    }
+  ],
+  "disable_preload": {
+    "triggers": [],
+    "all": false
+  },
+  "test_mode_user_ids": [
+    {
+      "type": "userId",
+      "value": "u"
+    }
+  ],
+  "prioritized_campaign_id": "12",
+  "bundle_id_config": "com.app"
+}
+"""#
+
+/// Decodes `parityStaticConfig` changed one field at a time, to check which payloads are
+/// accepted and what a missing or unknown value falls back to.
+struct ConfigDecodingCompatibilityTests {
+  private func mutate(_ path: [Any], _ change: (Any?) -> Any?) throws -> Data {
+    let root = try JSONSerialization.jsonObject(with: Data(parityStaticConfig.utf8))
+    return try JSONSerialization.data(withJSONObject: edit(root, path: path[...], change: change))
+  }
+
+  private func edit(_ node: Any, path: ArraySlice<Any>, change: (Any?) -> Any?) -> Any {
+    guard let key = path.first else {
+      return node
+    }
+    let rest = path.dropFirst()
+    if var dict = node as? [String: Any], let key = key as? String {
+      dict[key] = rest.isEmpty ? change(dict[key]) : edit(dict[key] as Any, path: rest, change: change)
+      return dict
+    }
+    if var array = node as? [Any], let index = key as? Int {
+      if rest.isEmpty {
+        let value = change(index < array.count ? array[index] : nil)
+        if index == array.count {
+          array.append(value as Any)
+        } else if let value = value {
+          array[index] = value
+        } else {
+          array.remove(at: index)
+        }
+      } else {
+        array[index] = edit(array[index], path: rest, change: change)
+      }
+      return array
+    }
+    return node
+  }
+
+  private func decode(_ data: Data) throws -> Config {
+    return try JSONDecoder.fromSnakeCase.decode(Config.self, from: data)
+  }
+
+  private let paywall: [Any] = ["paywall_responses", 0]
+
+  @Test func baseConfigDecodes() throws {
+    let config = try decode(Data(parityStaticConfig.utf8))
+    #expect(config.triggers.count == 1)
+    #expect(config.paywalls.first?.manifest?.use == .ifAvailableOnPaywallOpen)
+  }
+
+  // config-5
+  @Test func endpointTimeoutIsReadInMilliseconds() throws {
+    let config = try decode(Data(parityStaticConfig.utf8))
+    let endpoint = try #require(config.paywalls.first?.urlConfig.endpoints.first)
+    #expect(endpoint.timeout == 15)
+
+    let roundTrip = try JSONDecoder().decode(WebViewEndpoint.self, from: JSONEncoder().encode(endpoint))
+    #expect(roundTrip.timeout == 15)
+  }
+
+  // config-6
+  @Test func aManifestThatCantBeDecodedIsIgnored() throws {
+    let unknownUse = try decode(mutate(paywall + ["manifest", "use"]) { _ in "SOMETIMES" })
+    #expect(unknownUse.paywalls.first?.manifest?.use == .never)
+
+    let noDocument = try decode(mutate(paywall + ["manifest", "document"]) { _ in nil })
+    #expect(noDocument.paywalls.count == 1)
+    #expect(noDocument.paywalls.first?.manifest == nil)
+  }
+
+  // config-7
+  @Test func productsWithAnUnknownBillingPlanAreKept() throws {
+    let billingPlan = try decode(mutate(paywall + ["products_v2", 0, "store_product", "billing_plan_type"]) { _ in "YEARLY" })
+    let product = try #require(billingPlan.paywalls.first?.products.first)
+    #expect(product.id == "com.app.annual")
+    if case .appStore(let appStoreProduct) = product.type {
+      #expect(appStoreProduct.billingPlanType == nil)
+    } else {
+      Issue.record("Expected an App Store product")
+    }
+
+    let noType = try decode(mutate(paywall + ["products_v2", 0, "entitlements", 0, "type"]) { _ in nil })
+    #expect(noType.paywalls.first?.products.first?.entitlements.first?.type == .serviceLevel)
+  }
+
+  // config-13
+  @Test func attributionAndWeb2AppFieldsAreOptional() throws {
+    let mmp = try decode(mutate(["attribution_options", "mmp"]) { _ in [String: Any]() })
+    #expect(mmp.attribution?.mmp?.enabled == false)
+
+    let asa = try decode(mutate(["attribution_options", "apple_search_ads"]) { _ in [String: Any]() })
+    #expect(asa.attribution?.appleSearchAds?.enabled == false)
+
+    let web2app = try decode(mutate(["web2app_config"]) { _ in [String: Any]() })
+    #expect(web2app.web2appConfig == nil)
+  }
+
+  @Test func disablePreloadTriggersAreReadAsStringsOrEventNameObjects() throws {
+    let config = try decode(mutate(["disable_preload"]) { _ in
+      ["all": false, "triggers": [["event_name": "app_open"], "campaign_trigger", 3]] as [String: Any]
+    })
+    #expect(config.preloadingDisabled.triggers == ["app_open", "campaign_trigger"])
+
+    let roundTrip = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(config))
+    #expect(roundTrip.preloadingDisabled.triggers == ["app_open", "campaign_trigger"])
+  }
+
+  @Test func productsWithoutEntitlementsAreDropped() throws {
+    // Kept with no entitlements, the product could be bought without unlocking anything.
+    let base = try decode(Data(parityStaticConfig.utf8))
+    #expect(base.paywalls.first?.products.contains { $0.id == "com.app.annual" } == true)
+    #expect(base.products.contains { $0.id == "com.app.annual" })
+
+    let paywallProduct = try decode(mutate(paywall + ["products_v2", 0, "entitlements"]) { _ in nil })
+    let paywallProducts = try #require(paywallProduct.paywalls.first?.products)
+    #expect(!paywallProducts.contains { $0.id == "com.app.annual" })
+    #expect(paywallProducts.count == (base.paywalls.first?.products.count ?? 0) - 1)
+
+    let configProduct = try decode(mutate(["products_v3", 0, "entitlements"]) { _ in nil })
+    #expect(!configProduct.products.contains { $0.id == "com.app.annual" })
+    #expect(configProduct.products.count == base.products.count - 1)
+  }
+
+  @Test func anUnknownPreloadBehaviorKeepsTheTriggerWithoutPreloading() throws {
+    let rule: [Any] = ["trigger_options", 0, "rules", 0]
+    let unknown = try decode(mutate(rule + ["preload", "behavior"]) { _ in "SOMETIMES" })
+    let audience = try #require(unknown.triggers.first?.audiences.first)
+    #expect(audience.preload.behavior == .never)
+
+    let lowercase = try decode(mutate(rule + ["preload", "behavior"]) { _ in "always" })
+    #expect(lowercase.triggers.first?.audiences.first?.preload.behavior == .always)
+
+    let unknownWithReevaluation = try decode(mutate(rule + ["preload"]) { _ in
+      ["behavior": "SOMETIMES", "requires_re_evaluation": true]
+    })
+    #expect(unknownWithReevaluation.triggers.first?.audiences.first?.preload.behavior == .never)
+  }
+
+  @Test func aTriggerThatCantBeDecodedIsDropped() throws {
+    let config = try decode(mutate(["trigger_options", 1]) { _ in
+      ["event_name": "v1_trigger", "trigger_version": "V1"]
+    })
+    #expect(config.triggers.map(\.placementName) == ["paywall_open"])
   }
 }

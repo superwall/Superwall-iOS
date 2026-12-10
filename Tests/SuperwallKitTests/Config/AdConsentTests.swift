@@ -634,7 +634,8 @@ struct AdConsentTests {
       },
       // Not `.default`, so app-wide lifecycle notifications posted by other suites
       // can't start handlers that outlive this test.
-      notificationCenter: NotificationCenter()
+      notificationCenter: NotificationCenter(),
+      trackSDKEnvironment: {}
     )
     let initial = await dependencyContainer.makeSessionDeviceAttributes()
     await superwall.track(InternalSuperwallEvent.DeviceAttributes(deviceAttributes: initial))

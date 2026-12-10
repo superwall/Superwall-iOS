@@ -74,7 +74,8 @@ struct PaywallMessageHandlerTests {
     func makeJsonVariables(
       products: [ProductVariable]?,
       computedPropertyRequests: [ComputedPropertyRequest],
-      placement: PlacementData?
+      placement: PlacementData?,
+      interfaceStyle: String?
     ) async -> JSON {
       while isHeld {
         try? await Task.sleep(nanoseconds: 10_000_000)
@@ -82,7 +83,8 @@ struct PaywallMessageHandlerTests {
       return await base.makeJsonVariables(
         products: products,
         computedPropertyRequests: computedPropertyRequests,
-        placement: placement
+        placement: placement,
+        interfaceStyle: interfaceStyle
       )
     }
   }
@@ -318,6 +320,171 @@ struct PaywallMessageHandlerTests {
       }
       try? await Task.sleep(nanoseconds: 20_000_000)
     }
+  }
+
+  /// The `device.interfaceStyle` of every set of templates sent to the page.
+  private func templatedInterfaceStyles(in webView: FakeWebView) -> [String] {
+    return passedEvents(in: webView).compactMap { event in
+      guard
+        event["event_name"] as? String == "template_variables",
+        let variables = event["variables"] as? [String: Any],
+        let device = variables["device"] as? [String: Any]
+      else {
+        return nil
+      }
+      return device["interfaceStyle"] as? String
+    }
+  }
+
+  private func templatedInterfaceStyles(
+    in webView: FakeWebView,
+    reaching expected: Int,
+    keeping delegate: PaywallMessageHandlerDelegateMock
+  ) async -> [String] {
+    for _ in 0..<250 {
+      if templatedInterfaceStyles(in: webView).count >= expected {
+        break
+      }
+      try? await Task.sleep(nanoseconds: 20_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    withExtendedLifetime(delegate) {}
+    return templatedInterfaceStyles(in: webView)
+  }
+
+  /// The page is told the paywall's own style, so it matches the native views
+  /// around it, and the device's when the paywall has none to give.
+  @Test
+  func templatesCarryThePaywallsInterfaceStyle() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+
+    delegate.templateInterfaceStyle = "PaywallStyle"
+    messageHandler.handle(.templateParamsAndUserAttributes)
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 1, keeping: delegate) == ["PaywallStyle"]
+    )
+
+    delegate.templateInterfaceStyle = nil
+    messageHandler.handle(.templateParamsAndUserAttributes)
+    let styles = await templatedInterfaceStyles(in: webView, reaching: 2, keeping: delegate)
+    #expect(styles.count == 2)
+    #expect(styles.last != "PaywallStyle")
+  }
+
+  /// A paywall whose style changes before it opens sends its page new
+  /// templates, so the page opens in the style of the background and status
+  /// bar. Only when the style really changed.
+  @Test
+  func aStyleChangeSendsAReadyPageNewTemplates() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+    delegate.templateInterfaceStyle = "Light"
+
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    await waitForSetup(of: webView)
+    #expect(templatedInterfaceStyles(in: webView) == ["Light"])
+
+    messageHandler.interfaceStyleDidChange()
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    #expect(templatedInterfaceStyles(in: webView) == ["Light"])
+
+    delegate.templateInterfaceStyle = "Dark"
+    messageHandler.interfaceStyleDidChange()
+    messageHandler.interfaceStyleDidChange()
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 3, keeping: delegate) == ["Light", "Dark"]
+    )
+  }
+
+  /// An open page takes new templates as the paywall opening again: it goes
+  /// back to its first screen and stops reporting page views. So it isn't
+  /// sent any until the paywall has closed.
+  @Test
+  func aStyleChangeIsNotSentToAnOpenPage() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+    delegate.templateInterfaceStyle = "Light"
+
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    await waitForSetup(of: webView)
+    messageHandler.handle(.paywallOpen)
+    #expect(await paywallOpenCount(in: webView, reaching: 1, keeping: delegate) == 1)
+
+    delegate.templateInterfaceStyle = "Dark"
+    messageHandler.interfaceStyleDidChange()
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    #expect(templatedInterfaceStyles(in: webView) == ["Light"])
+
+    messageHandler.handle(.paywallClose)
+    messageHandler.interfaceStyleDidChange()
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 2, keeping: delegate) == ["Light", "Dark"]
+    )
+  }
+
+  /// A page that loads while the paywall is on screen hasn't been told it's
+  /// open yet, so a style that changed while it loaded is sent first.
+  @Test
+  func aStyleChangeWhileAnOnScreenPageLoadsIsSentBeforeItOpens() async {
+    let dependencyContainer = DependencyContainer()
+    let variablesFactory = HeldVariablesFactory(base: dependencyContainer)
+    let (messageHandler, webView, delegate) = makeHandler(variablesFactory: variablesFactory)
+    delegate.templateInterfaceStyle = "Light"
+
+    variablesFactory.isHeld = true
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.paywallOpen)
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    delegate.templateInterfaceStyle = "Dark"
+    variablesFactory.isHeld = false
+
+    #expect(await paywallOpenCount(in: webView, reaching: 1, keeping: delegate) == 1)
+    #expect(templatedInterfaceStyles(in: webView) == ["Light", "Dark"])
+    let names = passedEvents(in: webView).compactMap { $0["event_name"] as? String }
+    let lastTemplates = names.lastIndex(of: "template_variables")
+    let paywallOpen = names.firstIndex(of: "paywall_open")
+    #expect(lastTemplates != nil && paywallOpen != nil)
+    if let lastTemplates, let paywallOpen {
+      #expect(lastTemplates < paywallOpen)
+    }
+  }
+
+  /// A page that hasn't loaded has nothing to restyle. It gets the style with
+  /// its first templates.
+  @Test
+  func aStyleChangeIsNotSentToAPageThatHasNotLoaded() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+    delegate.templateInterfaceStyle = "Dark"
+
+    messageHandler.interfaceStyleDidChange()
+
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    withExtendedLifetime(delegate) {}
+    #expect(webView.evaluatedScripts.isEmpty)
+  }
+
+  /// The style can change while a page's first templates are being built
+  /// with the old one. The page is sent new ones as soon as it's ready.
+  @Test
+  func aStyleChangeWhileThePageLoadsIsSentOnceItIsReady() async {
+    let dependencyContainer = DependencyContainer()
+    let variablesFactory = HeldVariablesFactory(base: dependencyContainer)
+    let (messageHandler, webView, delegate) = makeHandler(variablesFactory: variablesFactory)
+    delegate.templateInterfaceStyle = "Light"
+
+    variablesFactory.isHeld = true
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    delegate.templateInterfaceStyle = "Dark"
+    messageHandler.interfaceStyleDidChange()
+    #expect(templatedInterfaceStyles(in: webView).isEmpty)
+
+    variablesFactory.isHeld = false
+    #expect(
+      await templatedInterfaceStyles(in: webView, reaching: 2, keeping: delegate) == ["Light", "Dark"]
+    )
   }
 
   @Test
@@ -559,6 +726,16 @@ struct PaywallMessageHandlerTests {
     messageHandler.handle(.onReady(paywallJsVersion: "2"))
 
     #expect(await paywallOpenCount(in: webView, reaching: 1, keeping: delegate) == 1)
+  }
+
+  @Test
+  func aReplacingPageTellsTheWebViewDelegateThePageRestarted() {
+    let (_, webView, delegate) = makeHandler()
+    webView.delegate = delegate
+
+    webView.webView(webView, didCommit: nil)
+
+    #expect(delegate.pageRestartCount == 1)
   }
 
   @Test
@@ -1498,6 +1675,32 @@ struct PaywallMessageHandlerTests {
   }
 
   @Test
+  func handleStripeCheckoutStart_forwardsToDelegate() {
+    let dependencyContainer = DependencyContainer()
+    let messageHandler = PaywallMessageHandler(
+      receiptManager: dependencyContainer.receiptManager,
+      factory: dependencyContainer,
+      permissionHandler: FakePermissionHandler(),
+      customCallbackRegistry: dependencyContainer.customCallbackRegistry
+    )
+    let webView = FakeWebView(
+      isiOSAppOnMac: false,
+      messageHandler: messageHandler,
+      isOnDeviceCacheEnabled: true,
+      factory: dependencyContainer
+    )
+    let delegate = PaywallMessageHandlerDelegateMock(
+      paywallInfo: .stub(),
+      webView: webView
+    )
+    messageHandler.delegate = delegate
+
+    messageHandler.handle(.stripeCheckoutStart(checkoutContextId: "ctx_123", productId: "prod_123"))
+
+    #expect(delegate.startedCheckouts == ["ctx_123"])
+  }
+
+  @Test
   func handleStripeCheckoutSubmit_forwardsToDelegate() {
     let dependencyContainer = DependencyContainer()
     let messageHandler = PaywallMessageHandler(
@@ -1522,5 +1725,120 @@ struct PaywallMessageHandlerTests {
 
     #expect(delegate.stripeCheckoutSubmit?.checkoutContextId == "ctx_123")
     #expect(delegate.stripeCheckoutSubmit?.productId == "prod_123")
+  }
+
+  // MARK: - Lenient decoding
+
+  private func decode(_ body: String) throws -> [PaywallMessage] {
+    let wrapped = try JSONDecoder.fromSnakeCase.decode(
+      WrappedPaywallMessages.self,
+      from: Data(body.utf8)
+    )
+    return wrapped.payload.messages
+  }
+
+  @Test
+  func decodeBatch_skipsMessagesThatCantBeDecoded() throws {
+    let messages = try decode("""
+      {"version":1,"payload":{"events":[
+        {"event_name":"restore"},
+        {"event_name":"unknown_x"},
+        "junk",
+        {"event_name":"open_url"},
+        {"event_name":"close"}
+      ]}}
+      """)
+
+    #expect(messages == [.restore, .close])
+  }
+
+  @Test
+  func decodeBatch_withoutVersion_isVersionOne() throws {
+    let wrapped = try JSONDecoder.fromSnakeCase.decode(
+      WrappedPaywallMessages.self,
+      from: Data(#"{"payload":{"events":[{"event_name":"close"}]}}"#.utf8)
+    )
+
+    #expect(wrapped.version == 1)
+    #expect(wrapped.payload.messages == [.close])
+  }
+
+  @Test
+  func decodePurchase_withOnlyTheReferenceName() throws {
+    let messages = try decode("""
+      {"version":1,"payload":{"events":[
+        {"event_name":"purchase","product":"primary","should_dismiss":false},
+        {"event_name":"purchase","should_dismiss":true}
+      ]}}
+      """)
+
+    #expect(messages == [.purchase(productId: nil, shouldDismiss: false, product: "primary")])
+  }
+
+  @Test
+  func decodePurchase_withAnEmptyProductId_usesTheReferenceName() throws {
+    let messages = try decode("""
+      {"version":1,"payload":{"events":[
+        {"event_name":"purchase","product_identifier":"","product":"primary"},
+        {"event_name":"purchase","product_identifier":"  ","product":"secondary"}
+      ]}}
+      """)
+
+    #expect(messages == [
+      .purchase(productId: nil, shouldDismiss: true, product: "primary"),
+      .purchase(productId: nil, shouldDismiss: true, product: "secondary")
+    ])
+  }
+
+  @Test
+  func purchase_withoutProductId_resolvesItFromTheReferenceName() {
+    let (messageHandler, _, delegate) = makeHandler()
+    delegate.paywall.products = [
+      Product(
+        name: "primary",
+        type: .appStore(AppStoreProduct(id: "com.app.annual")),
+        id: "com.app.annual",
+        entitlements: []
+      )
+    ]
+
+    messageHandler.handle(.purchase(productId: nil, shouldDismiss: true, product: "secondary"))
+    #expect(delegate.eventDidOccur == nil)
+
+    messageHandler.handle(.purchase(productId: nil, shouldDismiss: true, product: "primary"))
+    #expect(delegate.eventDidOccur == .initiatePurchase(
+      productId: "com.app.annual",
+      shouldDismiss: true
+    ))
+  }
+
+  @Test
+  func decodeRequestPermission_unknownTypeIsKept() throws {
+    let messages = try decode("""
+      {"version":1,"payload":{"events":[
+        {"event_name":"request_permission","permission_type":"teleportation","request_id":"r1"},
+        {"event_name":"request_permission","permission_type":"read_video","request_id":"r2"}
+      ]}}
+      """)
+
+    #expect(messages == [
+      .requestUnsupportedPermission(permissionType: "teleportation", requestId: "r1"),
+      .requestPermission(permissionType: .readVideo, requestId: "r2")
+    ])
+  }
+
+  @Test
+  func requestUnsupportedPermission_repliesUnsupported() async {
+    let (messageHandler, webView, delegate) = makeHandler()
+
+    messageHandler.handle(
+      .requestUnsupportedPermission(permissionType: "teleportation", requestId: "r1")
+    )
+
+    let result = await waitForEvent(named: "permission_result", in: webView)
+    #expect(result?["permission_type"] as? String == "teleportation")
+    #expect(result?["request_id"] as? String == "r1")
+    #expect(result?["status"] as? String == "unsupported")
+    withExtendedLifetime(delegate) {}
   }
 }

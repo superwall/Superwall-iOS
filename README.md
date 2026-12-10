@@ -15,9 +15,6 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-555555?labelColor=212223" alt="MIT license" />
   </a>
-  <a href="https://www.emergetools.com/app/example/ios/SuperwallKit/release?utm_campaign=badge-data">
-    <img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fwww.emergetools.com%2Fapi%2Fv2%2Fpublic_new_build%3FexampleId%3DSuperwallKit%26platform%3Dios%26badgeOption%3Dmax_install_size_only%26buildType%3Drelease&query=$.badgeMetadata&label=SuperwallKit&logo=apple" alt="SDK size" />
-  </a>
 </p>
 
 <p align="center">
@@ -66,23 +63,6 @@ In Xcode, choose **File ▸ Add Package Dependencies…** and add this URL, usin
 ```text
 https://github.com/superwall/Superwall-iOS
 ```
-
-<details>
-<summary>Install with CocoaPods</summary>
-
-Add this to your Podfile:
-
-```ruby
-pod 'SuperwallKit', '< 5.0.0'
-```
-
-Then run:
-
-```bash
-pod install --repo-update
-```
-
-</details>
 
 ### 2. Configure the SDK
 

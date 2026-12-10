@@ -21,12 +21,17 @@ protocol PaywallMessageHandlerDelegate: AnyObject {
   var webView: SWWebView { get }
   var loadingState: PaywallLoadingState { get }
   var isActive: Bool { get }
+  /// The paywall's own light or dark style, which its page is told in place of
+  /// the device's so the two match. `nil` to leave the device's.
+  var templateInterfaceStyle: String? { get }
 
   func eventDidOccur(_ paywallWebEvent: PaywallWebEvent)
   func openDeepLink(_ url: URL, shouldDismiss: Bool)
   func presentSafariInApp(_ url: URL)
   func presentSafariExternal(_ url: URL, drawsWaitingScreen: Bool, isTeleport: Bool)
   func startTeleportWatch(_ watch: TeleportReturnCover.Watch)
+  func teleportDidOpen(_ teleport: PendingTeleportState)
+  func handleStripeCheckoutStart(checkoutContextId: String)
   func endTeleportWatch()
   func requestReview(type: ReviewType)
   func openPaymentSheet(_ url: URL)
@@ -49,6 +54,10 @@ protocol PaywallMessageHandlerDelegate: AnyObject {
 @MainActor
 final class PaywallMessageHandler: WebEventDelegate {
   weak var delegate: PaywallMessageHandlerDelegate?
+  /// The last `stripe_checkout_start`, until the page opens that checkout, says how it went or
+  /// is replaced. A teleport sends one with its id just before it opens the checkout, so a page
+  /// that doesn't name the teleport on `open_url_external` still says which one it opened.
+  private var lastCheckoutStart: (checkoutContextId: String, productId: String)?
   private unowned let receiptManager: ReceiptManager
   private let factory: VariablesFactory
   private let permissionHandler: PermissionHandling
@@ -70,6 +79,9 @@ final class PaywallMessageHandler: WebEventDelegate {
   /// before, so a template refresh that's slow to build can't arrive after
   /// `paywall_open` and make the page forget it's open.
   private var lastOrderedMessage: Task<Void, Never>?
+  /// The paywall's style the page's last templates were built with, so the
+  /// page is only sent them again when it has changed.
+  private var templatedInterfaceStyle: String?
 
   /// Tracks an event. Replaced in tests to observe what's tracked.
   var trackEvent: (Trackable) async -> Void = { event in
@@ -212,7 +224,11 @@ final class PaywallMessageHandler: WebEventDelegate {
       }
     case .openUrl(let url):
       openUrl(url)
-    case let .openUrlInSafari(url, drawsWaitingScreen, isTeleport):
+    case let .openUrlInSafari(url, drawsWaitingScreen, isTeleport, teleport):
+      if isTeleport {
+        recordTeleportOpen(teleport)
+      }
+      lastCheckoutStart = nil
       openUrlInSafari(
         url,
         drawsWaitingScreen: drawsWaitingScreen,
@@ -223,6 +239,7 @@ final class PaywallMessageHandler: WebEventDelegate {
     case .teleportWatchEnd:
       delegate?.endTeleportWatch()
     case .openPaymentSheet(let url):
+      lastCheckoutStart = nil
       openPaymentSheet(url)
     case .openDeepLink(let url):
       openDeepLink(url)
@@ -240,12 +257,15 @@ final class PaywallMessageHandler: WebEventDelegate {
       // No-op: This is only here for backwards compatibility so that we don't log
       // and error when decoding the message.
       break
-    case let .stripeCheckoutStart(_, productId):
+    case let .stripeCheckoutStart(checkoutContextId, productId):
+      lastCheckoutStart = (checkoutContextId, productId)
+      delegate?.handleStripeCheckoutStart(checkoutContextId: checkoutContextId)
       trackStripeCheckoutEvent(
         state: .start,
         productId: productId
       )
     case let .stripeCheckoutComplete(checkoutContextId, productId, shouldDismiss):
+      lastCheckoutStart = nil
       trackStripeCheckoutEvent(
         state: .complete,
         productId: productId
@@ -265,12 +285,14 @@ final class PaywallMessageHandler: WebEventDelegate {
         productId: productId
       )
     case let .stripeCheckoutFail(_, productId):
+      lastCheckoutStart = nil
       trackStripeCheckoutEvent(
         state: .fail,
         productId: productId
       )
-    // No-op: don't clear checkout context on failure
+    // The pending checkout is kept on failure.
     case let .stripeCheckoutAbandon(checkoutContextId, productId):
+      lastCheckoutStart = nil
       delegate?.handleStripeCheckoutAbandon(
         checkoutContextId: checkoutContextId,
         productId: productId
@@ -308,6 +330,20 @@ final class PaywallMessageHandler: WebEventDelegate {
         requestId: requestId,
         paywall: paywall
       )
+    case let .requestUnsupportedPermission(permissionType, requestId):
+      // Answer right away, so the page runs what it does when it's not granted
+      // instead of waiting forever.
+      Task {
+        await pass(
+          placement: "permission_result",
+          from: paywall,
+          payload: [
+            "permission_type": permissionType,
+            "request_id": requestId,
+            "status": PermissionStatus.unsupported.rawValue
+          ]
+        )
+      }
     case let .requestCallback(requestId, name, behavior, variables):
       handleRequestCallback(
         requestId: requestId,
@@ -339,7 +375,50 @@ final class PaywallMessageHandler: WebEventDelegate {
   func documentWillLoad() {
     isDocumentReady = false
     documentId += 1
+    lastCheckoutStart = nil
     delegate?.endTeleportWatch()
+  }
+
+  /// The paywall's light or dark style may have changed. Sends a page that
+  /// has its templates new ones if it has, so the page has the style of the
+  /// native views around it when the paywall opens. A page still waiting on
+  /// its first templates is checked once it has them.
+  ///
+  /// A page that's open takes new templates as the paywall opening again and
+  /// goes back to its first screen, so it keeps its style until it's next
+  /// shown.
+  func interfaceStyleDidChange() {
+    if isPaywallOpen {
+      return
+    }
+    refreshTemplatesIfInterfaceStyleChanged()
+  }
+
+  /// Sends a ready page new templates when the paywall's style differs from
+  /// the one its last templates were built with.
+  private func refreshTemplatesIfInterfaceStyleChanged() {
+    guard let paywall = delegate?.paywall else {
+      return
+    }
+    if !isDocumentReady {
+      return
+    }
+    let interfaceStyle = delegate?.templateInterfaceStyle
+    if interfaceStyle == templatedInterfaceStyle {
+      return
+    }
+    templatedInterfaceStyle = interfaceStyle
+    sendInOrder {
+      await self.passTemplatesToWebView(from: paywall)
+    }
+  }
+
+  /// The paywall's style for templates that are about to be built, kept to
+  /// tell when it changes afterwards.
+  private func interfaceStyleForTemplates() -> String? {
+    let interfaceStyle = delegate?.templateInterfaceStyle
+    templatedInterfaceStyle = interfaceStyle
+    return interfaceStyle
   }
 
   /// Runs `send` after every message sent in order before it has gone.
@@ -404,6 +483,7 @@ final class PaywallMessageHandler: WebEventDelegate {
     let base64Templates = await TemplateLogic.getBase64EncodedTemplates(
       from: paywall,
       placement: eventData,
+      interfaceStyle: await interfaceStyleForTemplates(),
       receiptManager: receiptManager,
       factory: factory
     )
@@ -503,6 +583,7 @@ final class PaywallMessageHandler: WebEventDelegate {
     let templates = await TemplateLogic.getBase64EncodedTemplates(
       from: paywall,
       placement: placementData,
+      interfaceStyle: await interfaceStyleForTemplates(),
       receiptManager: receiptManager,
       factory: factory
     )
@@ -567,6 +648,7 @@ final class PaywallMessageHandler: WebEventDelegate {
         return
       }
       isDocumentReady = true
+      refreshTemplatesIfInterfaceStyleChanged()
       if isPaywallOpen {
         sendPaywallOpen(from: paywall, documentId: documentId)
       }
@@ -585,6 +667,19 @@ final class PaywallMessageHandler: WebEventDelegate {
       delegate?.eventDidOccur(.openedURL(url: url))
       delegate?.presentSafariInApp(url)
     #endif
+  }
+
+  private func recordTeleportOpen(_ opening: TeleportOpening?) {
+    guard let teleportId = opening?.teleportId ?? lastCheckoutStart?.checkoutContextId else {
+      return
+    }
+    delegate?.teleportDidOpen(
+      PendingTeleportState(
+        teleportId: teleportId,
+        productId: opening?.productId ?? lastCheckoutStart?.productId ?? "",
+        shouldDismiss: opening?.shouldDismiss
+      )
+    )
   }
 
   private func openUrlInSafari(
@@ -639,10 +734,22 @@ final class PaywallMessageHandler: WebEventDelegate {
   }
 
   private func purchaseProduct(
-    withId id: String,
+    withId id: String?,
     referenceName: String?,
     shouldDismiss: Bool
   ) {
+    // A page with no product loaded for the slot names it only by its
+    // reference name.
+    let resolvedId = id ?? delegate?.paywall.products.first { $0.name == referenceName }?.id
+    guard let id = resolvedId else {
+      Logger.debug(
+        logLevel: .error,
+        scope: .paywallViewController,
+        message: "Purchase requested for product \"\(referenceName ?? "")\", "
+          + "but the paywall has no product with that name."
+      )
+      return
+    }
     detectHiddenPaywallEvent("purchase")
     hapticFeedback()
     let cacheKey = delegate?.paywall.cacheKey(forProductId: id, referenceName: referenceName) ?? id

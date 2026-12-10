@@ -431,12 +431,16 @@ extension DependencyContainer: VariablesFactory {
   func makeJsonVariables(
     products: [ProductVariable]?,
     computedPropertyRequests: [ComputedPropertyRequest],
-    placement: PlacementData?
+    placement: PlacementData?,
+    interfaceStyle: String?
   ) async -> JSON {
-    let templateDeviceDict = await deviceHelper.getDeviceAttributes(
+    var templateDeviceDict = await deviceHelper.getDeviceAttributes(
       since: placement,
       computedPropertyRequests: computedPropertyRequests
     )
+    if let interfaceStyle = interfaceStyle {
+      templateDeviceDict["interfaceStyle"] = interfaceStyle
+    }
 
     return Variables(
       products: products,
@@ -798,8 +802,8 @@ extension DependencyContainer: RestoreAccessFactory {
 
 // MARK: - ConfigStateFactory
 extension DependencyContainer: ConfigStateFactory {
-  func makeConfigState() -> CurrentValueSubject<ConfigState, any Error> {
-    return configManager.configState
+  func waitForConfig() async throws -> Config {
+    return try await configManager.configOrThrow()
   }
 
   func currentConfig() -> Config? {

@@ -65,7 +65,7 @@ All pull requests are set to merge into `develop`, with the exception of a hotfi
 
 Name your branch `feature/<feature name>` for consistency.
 
-When we're ready to cut a new release, we update the `sdkVersion` in [Constants.swift](/Sources/Superwall/Misc/Constants.swift) and merge `develop` into `master`. This runs some GitHub actions to tag the release, build the docs, and push to cocoapods.
+When we're ready to cut a new release, we update the `sdkVersion` in [Constants.swift](/Sources/SuperwallKit/Misc/Constants.swift) and merge `develop` into `master`. This runs some GitHub actions to tag the release and build the docs.
 
 ## Testing
 

@@ -72,7 +72,7 @@ body:
       label: Installation method
       options:
         - Swift Package Manager
-        - CocoaPods
+        - CocoaPods (4.18.3 or earlier)
         - Other
     validations:
       required: true

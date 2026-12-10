@@ -45,7 +45,9 @@ let package = Package(
     ),
     .testTarget(
       name: "SuperwallKitTests",
-      dependencies: ["SuperwallKit"]
+      dependencies: ["SuperwallKit"],
+      // Shared user id test vectors, read from the source tree.
+      exclude: ["Identity/Resources"]
     )
   ],
   swiftLanguageModes: [.v5]

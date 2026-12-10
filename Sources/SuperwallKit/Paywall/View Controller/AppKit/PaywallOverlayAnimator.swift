@@ -83,6 +83,9 @@ final class PaywallOverlayWindow: PaywallHostWindow {
     isOpaque = false
     backgroundColor = .clear
     hasShadow = false
+    // A child window doesn't take an appearance the app sets on its window by
+    // itself.
+    appearanceSource = parentWindow
     parentWindow.addChildWindow(self, ordered: .above)
 
     let center = NotificationCenter.default
