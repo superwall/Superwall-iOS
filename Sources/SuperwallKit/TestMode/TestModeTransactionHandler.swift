@@ -56,9 +56,29 @@ final class TestModeTransactionHandler {
       }
     }
 
+    return await finishPurchase(
+      result,
+      of: product,
+      entitlementIds: entitlementIds,
+      showFreeTrial: showFreeTrial
+    )
+  }
+
+  /// Applies what the tester chose in the purchase drawer.
+  @MainActor
+  func finishPurchase(
+    _ result: TestModePurchaseResult,
+    of product: StoreProduct,
+    entitlementIds: [String],
+    showFreeTrial: Bool
+  ) async -> PurchaseResult {
     switch result {
     case .purchased:
-      testModeManager.dispatch(.purchased(entitlementIds: Set(entitlementIds)))
+      let change = testModeManager.dispatch(.purchased(entitlementIds: Set(entitlementIds)))
+      // Test mode turned off while the drawer was open, so nothing was bought.
+      if !change.before.isActive {
+        return .cancelled
+      }
       await testModeManager.finishPublishing()
 
       // Track free trial start if free trial is shown (respecting override)
@@ -108,9 +128,19 @@ final class TestModeTransactionHandler {
       }
     }
 
+    return await finishRestore(result)
+  }
+
+  /// Applies what the tester chose in the restore drawer.
+  @MainActor
+  func finishRestore(_ result: TestModeRestoreResult) async -> RestorationResult {
     switch result {
     case .restored(let entitlements):
-      testModeManager.dispatch(.restored(entitlements))
+      let change = testModeManager.dispatch(.restored(entitlements))
+      // Test mode turned off while the drawer was open, so nothing was restored.
+      if !change.before.isActive {
+        return .failed(nil)
+      }
       await testModeManager.finishPublishing()
 
       // Only count as restored if there are active entitlements
