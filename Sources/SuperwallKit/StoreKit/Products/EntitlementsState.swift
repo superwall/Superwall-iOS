@@ -47,10 +47,12 @@ struct EntitlementsState: Equatable {
     Set(entitlementsByProductId.values.joined())
   }
 
-  /// The entitlements of the published status.
+  /// The active entitlements of the published status. An active status can
+  /// hold entitlements that aren't active, such as web ones decoded with
+  /// `isActive` false, and they don't belong here.
   var active: Set<Entitlement> {
     if case .active(let entitlements) = status {
-      return entitlements
+      return entitlements.filter { $0.isActive }
     }
     return []
   }

@@ -224,7 +224,7 @@ public final class Entitlement: NSObject, Codable, Sendable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     self.id = try container.decode(String.self, forKey: .id)
-    self.type = try container.decode(EntitlementType.self, forKey: .type)
+    self.type = try container.decodeIfPresent(EntitlementType.self, forKey: .type) ?? .serviceLevel
     self.isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive) ?? false
     self.productIds = try container.decodeIfPresent(Set<String>.self, forKey: .productIds) ?? []
     self.latestProductId = try container.decodeIfPresent(String.self, forKey: .latestProductId)

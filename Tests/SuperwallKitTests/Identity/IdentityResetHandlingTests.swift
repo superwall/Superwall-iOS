@@ -53,14 +53,15 @@ struct IdentityResetHandlingTests {
   @Test("Kept attributes are cleaned as setUserAttributes cleans them")
   func keptAttributesAreSanitized() {
     let kept = Superwall.attributesKeptAcrossReset(
-      adServicesAttribution: ["$reserved": "x", "date": Date()],
+      adServicesAttribution: ["$reserved": "x", "date": Date(timeIntervalSince1970: 0), "nan": Double.nan],
       acquisitionAttributes: ["email": "not-an-email"],
       integrationAttributes: ["valid": "y"],
       firstDeepLinkAttributes: [:]
     )
 
     #expect(kept.keys.contains("$reserved") == false)
-    #expect(kept.keys.contains("date") == false)
+    #expect(kept["date"] as? String == "1970-01-01T00:00:00.000Z")
+    #expect(kept.keys.contains("nan") == false)
     #expect(kept["valid"] as? String == "y")
     // An invalid email is sent as null, as setUserAttributes sends it.
     #expect(kept.keys.contains("email"))

@@ -19,6 +19,10 @@ final class NetworkMock: Network {
   /// When set, `getConfig` returns what this returns instead of
   /// `configReturnValue`, so a test can hold a request open.
   var getConfigHandler: (() async throws -> Config)?
+  /// What `isWaitingForForeground` returns.
+  var isWaitingForForegroundValue = false
+  /// The `maxRetry` of each `getConfig` call, in order.
+  var getConfigMaxRetries: [Int?] = []
   var getWebEntitlementsResponse: RedeemResponse?
   var getEntitlementsResponse: EntitlementsResponse?
   /// Returned in order, one per call, before falling back to `getEntitlementsResponse`.
@@ -36,6 +40,10 @@ final class NetworkMock: Network {
   var redeemDelay: TimeInterval = 0
   var redeemCallCount = 0
   var pollRedemptionResultCallCount = 0
+  var teleportStatusResponses: [Result<TeleportStatusResponse, Error>] = []
+  var teleportStatusRequests: [String] = []
+  var checkoutStatusResponses: [Result<CheckoutStatusResponse, Error>] = []
+  var checkoutStatusRequests: [String] = []
   var onRedeemEntitlements: (() -> Void)?
   var onPollRedemptionResult: (() -> Void)?
   var getEnrichmentCallCount = 0
@@ -44,12 +52,36 @@ final class NetworkMock: Network {
   var enrichmentResponse = Enrichment(user: JSON([:]), device: JSON(["demandScore": 42]))
   var enrichmentError: Error?
 
+  /// When set, `getPaywall` returns this instead of making a request.
+  var getPaywallResult: Result<Paywall, Error>?
+  var getPaywallCallCount = 0
+
+  override func getPaywall(
+    withId identifier: String? = nil,
+    fromPlacement placement: PlacementData? = nil,
+    retryCount: Int
+  ) async throws -> Paywall {
+    getPaywallCallCount += 1
+    guard let getPaywallResult = getPaywallResult else {
+      return try await super.getPaywall(
+        withId: identifier,
+        fromPlacement: placement,
+        retryCount: retryCount
+      )
+    }
+    return try getPaywallResult.get()
+  }
+
   override func sendEvents(events: EventsRequest) async {
     sentEvents.append(events)
   }
 
   override func sendSessionEvents(_ session: SessionEventsRequest) async {
     sentSessionEvents = session
+  }
+
+  override var isWaitingForForeground: Bool {
+    isWaitingForForegroundValue
   }
 
   @MainActor
@@ -60,6 +92,7 @@ final class NetworkMock: Network {
     timeout: Seconds? = nil
   ) async throws -> Config {
     getConfigCalled = true
+    getConfigMaxRetries.append(maxRetry)
     if let getConfigHandler = getConfigHandler {
       return try await getConfigHandler()
     }
@@ -123,6 +156,29 @@ final class NetworkMock: Network {
       throw redeemError
     }
     throw NetworkError.unknown
+  }
+
+  /// Runs while a teleport status request is in flight, before it answers.
+  var whileTeleportStatusRequested: (() async -> Void)?
+
+  override func getTeleportStatus(teleportId: String) async throws -> TeleportStatusResponse {
+    teleportStatusRequests.append(teleportId)
+    if let whileTeleportStatusRequested {
+      self.whileTeleportStatusRequested = nil
+      await whileTeleportStatusRequested()
+    }
+    guard !teleportStatusResponses.isEmpty else {
+      throw NetworkError.unknown
+    }
+    return try teleportStatusResponses.removeFirst().get()
+  }
+
+  override func getCheckoutStatus(checkoutId: String) async throws -> CheckoutStatusResponse {
+    checkoutStatusRequests.append(checkoutId)
+    guard !checkoutStatusResponses.isEmpty else {
+      throw NetworkError.unknown
+    }
+    return try checkoutStatusResponses.removeFirst().get()
   }
 
   override func pollRedemptionResult(request: PollRedemptionResultRequest) async throws -> RedeemResponse {

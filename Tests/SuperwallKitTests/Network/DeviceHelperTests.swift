@@ -62,6 +62,31 @@ struct DeviceHelperTests {
     #expect(paddedVersion == "003.010.001")
   }
 
+  /// Cases shared with the other Superwall SDKs, which must pad versions the same way.
+  @Test func makePaddedVersion_matchesSharedCases() {
+    let cases: [String: String] = [
+      "1.2.3": "001.002.003",
+      "1.2.3-beta.4": "001.002.003-beta.004",
+      "": "",
+      "-beta": "000",
+      "1..2": "001.002",
+      "1.2.3-.1": "001.002.003-1",
+      "1-.": "001",
+      "\u{0661}.\u{0662}.\u{0663}": "000.000.000",
+      "99999999999999999999.1": "000.001"
+    ]
+    for (version, padded) in cases {
+      #expect(DeviceHelper.makePaddedVersion(using: version) == padded, "\(version)")
+    }
+  }
+
+  @Test func makePaddedVersion_keepsNumbersAbove32Bits() {
+    #expect(DeviceHelper.makePaddedVersion(using: "2147483648.0.0") == "2147483648.000.000")
+    #expect(
+      DeviceHelper.makePaddedVersion(using: "1.2.3-beta.99999999999") == "001.002.003-beta.99999999999"
+    )
+  }
+
   @Test func makePaddedSdkVersion_rc() {
     let version = "3.10.1-rc.30"
     let paddedVersion = DeviceHelper.makePaddedVersion(using: version)
@@ -745,6 +770,45 @@ struct DeviceHelperTests {
     }
     // Tracking was on when the request started, so it did wait for the lookups.
     #expect(await fetches.count == 2)
+  }
+
+  private func makeMatchRequest(attStatus: Int?) -> MMPMatchRequest {
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(gate: Gate(true))
+    deviceHelper.attStatusProvider = { attStatus }
+    return dependencyContainer.network.makeMMPMatchRequest(
+      idfa: nil,
+      advertiserTrackingEnabled: false,
+      applicationTrackingEnabled: true,
+      appUserId: nil,
+      vendorId: "vendor-1",
+      deviceHelper: deviceHelper,
+      metadata: [:],
+      ipAttributes: [:]
+    )
+  }
+
+  private func sentBody(of request: MMPMatchRequest) throws -> [String: Any] {
+    let endpoint = Endpoint.matchMMPInstall(request: request)
+    let data = try #require(endpoint.components?.bodyData)
+    return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+  }
+
+  /// `advertiserTrackingEnabled` is false both before the user is asked and
+  /// after they refuse, so the match request also carries the ATT status.
+  @Test(arguments: [0, 1, 2, 3])
+  func mmpMatchRequest_carriesTheATTStatus(status: Int) throws {
+    let request = makeMatchRequest(attStatus: status)
+
+    #expect(request.attStatus == String(status))
+    #expect(try sentBody(of: request)["attStatus"] as? String == String(status))
+  }
+
+  /// With no ATT status to read, the request leaves it out.
+  @Test func mmpMatchRequest_withNoATTStatus_leavesItOut() throws {
+    let request = makeMatchRequest(attStatus: nil)
+
+    #expect(request.attStatus == nil)
+    #expect(try sentBody(of: request).keys.contains("attStatus") == false)
   }
 
   /// The lookups only serve install attribution, which the `.none` opt-out

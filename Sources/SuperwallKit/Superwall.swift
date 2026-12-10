@@ -94,6 +94,9 @@ public final class Superwall: NSObject, ObservableObject {
 
       Task {
         await dependencyContainer.placementsQueue.setTrackingBehavior(newValue)
+        if oldValue == .none && newValue != .none {
+          dependencyContainer.appSessionManager.eventTrackingWasTurnedOn()
+        }
         // Re-send the device attributes once the queue has the new behavior. Leaving
         // `.none`, nothing was sent while opted out, such as an ad consent assignment
         // or an ATT answer. Any behavior other than `.all` also discards the queued
@@ -576,6 +579,9 @@ public final class Superwall: NSObject, ObservableObject {
         dependencyContainer.mmpAttributionManager.markMatchPending()
       }
 
+      // Before the config fetch, so its enrichment request carries the link.
+      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLinkReceivedBeforeConfigure()
+
       async let fetchConfig: () = await dependencyContainer.configManager.fetchConfiguration()
       async let configureIdentity: () = await dependencyContainer.identityManager.configure()
 
@@ -820,9 +826,7 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// - Returns: An array of ``Assignment`` objects.
   public func confirmAllAssignments() async -> [Assignment] {
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
 
     let confirmAllAssignments = InternalSuperwallEvent.ConfirmAllAssignments()
     await track(confirmAllAssignments)
@@ -927,9 +931,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Returns: A `Set` of ``StoreProduct``s.
   public func products(for identifiers: Set<String>) async -> Set<StoreProduct> {
     // Await config because we must have entitlements before fetching products.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
 
     let products = try? await dependencyContainer.productsManager.products(identifiers: identifiers)
     return products ?? []
@@ -959,9 +961,7 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// Note: This will not reload any paywalls you've already preloaded via ``preloadPaywalls(forPlacements:)``.
   public func preloadAllPaywalls() {
-    Task { [weak self] in
-      await self?.dependencyContainer.configManager.preloadAllPaywalls()
-    }
+    dependencyContainer.configManager.preloadAllPaywalls()
   }
 
   /// Preloads paywalls for specific placements.
@@ -972,9 +972,41 @@ public final class Superwall: NSObject, ObservableObject {
   /// Note: This will not reload any paywalls you've already preloaded.
   /// - Parameter placements: A set of placement names whose paywalls you want to preload.
   public func preloadPaywalls(forPlacements placements: Set<String>) {
-    Task { [weak self] in
-      await self?.dependencyContainer.configManager.preloadPaywalls(for: placements)
-    }
+    dependencyContainer.configManager.preloadPaywalls(for: placements)
+  }
+
+  /// Unloads the paywalls for specific placements, freeing the memory they use.
+  ///
+  /// Use this when you've preloaded paywalls with ``preloadPaywalls(forPlacements:)`` that the user no longer
+  /// needs, for example after they switch to a part of your app that shows different paywalls. An unloaded
+  /// paywall loads again the next time it's preloaded or presented.
+  ///
+  /// Preloading and unloading happen in the order you call them, so an unload waits for any preloading you
+  /// started before it. A paywall is unloaded even if another placement also shows it, so to swap one set of
+  /// paywalls for another, unload the old placements and then preload the new ones.
+  ///
+  /// A paywall that's on screen stays loaded, as does one you got from
+  /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.
+  ///
+  /// Note: While ``PaywallOptions/shouldPreload`` is `true`, the SDK loads them again the next time it preloads
+  /// by itself, such as when the config refreshes or after ``reset()``.
+  /// - Parameter placements: A set of placement names whose paywalls you want to unload.
+  public func unloadPaywalls(forPlacements placements: Set<String>) {
+    dependencyContainer.configManager.unloadPaywalls(for: placements)
+  }
+
+  /// Unloads all paywalls, freeing the memory they use.
+  ///
+  /// An unloaded paywall loads again the next time it's preloaded or presented. Preloading and unloading happen
+  /// in the order you call them, so an unload waits for any preloading that started before it.
+  ///
+  /// A paywall that's on screen stays loaded, as does one you got from
+  /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.
+  ///
+  /// Note: While ``PaywallOptions/shouldPreload`` is `true`, the SDK loads them again the next time it preloads
+  /// by itself, such as when the config refreshes or after ``reset()``.
+  public func unloadAllPaywalls() {
+    dependencyContainer.configManager.unloadAllPaywalls()
   }
 
   /// Refreshes the configuration from the Superwall dashboard.
@@ -1081,12 +1113,24 @@ public final class Superwall: NSObject, ObservableObject {
   /// Sets the user interface style, which overrides the system setting. Set to `nil` to revert
   /// back to using the system setting.
   public func setInterfaceStyle(to interfaceStyle: InterfaceStyle?) {
+    updateInterfaceStyle(to: interfaceStyle)
+  }
+
+  /// Does the work of ``setInterfaceStyle(to:)``. Returns the device attributes
+  /// send it starts, which tests wait on so it can't outlive them.
+  @discardableResult
+  func updateInterfaceStyle(to interfaceStyle: InterfaceStyle?) -> Task<Void, Never> {
     dependencyContainer.deviceHelper.interfaceStyleOverride = interfaceStyle
-    Task {
+    #if canImport(WebKit)
+    // A paywall on screen switches its background and status bar now, not the
+    // next time it appears.
+    Task { @MainActor [weak self] in
+      self?.paywallViewController?.applyInterfaceStyle()
+    }
+    #endif
+    return Task {
       let deviceAttributes = await dependencyContainer.makeSessionDeviceAttributes()
-      await Superwall.shared.track(
-        InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes)
-      )
+      await track(InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes))
     }
   }
 
@@ -1205,7 +1249,10 @@ public final class Superwall: NSObject, ObservableObject {
       if Superwall.shared.configurationStatus == .configured {
         return dependencyContainer.deepLinkRouter.route(url: url)
       }
-      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLink(beforeRouting: url)
+      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLink(
+        beforeRouting: url,
+        after: DeepLinkRouter.earliestDeepLink
+      )
     }
     return DeepLinkRouter.storeDeepLink(url)
   }
@@ -1450,9 +1497,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Returns: A ``RestorationResult`` object that defines if the restoration was successful or not.
   func restorePurchases(presentsFailureAlert: Bool) async -> RestorationResult {
     // Await config because we must have entitlements before restoring.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
     let result = await dependencyContainer.transactionManager.tryToRestore(
       .external,
       presentsFailureAlert: presentsFailureAlert
@@ -1513,8 +1558,9 @@ public final class Superwall: NSObject, ObservableObject {
 
     // The device's customer info loads once config is retrieved, so it never
     // arrives if config fails.
-    let configFailed = dependencyContainer.configManager.configState
-      .ignoreOutput()
+    let configManager: ConfigManager = dependencyContainer.configManager
+    let configFailed = configManager.configState
+      .first { configManager.isCurrentFailure($0) }
       .map { _ -> CustomerInfo? in nil }
       .catch { _ in Just(nil) }
     let loaded = $customerInfo
@@ -1558,9 +1604,7 @@ public final class Superwall: NSObject, ObservableObject {
   @discardableResult
   public func refreshCustomerInfo() async -> CustomerInfo {
     // Await config because it decides whether test mode is on.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
     if dependencyContainer.testModeManager?.isTestMode != true {
       await dependencyContainer.webEntitlementRedeemer.refreshWebEntitlements()
     }

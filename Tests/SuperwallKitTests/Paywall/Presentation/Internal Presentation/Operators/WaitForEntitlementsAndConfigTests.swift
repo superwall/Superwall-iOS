@@ -6,6 +6,7 @@
 //
 
 import XCTest
+import Testing
 @testable import SuperwallKit
 import Combine
 
@@ -174,6 +175,11 @@ final class WaitForEntitlementsAndConfigTests: XCTestCase {
   }
 
   func test_waitForEntitlementsAndConfig_inactiveStatus_configFailed() {
+    // The app is in the foreground, so the failed config is fetched again.
+    dependencyContainer.network = NetworkMock(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
     let expectation1 = expectation(description: "Got identity")
     expectation1.isInverted = true
 
@@ -207,7 +213,20 @@ final class WaitForEntitlementsAndConfigTests: XCTestCase {
       expectation1.fulfill()
     }
 
-    wait(for: [expectation1, stateExpectation], timeout: 0.1)
+    // The failed config is fetched again and waited for, rather than failing
+    // straight away. The presentation fails once that fetch fails too.
+    let refetchStarted = expectation(description: "Config fetched again")
+    Task {
+      for _ in 0..<100 where dependencyContainer.configManager.store.state.configState.failure != nil {
+        try? await Task.sleep(nanoseconds: 1_000_000)
+      }
+      if dependencyContainer.configManager.store.state.configState.failure == nil {
+        refetchStarted.fulfill()
+      }
+      dependencyContainer.configManager.store.update(ConfigUpdate.failed(error))
+    }
+
+    wait(for: [refetchStarted, expectation1, stateExpectation], timeout: 1)
   }
 
   func test_waitForEntitlementsAndConfig_inactiveStatus_hasConfig_noIdentity() {
@@ -290,5 +309,66 @@ final class WaitForEntitlementsAndConfigTests: XCTestCase {
     }
 
     wait(for: [expectation1, stateExpectation], timeout: 0.1)
+  }
+}
+
+@Suite("Waiting for a config that failed to load")
+struct WaitForFailedConfigTests {
+  @available(iOS 16.0, macOS 13.0, watchOS 9.0, *)
+  @Test(
+    "In the background, a failed config isn't fetched again and the presentation fails straight away",
+    .timeLimit(.minutes(1))
+  )
+  func backgroundFailsStraightAway() async {
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    network.isWaitingForForegroundValue = true
+    dependencyContainer.network = network
+    dependencyContainer.configManager.store.update(ConfigUpdate.failed(NetworkError.noInternet))
+    let inactivePublisher = CurrentValueSubject<SubscriptionStatus, Never>(.inactive)
+      .eraseToAnyPublisher()
+    let request = PresentationRequest.stub()
+      .setting(\.flags.subscriptionStatus, to: inactivePublisher)
+
+    await #expect(throws: PresentationPipelineError.self) {
+      try await Superwall.shared.waitForSubsStatusAndConfig(
+        request,
+        dependencyContainer: dependencyContainer
+      )
+    }
+    #expect(dependencyContainer.configManager.store.state.configState.failure != nil)
+  }
+
+  @available(iOS 16.0, macOS 13.0, watchOS 9.0, *)
+  @Test(
+    "In the background, a failed config that's already being fetched again isn't waited for",
+    .timeLimit(.minutes(1))
+  )
+  func backgroundDoesNotWaitForAStartedFetch() async {
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    network.isWaitingForForegroundValue = true
+    dependencyContainer.network = network
+    // The fetch was started in the foreground and is waiting for the app to come back to it.
+    dependencyContainer.configManager.store.update(ConfigUpdate.failed(NetworkError.noInternet))
+    dependencyContainer.configManager.store.update(ConfigUpdate.retrievingAfterFailure)
+    let inactivePublisher = CurrentValueSubject<SubscriptionStatus, Never>(.inactive)
+      .eraseToAnyPublisher()
+    let request = PresentationRequest.stub()
+      .setting(\.flags.subscriptionStatus, to: inactivePublisher)
+
+    await #expect(throws: PresentationPipelineError.self) {
+      try await Superwall.shared.waitForSubsStatusAndConfig(
+        request,
+        dependencyContainer: dependencyContainer
+      )
+    }
+    #expect(dependencyContainer.configManager.store.state.configState == .retrieving)
   }
 }

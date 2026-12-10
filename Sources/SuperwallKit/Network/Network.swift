@@ -53,6 +53,20 @@ class Network {
     )
   }
 
+  /// Whether a request made now would wait for the app to come to the
+  /// foreground before it's sent.
+  var isWaitingForForeground: Bool {
+    if Self.isShareExtension {
+      return false
+    }
+    return applicationStateSubject.value == .background
+  }
+
+  /// Share extensions shouldn't need to wait for the app to be in the foreground to run.
+  private static var isShareExtension: Bool {
+    Bundle.main.bundlePath.hasSuffix(".appex")
+  }
+
   @objc
   @MainActor
   private func applicationStateDidChange() {
@@ -63,9 +77,12 @@ class Network {
   }
 
   func sendEvents(events: EventsRequest) async {
+    guard let endpoint = Endpoint<EndpointKinds.Superwall, EventsResponse>.events(eventsRequest: events) else {
+      return
+    }
     do {
       let result = try await urlSession.request(
-        .events(eventsRequest: events),
+        endpoint,
         data: SuperwallRequestData(factory: factory)
       )
       switch result.status {
@@ -84,7 +101,7 @@ class Network {
         logLevel: .error,
         scope: .network,
         message: "Request Failed: /events",
-        info: ["payload": events],
+        info: ["payload": events.redactedForLogs],
         error: error
       )
     }
@@ -225,9 +242,7 @@ class Network {
   private func appInForeground(
     _ injectedApplicationStatePublisher: (AnyPublisher<ApplicationState, Never>)? = nil
   ) async throws {
-    // Share extensions shouldn't need to wait for the app to be in the foreground to run.
-    let isShareExtension = Bundle.main.bundlePath.hasSuffix(".appex")
-    if isShareExtension {
+    if Self.isShareExtension {
       return
     }
 
@@ -404,6 +419,20 @@ class Network {
     )
   }
 
+  func getTeleportStatus(teleportId: String) async throws -> TeleportStatusResponse {
+    return try await urlSession.request(
+      .teleportStatus(request: TeleportStatusRequest(teleportId: teleportId)),
+      data: SuperwallRequestData(factory: factory)
+    )
+  }
+
+  func getCheckoutStatus(checkoutId: String) async throws -> CheckoutStatusResponse {
+    return try await urlSession.request(
+      .checkoutStatus(request: CheckoutStatusRequest(checkoutId: checkoutId)),
+      data: SuperwallRequestData(factory: factory)
+    )
+  }
+
   func getEntitlements(
     appUserId: String?,
     deviceId: String
@@ -452,6 +481,47 @@ class Network {
       )
       throw error
     }
+  }
+
+  /// The body of the install match request, read from the device as it is now.
+  func makeMMPMatchRequest(
+    idfa: String?,
+    advertiserTrackingEnabled: Bool,
+    applicationTrackingEnabled: Bool,
+    appUserId: String?,
+    vendorId: String?,
+    deviceHelper: DeviceHelper,
+    metadata: [String: String],
+    ipAttributes: [String: String]
+  ) -> MMPMatchRequest {
+    return MMPMatchRequest(
+      platform: "ios",
+      appUserId: appUserId,
+      deviceId: factory.makeDeviceId(),
+      vendorId: vendorId,
+      idfa: idfa,
+      idfv: vendorId,
+      advertiserTrackingEnabled: advertiserTrackingEnabled,
+      applicationTrackingEnabled: applicationTrackingEnabled,
+      attStatus: deviceHelper.attStatusProvider().map { String($0) },
+      appVersion: deviceHelper.appVersion,
+      sdkVersion: sdkVersion,
+      osVersion: deviceHelper.osVersion,
+      deviceModel: deviceHelper.model,
+      deviceLocale: deviceHelper.localeIdentifier,
+      deviceLanguageCode: deviceHelper.languageCode,
+      timezoneOffsetSeconds: deviceHelper.timezoneOffsetSeconds,
+      screenWidth: deviceHelper.screenWidth,
+      screenHeight: deviceHelper.screenHeight,
+      devicePixelRatio: deviceHelper.devicePixelRatio,
+      bundleId: deviceHelper.bundleId,
+      clientTimestamp: Date().isoString,
+      metadata: metadata,
+      ipV4: ipAttributes["ipV4"],
+      ipV4ObservedAt: ipAttributes["ipV4ObservedAt"],
+      ipV6: ipAttributes["ipV6"],
+      ipV6ObservedAt: ipAttributes["ipV6ObservedAt"]
+    )
   }
 
   /// Transport for the MMP install-attribution match. Builds and sends the
@@ -513,32 +583,15 @@ class Network {
       throw MMPMatchError.trackingDisabled
     }
 
-    let request = MMPMatchRequest(
-      platform: "ios",
-      appUserId: identityManager.appUserId,
-      deviceId: factory.makeDeviceId(),
-      vendorId: vendorId,
+    let request = makeMMPMatchRequest(
       idfa: idfa,
-      idfv: vendorId,
       advertiserTrackingEnabled: advertiserTrackingEnabled,
       applicationTrackingEnabled: applicationTrackingEnabled,
-      appVersion: deviceHelper.appVersion,
-      sdkVersion: sdkVersion,
-      osVersion: deviceHelper.osVersion,
-      deviceModel: deviceHelper.model,
-      deviceLocale: deviceHelper.localeIdentifier,
-      deviceLanguageCode: deviceHelper.languageCode,
-      timezoneOffsetSeconds: deviceHelper.timezoneOffsetSeconds,
-      screenWidth: deviceHelper.screenWidth,
-      screenHeight: deviceHelper.screenHeight,
-      devicePixelRatio: deviceHelper.devicePixelRatio,
-      bundleId: deviceHelper.bundleId,
-      clientTimestamp: Date().isoString,
+      appUserId: identityManager.appUserId,
+      vendorId: vendorId,
+      deviceHelper: deviceHelper,
       metadata: metadata,
-      ipV4: ipAttributes["ipV4"],
-      ipV4ObservedAt: ipAttributes["ipV4ObservedAt"],
-      ipV6: ipAttributes["ipV6"],
-      ipV6ObservedAt: ipAttributes["ipV6ObservedAt"]
+      ipAttributes: ipAttributes
     )
 
     do {

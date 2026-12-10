@@ -27,6 +27,10 @@ protocol PaywallViewContext: AnyObject {
   /// doesn't always report it closed, so the state alone can say one is open
   /// after it has gone.
   var isBrowserOnScreen: Bool { get }
+  /// Whether the paywall, or a view controller it's inside, is being
+  /// dismissed. Its view going away then is the paywall leaving, even with a
+  /// browser over it.
+  var isLeavingScreen: Bool { get }
 
   /// Publishes a loading state write. Called with the store locked, in the
   /// order the writes were made, and publishes them on the main thread once
@@ -71,6 +75,10 @@ protocol PaywallViewContext: AnyObject {
   /// Tracks the Stripe checkout as abandoned shortly, unless cancelled.
   func scheduleCheckoutAbandonTracking()
   func cancelCheckoutAbandonTracking()
+  /// Stores a teleport the page opened, so it can be recovered after a cold launch.
+  func registerTeleportOpen(_ teleport: PendingTeleportState)
+  /// Says the page won't report how this teleport went, so it's checked in the background.
+  func teleportPageWentAway(_ teleportId: String)
   /// Tells the page's custom store checkout it has ended.
   func notifyCustomStoreCheckoutEnded()
 }
@@ -143,6 +151,8 @@ enum PaywallViewAction: StoreAction {
     /// Whether the browser opened. It doesn't while another browser is open
     /// or closing, so the view controller doesn't present it.
     case browserOpened(Bool)
+    /// The teleport a page's checkout report settled, if the paywall had one open.
+    case teleportSettled(String?)
 
     var didStartLoad: Bool {
       if case .loadStarted(let didStart) = self {
@@ -191,8 +201,25 @@ enum PaywallViewAction: StoreAction {
   case openCheckout(UUID)
   case openSafari
   case closeCheckout(UUID)
+  /// Asks for the presentation with this id to be dismissed, only while it's on screen, so
+  /// a newer presentation of the same view controller is left alone. Returns `.done` when
+  /// it has gone.
+  case requestDismissalOfPresentation(
+    UUID,
+    result: PaywallResult,
+    closeReason: PaywallCloseReason
+  )
   case redeemSucceeded
+  /// The page reported its Stripe checkout abandoned. Returns the teleport it settled.
   case stripeCheckoutAbandoned
+  /// The page reported its Stripe checkout completed. Returns the teleport it settled.
+  case stripeCheckoutCompleted
+  /// The page opened a teleport in the browser.
+  case teleportOpened(PendingTeleportState)
+  /// The page started a checkout. A teleport it opened before is no longer the one it reports on.
+  case stripeCheckoutStarted
+  /// The page loaded again, so it has lost whatever it was keeping track of.
+  case pageRestarted
 
   // swiftlint:disable:next function_body_length cyclomatic_complexity
   func execute(in context: PaywallViewContext) -> Outcome {
@@ -261,24 +288,12 @@ enum PaywallViewAction: StoreAction {
       }
       return .done
     case let .requestDismissal(result, closeReason, completion):
-      let state = context.state
-      let dismissal = state.resolvedDismissal(result: result, closeReason: closeReason)
-      let presentationId: UUID
-      if let presentation = state.latestPresentation {
-        presentationId = presentation.id
-        context.update(.dismissRequested(dismissal))
-      } else {
-        presentationId = state.earlyDismissal?.presentationId ?? UUID()
-        context.update(
-          .earlyDismissRequested(
-            PaywallViewState.EarlyDismissal(presentationId: presentationId, dismissal: dismissal)
-          )
-        )
-      }
-      if let completion = completion {
-        context.saveDismissCompletion(completion, forPresentation: presentationId)
-      }
-      return .dismissal(dismissal)
+      return Self.requestDismissal(
+        result: result,
+        closeReason: closeReason,
+        completion: completion,
+        in: context
+      )
     case .reportFinished(let dismissal):
       if context.delegate == nil {
         return .finishReported(toDelegate: false)
@@ -287,32 +302,35 @@ enum PaywallViewAction: StoreAction {
       context.effect { context.callDidFinish(dismissal.result, shouldDismiss: true) }
       return .finishReported(toDelegate: true)
     case .willDisappear:
-      let state = context.state
       guard
-        case .presented(let presentation) = state.phase,
-        !state.isBrowserOpen
+        case .presented(let presentation) = context.state.phase,
+        !Self.isCoveredByBrowser(in: context)
       else {
         return .done
       }
-      let result = presentation.dismissal?.result ?? .declined
-      let info = state.dismissalInfo(for: presentation)
-      context.effect {
-        if let claimId = presentation.claimId {
-          context.sendState(.willDismiss(result), toClaim: claimId, info: info)
-        }
-        context.notifyWillDismiss()
-      }
+      Self.reportWillDismiss(of: presentation, in: context)
       return .done
     case .didDisappear:
-      let state = context.state
-      guard
-        case .presented(let presentation) = state.phase,
-        !state.isBrowserOpen
-      else {
+      guard case .presented(let presentation) = context.state.phase else {
         return .dismissalStarted(nil)
+      }
+      // A browser still open here, with the paywall staying, was on screen at
+      // `willDisappear`, which took the view going away for the browser
+      // covering it.
+      let didSkipWillDismiss = context.state.isBrowserOpen && !context.isLeavingScreen
+      if Self.isCoveredByBrowser(in: context) {
+        return .dismissalStarted(nil)
+      }
+      if didSkipWillDismiss {
+        Self.reportWillDismiss(of: presentation, in: context)
       }
       context.effect { context.trackClose() }
       context.update(.disappeared)
+      // A spinner left up goes with the presentation. Hidden here, not when
+      // the dismissal finishes: the paywall can be showing again by then, with
+      // a spinner of its own.
+      context.update(.loading(.spinnerDismissed))
+      Self.leaveTeleportToBackground(in: context)
       return .dismissalStarted(presentation.id)
     case .finishDismissal(let id):
       Self.finishDismissal(id, in: context)
@@ -350,10 +368,69 @@ enum PaywallViewAction: StoreAction {
       context.effect { context.cancelCheckoutAbandonTracking() }
       return .done
     case .stripeCheckoutAbandoned:
+      let teleportId = context.state.unsettledTeleportId
       context.update(.stripeCheckoutAbandoned)
       context.effect { context.cancelCheckoutAbandonTracking() }
+      return .teleportSettled(teleportId)
+    case .stripeCheckoutCompleted:
+      let teleportId = context.state.unsettledTeleportId
+      context.update(.stripeCheckoutCompleted)
+      return .teleportSettled(teleportId)
+    case .teleportOpened(let teleport):
+      context.update(.teleportOpened(teleport.teleportId))
+      context.effect { context.registerTeleportOpen(teleport) }
       return .done
+    case .stripeCheckoutStarted,
+      .pageRestarted:
+      Self.leaveTeleportToBackground(in: context)
+      return .done
+    case let .requestDismissalOfPresentation(id, result, closeReason):
+      // One already being dismissed keeps the result it was dismissed with.
+      guard
+        case .presented(let presentation) = context.state.phase,
+        presentation.id == id,
+        presentation.dismissal == nil
+      else {
+        return .done
+      }
+      return Self.requestDismissal(result: result, closeReason: closeReason, completion: nil, in: context)
     }
+  }
+
+  /// Forgets the unsettled teleport, if there is one, and hands it to the background check.
+  private static func leaveTeleportToBackground(in context: PaywallViewContext) {
+    guard let teleportId = context.state.unsettledTeleportId else {
+      return
+    }
+    context.update(.teleportLeftToBackground)
+    context.effect { context.teleportPageWentAway(teleportId) }
+  }
+
+  /// Resolves a dismissal for the latest presentation, or saves it for the next one.
+  private static func requestDismissal(
+    result: PaywallResult,
+    closeReason: PaywallCloseReason,
+    completion: (() -> Void)?,
+    in context: PaywallViewContext
+  ) -> Outcome {
+    let state = context.state
+    let dismissal = state.resolvedDismissal(result: result, closeReason: closeReason)
+    let presentationId: UUID
+    if let presentation = state.latestPresentation {
+      presentationId = presentation.id
+      context.update(.dismissRequested(dismissal))
+    } else {
+      presentationId = state.earlyDismissal?.presentationId ?? UUID()
+      context.update(
+        .earlyDismissRequested(
+          PaywallViewState.EarlyDismissal(presentationId: presentationId, dismissal: dismissal)
+        )
+      )
+    }
+    if let completion = completion {
+      context.saveDismissCompletion(completion, forPresentation: presentationId)
+    }
+    return .dismissal(dismissal)
   }
 
   /// Applies a claim with `update`, installing its delegate first so anything
@@ -377,13 +454,6 @@ enum PaywallViewAction: StoreAction {
     return true
   }
 
-  /// Reports the end of a presentation. If a new presentation started while
-  /// this one's dismissal was finishing, only this one's subscribers,
-  /// completion and delegate hear about it: the paywall on screen is left as
-  /// it is.
-  /// Whether a browser is open, so another can't be. A browser the state has
-  /// open that isn't on screen went without reporting it, as Safari does when
-  /// the app dismisses it, and is forgotten.
   /// A presentation starting now. It takes the id of a dismissal asked for
   /// before it, and finishes with that dismissal's result. Its close reason
   /// starts over, as a presentation's does.
@@ -407,6 +477,42 @@ enum PaywallViewAction: StoreAction {
     return presentation
   }
 
+  /// Whether the paywall's view going away is a browser covering it, not a
+  /// dismissal. A checkout sheet the SDK is closing doesn't count: the paywall
+  /// can be dismissed while it animates away.
+  private static func isCoveredByBrowser(in context: PaywallViewContext) -> Bool {
+    if !context.state.isBrowserOpen {
+      return false
+    }
+    if context.isLeavingScreen {
+      // The paywall is dismissed together with its browser. Safari goes
+      // without reporting it, so it's forgotten here. A checkout sheet reports
+      // its own close.
+      if context.state.browser == .safari {
+        context.update(.browserWentUnreported)
+      }
+      return false
+    }
+    return isBrowserInTheWay(in: context)
+  }
+
+  private static func reportWillDismiss(
+    of presentation: PaywallViewState.Presentation,
+    in context: PaywallViewContext
+  ) {
+    let result = presentation.dismissal?.result ?? .declined
+    let info = context.state.dismissalInfo(for: presentation)
+    context.effect {
+      if let claimId = presentation.claimId {
+        context.sendState(.willDismiss(result), toClaim: claimId, info: info)
+      }
+      context.notifyWillDismiss()
+    }
+  }
+
+  /// Whether a browser is open, so another can't be. A browser the state has
+  /// open that isn't on screen went without reporting it, as Safari does when
+  /// the app dismisses it, and is forgotten.
   private static func isBrowserInTheWay(in context: PaywallViewContext) -> Bool {
     if context.state.browser == .none {
       return false
@@ -418,6 +524,10 @@ enum PaywallViewAction: StoreAction {
     return false
   }
 
+  /// Reports the end of a presentation. If a new presentation started while
+  /// this one's dismissal was finishing, only this one's subscribers,
+  /// completion and delegate hear about it: the paywall on screen is left as
+  /// it is.
   private static func finishDismissal(_ id: UUID, in context: PaywallViewContext) {
     let state = context.state
     guard let presentation = state.finishingDismissal(id) else {

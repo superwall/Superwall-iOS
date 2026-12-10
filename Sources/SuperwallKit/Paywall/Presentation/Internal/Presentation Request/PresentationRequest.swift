@@ -64,6 +64,25 @@ enum PresentationRequestType: Equatable, CustomStringConvertible {
     }
   }
 
+  /// Whether a holdout or no-match result tracks `trigger_fire` and, for a holdout, saves the
+  /// audience occurrence.
+  ///
+  /// `getPresentationResult` and the paywall decline check only ask for the result, so neither
+  /// records a trigger fire or uses up an occurrence, just as neither does for a paywall result.
+  /// Of the two, only `getPresentationResult` confirms assignments.
+  var shouldTrackTriggerFire: Bool {
+    switch self {
+    case .presentation,
+      .getPaywall,
+      .handleImplicitTrigger,
+      .confirmAllAssignments:
+      return true
+    case .getPresentationResult,
+      .paywallDeclineCheck:
+      return false
+    }
+  }
+
   var description: String {
     switch self {
     case .presentation:
@@ -125,6 +144,15 @@ struct PresentationRequest {
 
   /// Overrides the default behavior and products of a paywall.
   var paywallOverrides: PaywallOverrides?
+
+  /// When the audience filter was evaluated for this request, which is after it waits for the
+  /// config and subscription status, not when the placement was registered. Entitlements that
+  /// arrive later weren't seen by the audience.
+  var audienceEvaluatedAt: Date?
+
+  /// The entitlements the matched audience saw active when its filter was evaluated. Nil until
+  /// then.
+  var entitlementIdsSeenByAudience: Set<String>?
 
   /// The source function type that initiated the presentation request.
   var presentationSourceType: String? {

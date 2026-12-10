@@ -28,6 +28,23 @@ import Foundation
 struct WrappedPaywallMessages: Decodable {
   var version: Int = 1
   var payload: PayloadMessages
+
+  private enum CodingKeys: String, CodingKey {
+    case version
+    case payload
+  }
+
+  init(version: Int = 1, payload: PayloadMessages) {
+    self.version = version
+    self.payload = payload
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    // Pages that leave the version out are on version 1.
+    version = (try? container.decodeIfPresent(Int.self, forKey: .version)) ?? 1
+    payload = try container.decode(PayloadMessages.self, forKey: .payload)
+  }
 }
 
 struct PayloadMessages: Decodable {
@@ -35,6 +52,49 @@ struct PayloadMessages: Decodable {
 
   private enum CodingKeys: String, CodingKey {
     case messages = "events"
+  }
+
+  init(messages: [PaywallMessage]) {
+    self.messages = messages
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    // A message that can't be decoded, such as one from a newer page, is
+    // skipped so the others sent with it still run.
+    messages = try container
+      .decode([LossyPaywallMessage].self, forKey: .messages)
+      .compactMap(\.message)
+  }
+}
+
+/// Decodes a ``PaywallMessage``, or `nil` when it can't be decoded.
+private struct LossyPaywallMessage: Decodable {
+  let message: PaywallMessage?
+
+  init(from decoder: Decoder) throws {
+    do {
+      message = try PaywallMessage(from: decoder)
+    } catch {
+      Logger.debug(
+        logLevel: .warn,
+        scope: .paywallViewController,
+        message: "Skipping a paywall message that couldn't be decoded",
+        error: error
+      )
+      message = nil
+    }
+  }
+}
+
+/// What a page says about the teleport it opens with `open_url_external`, from pages that send it.
+struct TeleportOpening: Equatable {
+  let teleportId: String?
+  let productId: String?
+  let shouldDismiss: Bool?
+
+  var isEmpty: Bool {
+    teleportId == nil && productId == nil && shouldDismiss == nil
   }
 }
 
@@ -48,13 +108,16 @@ enum PaywallMessage: Decodable, Equatable {
   case openUrlInSafari(
     _ url: URL,
     drawsWaitingScreen: Bool = false,
-    isTeleport: Bool = false
+    isTeleport: Bool = false,
+    teleport: TeleportOpening? = nil
   )
   case teleportWatchStart(TeleportReturnCover.Watch)
   case teleportWatchEnd
   case openPaymentSheet(_ url: URL)
   case openDeepLink(url: URL)
-  case purchase(productId: String, shouldDismiss: Bool, product: String? = nil)
+  /// `productId` is `nil` when the page names only the product's reference
+  /// name, `product`. The handler then finds the id on the paywall.
+  case purchase(productId: String?, shouldDismiss: Bool, product: String? = nil)
   case custom(data: String)
   case customPlacement(name: String, params: JSON)
   case userAttributesUpdated(attributes: JSON)
@@ -78,6 +141,8 @@ enum PaywallMessage: Decodable, Equatable {
   case customCheckoutFail(productId: String, message: String)
   case requestStoreReview(ReviewType)
   case requestPermission(permissionType: PermissionType, requestId: String)
+  /// A permission this SDK doesn't know, answered with `unsupported`.
+  case requestUnsupportedPermission(permissionType: String, requestId: String)
   case requestCallback(
     requestId: String,
     name: String,
@@ -202,9 +267,13 @@ enum PaywallMessage: Decodable, Equatable {
         self = .onReady(paywallJsVersion: version)
         return
       case .purchase:
-        if let productId = try? values.decode(String.self, forKey: .productId) {
+        // The page leaves out the id when it has no product loaded for the
+        // slot, or sends it empty, so the reference name alone is enough.
+        let productId = (try? values.decode(String.self, forKey: .productId))
+          .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        let product = try? values.decode(String.self, forKey: .product)
+        if productId != nil || product != nil {
           let shouldDismiss = try values.decodeIfPresent(Bool.self, forKey: .shouldDismiss) ?? true
-          let product = try? values.decode(String.self, forKey: .product)
           self = .purchase(productId: productId, shouldDismiss: shouldDismiss, product: product)
           return
         }
@@ -228,10 +297,16 @@ enum PaywallMessage: Decodable, Equatable {
           let url = URL(string: urlString) {
           let waitingScreen = (try? values.decodeIfPresent(Bool.self, forKey: .waitingScreen)) ?? false
           let teleport = (try? values.decodeIfPresent(Bool.self, forKey: .teleport)) ?? false
+          let opening = TeleportOpening(
+            teleportId: try? values.decodeIfPresent(String.self, forKey: .teleportId),
+            productId: try? values.decodeIfPresent(String.self, forKey: .productId),
+            shouldDismiss: try? values.decodeIfPresent(Bool.self, forKey: .shouldDismiss)
+          )
           self = .openUrlInSafari(
             url,
             drawsWaitingScreen: waitingScreen,
-            isTeleport: teleport
+            isTeleport: teleport,
+            teleport: teleport && !opening.isEmpty ? opening : nil
           )
           return
         }
@@ -378,9 +453,16 @@ enum PaywallMessage: Decodable, Equatable {
           return
         }
       case .requestPermission:
-        if let permissionType = try? values.decode(PermissionType.self, forKey: .permissionType),
+        if let rawPermissionType = try? values.decode(String.self, forKey: .permissionType),
           let requestId = try? values.decode(String.self, forKey: .requestId) {
-          self = .requestPermission(permissionType: permissionType, requestId: requestId)
+          if let permissionType = PermissionType(rawValue: rawPermissionType) {
+            self = .requestPermission(permissionType: permissionType, requestId: requestId)
+          } else {
+            self = .requestUnsupportedPermission(
+              permissionType: rawPermissionType,
+              requestId: requestId
+            )
+          }
           return
         }
       case .requestCallback:
@@ -409,7 +491,8 @@ enum PaywallMessage: Decodable, Equatable {
       }
     }
 
-    throw PaywallMessageError.decoding("Whoops! \(dump(values))")
+    let eventName = (try? values.decode(String.self, forKey: .messageType)) ?? "<missing>"
+    throw PaywallMessageError.decoding("Unknown or malformed message: \(eventName)")
   }
 }
 #endif

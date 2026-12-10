@@ -37,8 +37,12 @@ class DeviceHelper {
   private var publishedAdConsent: ReportedAdConsent?
   private let adConsentLock = NSLock()
   var localeIdentifier: String {
-    let localeIdentifier = factory.makeLocaleIdentifier()
-    return localeIdentifier ?? Locale.autoupdatingCurrent.identifier
+    // An empty override means none.
+    if let localeIdentifier = factory.makeLocaleIdentifier(),
+      !localeIdentifier.isEmpty {
+      return localeIdentifier
+    }
+    return Locale.autoupdatingCurrent.identifier
   }
 
   var preferredLocaleIdentifier: String {
@@ -717,7 +721,7 @@ class DeviceHelper {
   /// Set after initialization to enable test mode sandbox override.
   var testModeManager: TestModeManager?
 
-  /// Returns true if built for the simulator, using TestFlight, or in test mode.
+  /// Returns true if built for the simulator, a TestFlight or development build, or in test mode.
   var isSandbox: String {
     if testModeManager?.isTestMode == true {
       return "true"
@@ -744,11 +748,15 @@ class DeviceHelper {
       return "\(isSandbox)"
     }
 
+    #if os(macOS) || targetEnvironment(macCatalyst)
+    return "\(MacBuildSignature.isSandbox)"
+    #else
     guard let url = Bundle.main.appStoreReceiptURL else {
       return "false"
     }
 
     return "\(url.path.contains("sandboxReceipt"))"
+    #endif
     #endif
   }
 
@@ -988,14 +996,14 @@ class DeviceHelper {
     if components.count > 1 {
       // Separate out the number from the name, e.g. beta.1 -> [beta, 1]
       let appendixComponents = components[1].split(separator: ".")
-      appendix = "-" + String(appendixComponents[0])
+      // A suffix of only dots, as in `1-.`, has no name.
+      if let name = appendixComponents.first {
+        appendix = "-" + String(name)
 
-      var appendixVersion = ""
-
-      // Pad beta number and add to appendix
-      if appendixComponents.count > 1 {
-        appendixVersion = String(format: "%03d", Int(appendixComponents[1]) ?? 0)
-        appendix += "." + appendixVersion
+        // Pad beta number and add to appendix
+        if appendixComponents.count > 1 {
+          appendix += "." + paddedVersionNumber(appendixComponents[1])
+        }
       }
     }
 
@@ -1003,21 +1011,27 @@ class DeviceHelper {
     let versionComponents = versionNumber.split(separator: ".")
     var newVersion = ""
     if !versionComponents.isEmpty {
-      let major = String(format: "%03d", Int(versionComponents[0]) ?? 0)
+      let major = paddedVersionNumber(versionComponents[0])
       newVersion += major
     }
     if versionComponents.count > 1 {
-      let minor = String(format: "%03d", Int(versionComponents[1]) ?? 0)
+      let minor = paddedVersionNumber(versionComponents[1])
       newVersion += ".\(minor)"
     }
     if versionComponents.count > 2 {
-      let patch = String(format: "%03d", Int(versionComponents[2]) ?? 0)
+      let patch = paddedVersionNumber(versionComponents[2])
       newVersion += ".\(patch)"
     }
 
     newVersion += appendix
 
     return newVersion
+  }
+
+  /// The number padded to at least three digits, or `000` if it isn't one.
+  /// Numbers of any size that fit in an `Int` are kept whole.
+  private static func paddedVersionNumber(_ component: Substring) -> String {
+    return String(format: "%03ld", Int(component) ?? 0)
   }
 
   private let capabilitiesConfig: [Capability] = [
@@ -1069,6 +1083,9 @@ class DeviceHelper {
     reachability = SCNetworkReachabilityCreateWithName(kCFAllocatorDefault, api.base.host)
     #endif
     self.sdkVersionPadded = Self.makePaddedVersion(using: sdkVersion)
+    #if os(macOS) || targetEnvironment(macCatalyst)
+    MacBuildSignature.readInBackground()
+    #endif
     self.appVersionPadded = Self.makePaddedVersion(using: appVersion)
     self.isUIKitReadSafe = isUIKitReadSafe
 
