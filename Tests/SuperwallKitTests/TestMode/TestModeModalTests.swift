@@ -51,6 +51,47 @@ struct TestModeModalTests {
   private static let settingsKey = "com.superwall.testmode.entitlementSettings"
   private static let freeTrialOverrideKey = "com.superwall.testmode.freeTrialOverride"
 
+  @Test
+  func savedResult_isEmpty_whenNothingWasSaved() {
+    let isolated = IsolatedDefaults()
+    defer { isolated.remove() }
+
+    let result = TestModeModalResult.saved(
+      in: isolated.defaults,
+      availableEntitlements: ["pro"],
+      initialFreeTrialOverride: .forceAvailable
+    )
+
+    #expect(result.entitlements.isEmpty)
+    #expect(result.freeTrialOverride == .forceAvailable)
+  }
+
+  @Test
+  func savedResult_holdsTheSavedChoices_forEntitlementsStillInTheConfig() {
+    let isolated = IsolatedDefaults()
+    defer { isolated.remove() }
+    TestModeSettingsStore.save(
+      [
+        "pro": EntitlementSelection(state: .subscribed, offerType: nil),
+        "plus": EntitlementSelection(state: .expired, offerType: nil),
+        "removed": EntitlementSelection(state: .subscribed, offerType: nil)
+      ],
+      freeTrialOverride: .forceUnavailable,
+      in: isolated.defaults
+    )
+
+    let result = TestModeModalResult.saved(
+      in: isolated.defaults,
+      availableEntitlements: ["plus", "pro"],
+      initialFreeTrialOverride: .useDefault
+    )
+
+    #expect(Set(result.entitlements.map(\.id)) == ["pro", "plus"])
+    #expect(result.entitlements.first { $0.id == "pro" }?.isActive == true)
+    #expect(result.entitlements.first { $0.id == "plus" }?.isActive == false)
+    #expect(result.freeTrialOverride == .forceUnavailable)
+  }
+
   private func presentOffscreen(defaults: UserDefaults) async -> TestModeModalResult {
     // Not in a window, so UIKit refuses the presentation.
     await TestModeModal.present(
@@ -211,5 +252,47 @@ struct TestModeModalTests {
       isolated.defaults.string(forKey: Self.freeTrialOverrideKey)
         == FreeTrialOverride.forceAvailable.rawValue
     )
+  }
+}
+
+/// A launch with no window to show the test mode modal on.
+@Suite(.serialized)
+struct TestModeWithoutAWindowTests {
+  private var alwaysOn: SuperwallOptions {
+    let options = SuperwallOptions()
+    options.testModeBehavior = .always
+    return options
+  }
+
+  @Test("The saved settings are applied, so the status is set")
+  @MainActor
+  func savedSettingsAreApplied() async {
+    let isolated = IsolatedDefaults()
+    defer { isolated.remove() }
+    let container = DependencyContainer(options: alwaysOn, cache: CacheMock())
+    let manager = container.silentTestModeManager(defaults: isolated.defaults)
+    manager.evaluateTestMode(config: .stub(), options: alwaysOn)
+    #expect(manager.overriddenSubscriptionStatus == nil)
+
+    // Nothing saved: the tester has no entitlements.
+    await container.configManager.applySavedTestModeSettings(
+      testModeManager: manager,
+      availableEntitlements: ["pro"]
+    )
+    #expect(manager.overriddenSubscriptionStatus == .inactive)
+
+    TestModeSettingsStore.save(
+      ["pro": EntitlementSelection(state: .subscribed, offerType: nil)],
+      freeTrialOverride: .forceAvailable,
+      in: isolated.defaults
+    )
+    await container.configManager.applySavedTestModeSettings(
+      testModeManager: manager,
+      availableEntitlements: ["pro"]
+    )
+    #expect(manager.testEntitlementIds == ["pro"])
+    #expect(manager.overriddenSubscriptionStatus?.isActive == true)
+    #expect(manager.freeTrialOverride == .forceAvailable)
+    #expect(container.storage.get(IsTestModeActiveSubscription.self) == true)
   }
 }
