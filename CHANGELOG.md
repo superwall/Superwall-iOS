@@ -10,7 +10,6 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes `customerInfo` sometimes keeping an older value than the subscription status when the status changed while customer info was being updated.
 - Fixes the subscription status change event sometimes listing the wrong granted entitlements.
 - Fixes a test mode purchase sometimes leaving its test entitlements as the real subscription status after test mode turned off.
-- Fixes the test mode modal keeping a tester's choices when test mode turned off while it was open.
 - Fixes a test mode purchase turning back on entitlements the tester had set to expired.
 
 ## 4.20.0

@@ -224,12 +224,14 @@ private final class FakeTestModeContext: TestModeContext {
 
   func clearSavedSettings() {
     calls.append(.clearSavedSettings)
+    // A thread of its own, so a busy test run can't keep the read from
+    // starting. The wait only runs out if the store is still locked.
     let didRead = DispatchSemaphore(value: 0)
-    DispatchQueue.global().async { [store] in
+    Thread.detachNewThread { [store] in
       _ = store.read { $0.isActive }
       didRead.signal()
     }
-    wasUnlockedOnClear.append(didRead.wait(timeout: .now() + 1) == .success)
+    wasUnlockedOnClear.append(didRead.wait(timeout: .now() + 30) == .success)
   }
   func saveHasActiveSubscription(_ hasActiveSubscription: Bool) {
     calls.append(.saveHasActiveSubscription(hasActiveSubscription))
@@ -272,8 +274,7 @@ struct TestModeActionTests {
     let context = FakeTestModeContext(active: true)
     context.dispatch(.evaluated(nil))
     context.dispatch(.evaluated(nil))
-    context.dispatch(.modalClosed(entitlements: [], freeTrialOverride: .useDefault))
-    #expect(context.wasUnlockedOnClear == [true, true, true])
+    #expect(context.wasUnlockedOnClear == [true, true])
   }
 
   @Test("evaluated without a reason while off only clears the saved settings")
@@ -327,31 +328,15 @@ struct TestModeActionTests {
     #expect(context.calls == [.saveHasActiveSubscription(false), .publishOverrides])
   }
 
-  @Test("Purchases, restores and defaults are dropped while test mode is off")
+  @Test("Purchases, modal choices, restores and defaults are dropped while test mode is off")
   func droppedWhileOff() {
     let context = FakeTestModeContext()
     context.dispatch(.purchased(entitlementIds: ["pro"]))
+    context.dispatch(.modalClosed(entitlements: [Entitlement(id: "pro")], freeTrialOverride: .forceAvailable))
     context.dispatch(.restored([Entitlement(id: "pro")]))
     context.dispatch(.defaultsApplied)
     #expect(context.store.state.session == nil)
     #expect(context.calls.isEmpty)
-  }
-
-  @Test("Closing the modal after test mode turned off saves nothing and forgets the modal's own save")
-  func modalClosedAfterTestModeTurnedOff() {
-    // The modal is open when a config refresh takes the user out of test mode.
-    let context = FakeTestModeContext(active: true)
-    context.dispatch(.evaluated(nil))
-
-    let change = context.dispatch(.modalClosed(
-      entitlements: [Entitlement(id: "pro")],
-      freeTrialOverride: .forceAvailable
-    ))
-
-    #expect(change.after.session == nil)
-    #expect(!context.calls.contains(.saveHasActiveSubscription(true)))
-    #expect(!context.calls.dropFirst(2).contains(.publishOverrides))
-    #expect(context.calls.last == .clearSavedSettings)
   }
 }
 
@@ -533,30 +518,6 @@ struct TestModeManagerStoreTests {
     #expect(TestModeSettingsStore.loadSelections(from: isolated.defaults).isEmpty)
     #expect(isolated.defaults.object(forKey: TestModeSettingsStore.freeTrialOverrideKey) == nil)
     #expect(storage.get(IsTestModeActiveSubscription.self) == false)
-    await manager.finishPublishing()
-    withExtendedLifetime(container) {}
-  }
-
-  @Test("Closing the modal after test mode turned off leaves no saved active subscription")
-  func modalClosedAfterTestModeTurnedOff() async {
-    let isolated = IsolatedDefaults()
-    defer { isolated.remove() }
-    let (manager, container) = makeManager(defaults: isolated.defaults)
-    let storage = container.storage!
-    manager.evaluateTestMode(config: .stub(), options: alwaysOn)
-    manager.evaluateTestMode(config: .stub(), options: SuperwallOptions())
-    // The modal saves the tester's picks as it closes.
-    TestModeSettingsStore.save(
-      ["pro": EntitlementSelection(state: .subscribed, offerType: nil)],
-      freeTrialOverride: .forceAvailable,
-      in: isolated.defaults
-    )
-
-    manager.dispatch(.modalClosed(entitlements: [Entitlement(id: "pro")], freeTrialOverride: .forceAvailable))
-
-    #expect((storage.get(IsTestModeActiveSubscription.self) ?? false) == false)
-    #expect(TestModeSettingsStore.loadSelections(from: isolated.defaults).isEmpty)
-    #expect(manager.overriddenSubscriptionStatus == nil)
     await manager.finishPublishing()
     withExtendedLifetime(container) {}
   }

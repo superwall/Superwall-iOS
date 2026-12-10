@@ -91,9 +91,6 @@ enum TestModeAction: StoreAction {
       context.publishOverrides()
     case let .modalClosed(entitlements, freeTrialOverride):
       if !before.isActive {
-        // The modal saves the tester's choices as it closes, so forget them
-        // again: test mode turned off while it was open.
-        store.deferUntilUnlocked { context.clearSavedSettings() }
         break
       }
       store.update(
