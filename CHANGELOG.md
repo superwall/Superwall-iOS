@@ -11,6 +11,9 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes the subscription status change event sometimes listing the wrong granted entitlements.
 - Fixes a test mode purchase sometimes leaving its test entitlements as the real subscription status after test mode turned off.
 - Fixes a test mode purchase turning back on entitlements the tester had set to expired.
+- Fixes the next launch taking a test mode purchase or restore for a real subscription.
+- Fixes test mode entitlements staying as the subscription status after test mode turned off when using a purchase controller.
+- Fixes paywalls waiting on the subscription status when test mode turns on with no window to show its sheet on, such as a launch in the background.
 
 ## 4.20.0
 
