@@ -2,6 +2,68 @@
 
 The changelog for `SuperwallKit`. Also see the [releases](https://github.com/superwall/Superwall-iOS/releases) on GitHub.
 
+## 4.20.1
+
+### Fixes
+
+- Fixes observer mode sometimes tracking the same purchase twice.
+
+## 4.20.0
+
+### Enhancements
+
+- Sends Superwall the list of third-party SDKs your app includes, on app open when that list has changed since it was last sent, so the dashboard can suggest integrations for SDKs you already use and support can spot conflicts with other SDKs. It covers the Swift modules and Objective-C classes linked into your app and its embedded frameworks and resource bundles, without Apple's frameworks or your app's main module, and sends their names only as hashes. It describes your app's build, not your users, isn't passed to `SuperwallDelegate`, and isn't sent when `eventTrackingBehavior` is `.none`.
+- Adds support for paywalls asking for photo library access to read videos, which asks for the same access as reading images.
+- Keeps a `Date` or `URL` passed to `setUserAttributes(_:)`, also inside arrays and dictionaries, as an ISO 8601 UTC string or the URL's absolute string instead of dropping it.
+- Changes the default `SuperwallOptions.logging.level` to `.warn`, as its documentation says, so the SDK prints only warnings and errors unless you set it to `.info` or `.debug`.
+- Spells out `localizedPeriod`, `periodAlt` and the period in purchase events in full, such as `1 month` instead of `1 mth`.
+- Adds `productIdentifier` to the product variables a paywall can use.
+- Adds `unloadPaywalls(forPlacements:)` and `unloadAllPaywalls()` to free the memory of preloaded paywalls you no longer need. A paywall on screen stays loaded.
+- Removes CocoaPods support, since CocoaPods no longer accepts new versions. 4.18.3 is the last version there, so install later ones with Swift Package Manager.
+
+### Fixes
+
+- Fixes a paywall waiting far too long for a paywall address that doesn't respond before trying the next one.
+- Fixes the config failing to load when a paywall's offline files settings can't be read.
+- Fixes a product missing from a paywall when it uses a billing plan this version doesn't know.
+- Fixes the config failing to load when preloading is turned off for some placements, or when its attribution or web checkout settings are incomplete.
+- Fixes the whole config failing to load when one campaign can't be read, by skipping just that campaign.
+- Fixes a crash when a refreshed config lists the same paywall twice, or when an audience's percentages add up to less than zero.
+- Preloads only the paywall of the first matching audience in each campaign, which is the one a placement shows.
+- Fixes a paywall's background and status bar ignoring `setInterfaceStyle(to:)` and the style your app sets on its window, which left white status bar text on a light paywall. They now change with them, while the paywall is on screen too.
+- Fixes a web checkout link that only had an expired entitlement for the paywall's product completing the restore and dismissing the paywall. Only active entitlements now count.
+- Fixes a web checkout link that didn't restore everything the paywall offers showing a purchase confirmation after the restore failed alert.
+- Fixes a web checkout link reporting a failed restore when the app had granted the paywall's entitlement.
+- Fixes a restore from a paywall that offers no entitlements being reported as successful, and dismissing the paywall, when nothing was restored and web checkout was set up. It now shows the restore failed alert.
+- Fixes `Superwall.shared.entitlements.active`, and the `activeEntitlements` device attribute used by audience filters, listing entitlements that aren't active when the subscription status is active. They now only hold active entitlements, matching `SubscriptionStatus.isActive`.
+- Fixes a paywall showing no prices and not letting anything be bought until the app is restarted, after its products failed to load once. The products are now loaded again the next time the paywall is requested.
+- Fixes analytics events being lost when a placement parameter or deep link query value is NaN or infinity.
+- Fixes deep link query values such as `0x10`, `inf`, `nan` or a very long id being read as numbers instead of text.
+- Fixes a paywall experiment confirmation that finished after `reset()` or identifying a different user replacing the new user's variant with the previous user's, or marking it as sent to Superwall when it wasn't.
+- Fixes `getPresentationResult(forPlacement:)` recording a trigger fire when the user is in a holdout or matches no audience.
+- Fixes `getPresentationResult(forPlacement:)` and closing a paywall using up a holdout audience's occurrence limit, so a later `register` no longer matched it.
+- Fixes a purchase button doing nothing when the paywall hadn't loaded that button's product.
+- Fixes a paywall waiting forever after asking for a permission the SDK doesn't support.
+- Fixes a paywall's actions being ignored when it sent them together with one the SDK couldn't read.
+- Fixes `appVersionPadded` and `sdkVersionPadded` turning a very large version number into a negative one.
+- Fixes a crash working out `appVersionPadded` for a version such as `1-.`.
+- Fixes a crash when Objective-C code sets a user attribute whose key starts with `@`.
+- Fixes a placement that two campaigns share using a different campaign from one app launch to the next. It now always uses the last one in the config.
+- Fixes audience filters rounding down some decimal numbers in placement parameters and user attributes, so a price of 5.5 was read as 5.
+- Fixes a user attribute that's NaN or infinity stopping every audience filter from matching.
+- Fixes placement counts such as `device.placementsInDay_<name>` being missing from audience filters.
+- Fixes a null inside a list in placement parameters not matching `null` in audience filters.
+- Fixes the SDK staying without a configuration until the app restarted when it couldn't fetch one at launch, by fetching it again when the app becomes active and when you call `register`.
+- Fixes a crash when requesting a paywall with `SuperwallOptions.localeIdentifier` set to an empty string, which now means the device's locale.
+- Fixes paywalls not falling back to a language's translation, such as `sr`, for a locale with a script, such as `sr-Latn_RS`.
+- Fixes events going to Superwall's servers instead of your own domain when using a custom network environment.
+- Fixes the daily and weekly trial prices of introductory offers measured in weeks or days being a cent off.
+- Fixes a 12-month product's period variables reading as a month of 360 days instead of a year, and `periodly` reading `dayly` instead of `daily`, in paywalls and purchase events.
+- Fixes a custom or test mode product's daily, weekly, monthly and yearly prices showing `$0.00` or `NaN` instead of `n/a` when it isn't a subscription or has no period, and negative trial days counting as a trial.
+- Fixes a custom or test mode product's per-period trial prices rounding down a cent too far, such as a 7-day trial at $0.99 showing `$0.98` a week.
+- Fixes one unreadable custom or test mode product losing all the others, and products with optional fields left out failing to load.
+- Fixes custom and test mode product prices always being formatted as in the US, instead of for their store's country.
+
 ## 4.19.2
 
 ### Enhancements
@@ -10,9 +72,12 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Adds the user's App Tracking Transparency status as the `attStatus` device attribute.
 - Adds `SuperwallOptions.enableUserIdSeed`, which derives `user.seed` from the ID passed to `identify(userId:)`. Users who are already identified keep their current seed.
 - Reports ad user data consent as denied, as well as personalization, when the user has denied App Tracking Transparency or it's restricted, even if you set `adConsent` yourself. If you use the MMP, conversions from these users are no longer sent to Meta or your other ad networks.
+- Sends the App Tracking Transparency status with the MMP install match, so an install from a user who had already refused tracking isn't reported to ad networks.
 
 ### Fixes
 
+- Fixes the app freezing when several audience filters that count a placement, or the time since one, are checked at once.
+- Fixes audience filters for the time since a placement reading zero when they're checked for that same placement. They now measure from the time before it.
 - Fixes a paywall appearing in the wrong window on iPad and Mac Catalyst when several of the app's windows are on screen.
 - Fixes a user identified while the config couldn't load keeping a random `user.seed`, when user ID seeds are turned on for your app.
 - Fixes cached paywalls sometimes being torn down off the main thread when they're cleared, such as on `reset()`.
@@ -20,11 +85,14 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Audience filters no longer count paywall preloading and loading events.
 - Fixes `presentedViewController` sometimes returning a paywall that isn't on screen, which `reset()` then kept instead of clearing.
 - Fixes a paywall shown again while it was still closing being marked as closed, so its next close wasn't reported.
-- Fixes observer mode sometimes tracking the same purchase twice.
-- Fixes observer mode with StoreKit 2 not tracking the app's later purchases after it tracked one.
+- Fixes `presentedViewController` returning `nil` while a paywall is on screen, when it was shown as another paywall finished closing.
+- Fixes a paywall's close sometimes not being reported after it opened a link in the in-app browser.
 - Fixes a StoreKit 1 purchase that ended straight away, such as one the device refused, sometimes never returning its result.
 - Fixes a purchase never finishing, with its loading spinner left up, when another purchase started before it returned.
 - Fixes a purchase that started while another purchase's result was being handled being ended before it could report its own result.
+- Fixes a teleport checkout paid on the web not being credited when the return to the app launches it from scratch. Pass your app's launch URL to `Superwall.handleDeepLink(_:)` so the return link is handled on a cold launch too.
+- Fixes a web checkout that was paid for not being credited when redeeming it failed and the app was opened again more than a minute later.
+- Fixes a paywall staying up for a user whose web entitlements arrived while it was loading. It now closes as restored when it opens, so a user who already paid isn't asked to pay again. Paywalls you show to subscribed users on purpose aren't affected.
 - Fixes the "Occurrences in the last month" audience filter counting the last 30 weeks instead of the last month.
 - Fixes paywalls showing the status bar in apps that hide it, such as Unity games.
 - Fixes only the first StoreKit 2 purchase of a session being tracked when observing purchases.
@@ -35,6 +103,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Improves the contrast of text and icons in the Customer Center.
 - Fixes the Customer Center's purchase cards breaking words mid-word at the largest text sizes.
 - Makes the Customer Center's Copy button easier to tap.
+- Fixes `device.isSandbox` being `false` in TestFlight and development builds of Mac apps.
 
 ## 4.19.1
 

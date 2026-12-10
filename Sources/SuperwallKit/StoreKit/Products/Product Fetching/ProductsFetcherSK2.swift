@@ -22,25 +22,37 @@ enum ProductsFetcherSK2Error: LocalizedError {
 final actor ProductsFetcherSK2: ProductFetchable {
   private unowned let entitlementsInfo: EntitlementsInfo
   private let numberOfRetries: Int
+  private let retryDelay: UInt64
+  private let loadProducts: @Sendable (Set<String>) async throws -> [StoreKit.Product]
 
+  /// - Parameters:
+  ///   - retryDelay: How long to wait before a retry, in nanoseconds.
+  ///   - loadProducts: Loads the products from StoreKit. Replaced in tests.
   init(
     entitlementsInfo: EntitlementsInfo,
-    numberOfRetries: Int = 10
+    numberOfRetries: Int = 10,
+    retryDelay: UInt64 = 3_000_000_000,
+    loadProducts: @escaping @Sendable (Set<String>) async throws -> [StoreKit.Product] = { identifiers in
+      try await StoreKit.Product.products(for: identifiers)
+    }
   ) {
     self.entitlementsInfo = entitlementsInfo
     self.numberOfRetries = numberOfRetries
+    self.retryDelay = retryDelay
+    self.loadProducts = loadProducts
   }
 
   func products(
     identifiers: Set<String>,
     forPaywall paywall: Paywall?,
-    placement: PlacementData?
+    placement: PlacementData?,
+    retriesOnError: Bool
   ) async throws -> Set<StoreProduct> {
     return try await fetchProducts(
       identifiers: identifiers,
       paywall: paywall,
       placement: placement,
-      retriesLeft: numberOfRetries
+      retriesLeft: retriesOnError ? numberOfRetries : 0
     )
   }
 
@@ -51,7 +63,7 @@ final actor ProductsFetcherSK2: ProductFetchable {
     retriesLeft: Int
   ) async throws -> Set<StoreProduct> {
     do {
-      let sk2Products = try await StoreKit.Product.products(for: identifiers)
+      let sk2Products = try await loadProducts(identifiers)
 
       if sk2Products.isEmpty,
         !identifiers.isEmpty {
@@ -80,8 +92,7 @@ final actor ProductsFetcherSK2: ProductFetchable {
       if retriesLeft <= 0 {
         throw error
       } else {
-        // Wait 3 seconds before retrying
-        try await Task.sleep(nanoseconds: 3_000_000_000)
+        try await Task.sleep(nanoseconds: retryDelay)
 
         let retryCount = numberOfRetries - (retriesLeft - 1)
         if let paywall = paywall {

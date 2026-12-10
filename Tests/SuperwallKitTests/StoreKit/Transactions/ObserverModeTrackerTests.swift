@@ -608,7 +608,8 @@ private final class FakeProductsFetcher: ProductFetchable, @unchecked Sendable {
   func products(
     identifiers: Set<String>,
     forPaywall paywall: Paywall?,
-    placement: PlacementData?
+    placement: PlacementData?,
+    retriesOnError: Bool
   ) async throws -> Set<StoreProduct> {
     lock.lock()
     internalLookups += 1

@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Setup
 - Run `scripts/setup.sh` to initialize the development environment - installs SwiftLint and sets up git hooks
 - Install `xcodegen` if not already installed: `brew install xcodegen`
-- Pre-commit hooks automatically run `xcodegen` and update podspec version from Constants.swift
+- Pre-commit hooks automatically run `xcodegen`
 
 ### Building and Testing
 - **Build**: 
@@ -20,9 +20,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Project Generation**: Run `xcodegen` to regenerate Xcode project from `project.yml`
 
 ### Package Management
-- Swift Package Manager: Primary dependency management via `Package.swift`
-- CocoaPods: Also supported via `SuperwallKit.podspec`
-- Dependencies: `superscript-ios-next` at exact version 1.0.18 (slim binary-target distribution; replaces the legacy `Superscript-iOS` repo whose committed xcframework bloated clones). The podspec stays on the `Superscript` pod 1.0.17, since CocoaPods Trunk didn't accept 1.0.18; 1.0.18 only adds watchOS and tvOS slices, which CocoaPods doesn't install anyway
+- Swift Package Manager is the only way SuperwallKit is distributed, via `Package.swift`. CocoaPods no longer accepts new versions, so there's no podspec; 4.18.3 is the last version published there.
+- Dependencies: `superscript-ios-next` at exact version 1.0.18 (slim binary-target distribution; replaces the legacy `Superscript-iOS` repo whose committed xcframework bloated clones)
 
 ## Architecture Overview
 
@@ -62,7 +61,7 @@ SuperwallKit is an iOS SDK for remote paywall configuration and A/B testing. The
 - Don't add `#if compiler(...)` checks for anything below 6.2; only gate APIs newer than that (e.g. `compiler(>=6.3.2)` for iOS 26.4 StoreKit APIs).
 - Don't add `@available`/`#available` checks or fallback branches for iOS 15 or older (StoreKit 2, sheet detents, `UIMenu` buttons and friends are always there).
 - The package pins `swiftLanguageModes: [.v5]`. Moving to Swift 6 language mode is a separate change.
-- Keep the iOS and macOS deployment targets in `Package.swift`, `SuperwallKit.podspec` and `project.yml` in sync. watchOS and tvOS are Swift Package Manager only.
+- Keep the iOS and macOS deployment targets in `Package.swift` and `project.yml` in sync.
 
 ### watchOS and tvOS
 
@@ -81,16 +80,16 @@ SuperwallKit is an iOS SDK for remote paywall configuration and A/B testing. The
 
 ### Version Management
 
-When bumping the version, update all three files:
+When bumping the version, update both files:
 1. `Sources/SuperwallKit/Misc/Constants.swift` (line 21)
-2. `SuperwallKit.podspec` (s.version)
-3. `CHANGELOG.md` (add new version entry at top)
+2. `CHANGELOG.md` (add new version entry at top)
 
 - Follows semantic versioning
 - **Never use an `## Unreleased` heading in `CHANGELOG.md`.** Unreleased changes always live under the next concrete version number (e.g. `## 4.16.4`).
 - To pick that number, compare the version on `develop` with the version on `master`:
   - If develop's version is **above** master's, a release is already staged — add your entries to that existing top section. Do not bump again.
-  - If develop's version **equals** master's, start the next release: add a new version section and bump all three files together (patch/minor/major per the change).
+  - If develop's version **equals** master's, start the next release: add a new version section and bump both files together (patch/minor/major per the change).
+- A release pull request (into `master`) carries the `uitests-required` label, which makes the release run the UI tests first. `label-release-pr.yml` adds it when the pull request is opened; add it yourself if it's missing, and only take it off when asked.
 
 ### Testing
 
@@ -259,14 +258,39 @@ behind itself. Use `enqueue` for follow-up work, as the fetch does for its refre
 
 `PaywallViewControllerCache` keeps its controllers and the key of the one on screen in a `StateStore`,
 changed only by `PaywallViewControllerCacheUpdate` reducers, applied by
-`PaywallViewControllerCacheAction`s (save, remove, `removeAll`, presented, dismissed). The reducers
+`PaywallViewControllerCacheAction`s (save, remove, `removeAll`, unload, presented, dismissed). The reducers
 keep the on-screen key pointing at a cached controller: removing or replacing that controller clears
-it, and marking an uncached key as presented sets nothing. Otherwise a controller saved later under
-the key would be taken for the one on screen and survive `removeAll`. An action that drops a
+it, and marking a controller that isn't the one cached under its key as presented sets nothing.
+The one exception is a controller an unload dropped: the app or a presentation may still hold it,
+so the state remembers it without keeping it alive (`unloaded`), and if it appears before anything
+else is cached under its key it's cached again and marked as on screen. A removed controller isn't
+remembered, since a config refresh removes one whose paywall is out of date, and `removeAll` forgets
+the remembered ones, so a reset doesn't bring one back.
+Otherwise a controller saved later under the key would be taken for the one on screen and survive
+`removeAll`. An action that drops a
 controller hands it to `release` with `deferUntilUnlocked`, which lets go of it on the main thread.
 Never let a controller's last reference go with the store locked or off the main thread, since that
 tears down its views. Read the cache through `store.read`, never `store.state`: a copy of the
 controllers can outlive a removal on main and become a controller's last owner on another thread.
+A paywall reports its own appearing and dismissal with itself (`markPresented`, `markDismissed`);
+there's no way to mark one by key alone. One that finishes closing after another appeared leaves the
+other marked as on screen, and a controller the app still holds after a newer one replaced it in the
+cache isn't taken for the new one.
+
+### Preloading and unloading paywalls
+
+`preloadAllPaywalls()`, `preloadPaywalls(forPlacements:)`, `unloadPaywalls(forPlacements:)` and
+`unloadAllPaywalls()` each add one operation to `ConfigManager.preloadingCoordinator`, from the
+calling thread, so they run in the order the app calls them. Don't wrap one in a `Task` or run it
+off that queue: an unload that overtakes an earlier preload finds nothing to remove, and the
+preload then leaves its paywalls loaded. Unloading by placement removes the paywalls the user is
+assigned to in any audience of those placements, whether or not they'd be preloaded, and doesn't
+check whether another placement shows the same paywall. It drops only view controllers
+(`PaywallViewControllerCache.unload`), never one in a presentation (`isInPresentation`: asked to be
+shown, on screen or still closing), and keeps the fetched `Paywall`, so loading again needs no
+request. Controllers are matched by paywall id, not cache key, because the key holds the locale the
+paywall was loaded with. Each controller's own state is read before the cache is locked, and the
+`unload` action then removes only the ones still cached, in one step.
 
 ### Observer mode store
 
@@ -323,11 +347,17 @@ with `finish`, or later purchases the app makes are skipped.
 `PaywallViewController` is the `PaywallViewContext` of a `PaywallViewStore`. Its state
 (`PaywallViewState`) holds the paywall, the claims (`currentClaim` and `HandedOut`), the
 presentation `Phase` (idle, requested, appearing, presented, dismissing), the `Browser` (with the
-`CheckoutSheet` and what settled it) and the loading state. Request and occurrence are read from the
+`CheckoutSheet` and what settled it), the teleport its page has still to report on (`unsettledTeleportId`)
+and the loading state. Request and occurrence are read from the
 claim; `isPresented`, `isBrowserOpen`, macOS `isClosing` and friends are computed from the phase.
 Publishers, dismiss completions, views, timers and tasks stay on the view controller. Safari doesn't
 always report it closed (never on visionOS), so a link or checkout is only refused while a browser
 is really on screen (`isBrowserOnScreen`); a browser the state has open that isn't is forgotten.
+The same check decides whether the paywall's view going away is a browser covering it or a
+dismissal to report. When the paywall or a view controller it's inside is being dismissed
+(`isLeavingScreen`), it's a dismissal even with the browser still presented: UIKit keeps Safari as
+the presented view controller while both go, and an embedded paywall isn't itself the one being
+dismissed.
 
 - Change the state only by dispatching a `PaywallViewAction`: `.event(update)` for a plain
   `PaywallViewUpdate`, or a named action for anything with side effects. A store observer
@@ -356,7 +386,8 @@ by earlier versions once, then saves `savedPlacementsTrimVersion` in the store's
 number when adding to the unsaved names, so stores are cleaned again. The trim works in small steps
 on the context that saves placements, each queued behind whatever is waiting, because the whole of it
 takes seconds on a large store. Don't turn it into one long block: placements saved at launch and
-`reset()` would wait for it. Giving the freed space back means rewriting the whole store, which can't
+`reset()` would wait for it. Each search for placements that still have parameters starts after the
+last one found, so it never reads the ones already emptied again. Giving the freed space back means rewriting the whole store, which can't
 be split up, so it waits until the app goes to the background (`reclaimSpaceIfNeeded`) and asks the
 system to keep the app awake for it. It counts as done once SQLite has moved the rewrite into the
 main file (an empty -wal file), never by the file getting smaller: a new install has nothing to give
@@ -369,5 +400,6 @@ the next time, up to `spaceReclaimAttempts` times.
 - `SuperwallKitMac` in `project.yml` builds the Mac framework and runs `Tests/SuperwallKitMacTests`. Use `xcodebuild -project SuperwallKit.xcodeproj -scheme SuperwallKitMac -destination 'platform=macOS' test CODE_SIGNING_ALLOWED=NO` after `xcodegen`. The SDK minimum is macOS 12; the test runner requires macOS 14 with Xcode 26.
 - Paywall overlays use SDK-owned child windows, never add subviews directly to a customer's SwiftUI hosting view. Required host dimensions prevent cached `preferredContentSize` from resizing the window. Remove old web-view constraints when reusing a controller across styles.
 - Native Mac device identity is an app-scoped persistent UUID, not Apple's IDFV. Do not forward it as `idfv` to attribution partners. Native macOS skips MMP install matching until the backend accepts a Mac platform; never send it as an iOS install.
+- A Mac app's receipt is at `_MASReceipt/receipt` in every kind of build, so the iOS `sandboxReceipt` path check can't work there. Until `AppTransaction` answers, `MacBuildSignature` decides `isSandbox` on macOS and Mac Catalyst from how the app is signed: a TestFlight or development certificate, or the `get-task-allow` entitlement Xcode adds to a build it runs, is sandbox. Anything else is released, Developer ID and unsigned apps included, so don't turn it into "not the Mac App Store" or "no certificate".
 - Native teleport returns forward the page waiting-screen and return functions directly. iOS snapshot/background-task handling stays in the UIKit implementation; Mac pages keep rendering when the browser opens. Keep the page-function names and legacy fallbacks shared.
 - See `Sources/SuperwallKit/Documentation.docc/macOS.md` and `Examples/macOS` for platform behavior and integration instructions.

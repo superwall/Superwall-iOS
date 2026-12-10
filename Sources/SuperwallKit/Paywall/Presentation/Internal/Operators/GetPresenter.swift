@@ -153,7 +153,7 @@ extension Superwall {
       presentingWindow = UIWindow(windowScene: windowScene)
     }
 
-    presentingWindow?.rootViewController = PresentingWindowRootViewController(hostWindow: activeWindow)
+    presentingWindow?.prepareToPresentPaywall(over: activeWindow)
     presentationItems.window = presentingWindow
   }
 

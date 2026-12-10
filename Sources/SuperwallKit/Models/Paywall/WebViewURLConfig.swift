@@ -14,6 +14,7 @@ struct WebViewURLConfig: Codable {
 
 struct WebViewEndpoint: Codable, Equatable {
   var url: URL
+  /// How long to wait for the endpoint, in seconds. The backend sends it in milliseconds.
   let timeout: TimeInterval
   var percentage: Double
 
@@ -36,14 +37,14 @@ struct WebViewEndpoint: Codable, Equatable {
   init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     self.url = try container.decode(URL.self, forKey: .url)
-    self.timeout = try container.decode(Milliseconds.self, forKey: .timeoutMs) * 1000
+    self.timeout = try container.decode(Milliseconds.self, forKey: .timeoutMs) / 1000
     self.percentage = try container.decode(Double.self, forKey: .percentage)
   }
 
   func encode(to encoder: any Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(url, forKey: .url)
-    try container.encode(timeout / 1000, forKey: .timeoutMs)
+    try container.encode(timeout * 1000, forKey: .timeoutMs)
     try container.encode(percentage, forKey: .percentage)
   }
 }

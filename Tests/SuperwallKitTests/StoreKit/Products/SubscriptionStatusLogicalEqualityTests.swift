@@ -160,6 +160,59 @@ struct SubscriptionStatusLogicalEqualityTests {
     #expect(delegate.subscriptionStatusChanges.count == 3)
   }
 
+  // MARK: - EntitlementsInfo.active
+
+  @Test
+  func entitlementsActive_leavesOutInactiveEntitlementsOfAnActiveStatus() {
+    // EntitlementsInfo holds both unowned, so they're kept alive here.
+    let storage = StorageMock()
+    let delegateAdapter = SuperwallDelegateAdapter()
+    let entitlementsInfo = EntitlementsInfo(
+      storage: storage,
+      delegateAdapter: delegateAdapter,
+      isTesting: true
+    )
+    let status: SubscriptionStatus = .active([
+      enrichedEntitlement(id: "pro"),
+      enrichedEntitlement(id: "gold", isActive: false)
+    ])
+
+    entitlementsInfo.subscriptionStatusDidSet(status)
+
+    // `isActive` and `description` already ignore inactive entitlements;
+    // `active` must agree with them.
+    #expect(entitlementsInfo.active.map(\.id) == ["pro"])
+    #expect(status.isActive)
+
+    let onlyInactive: SubscriptionStatus = .active([enrichedEntitlement(id: "gold", isActive: false)])
+    entitlementsInfo.subscriptionStatusDidSet(onlyInactive)
+
+    #expect(entitlementsInfo.active.isEmpty)
+    #expect(!onlyInactive.isActive)
+    #expect(onlyInactive.description == "INACTIVE")
+    withExtendedLifetime((storage, delegateAdapter)) {}
+  }
+
+  @Test
+  func entitlementsActive_keepsEntitlementsTheAppBuildsById() {
+    let storage = StorageMock()
+    let delegateAdapter = SuperwallDelegateAdapter()
+    let entitlementsInfo = EntitlementsInfo(
+      storage: storage,
+      delegateAdapter: delegateAdapter,
+      isTesting: true
+    )
+    // What `Superwall.shared.subscriptionStatus = .active([Entitlement(id: "pro")])` sets.
+    let status: SubscriptionStatus = .active([Entitlement(id: "pro")])
+
+    entitlementsInfo.subscriptionStatusDidSet(status)
+
+    #expect(entitlementsInfo.active.map(\.id) == ["pro"])
+    #expect(status.isActive)
+    #expect(status.description == "ACTIVE")
+    withExtendedLifetime((storage, delegateAdapter)) {}
+  }
+
   private func waitUntil(
     timeout: TimeInterval = 2,
     _ condition: @escaping () -> Bool

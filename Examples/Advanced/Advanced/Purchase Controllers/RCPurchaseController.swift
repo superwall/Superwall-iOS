@@ -13,12 +13,15 @@ import RevenueCat
 
 enum PurchasingError: LocalizedError {
   case sk2ProductNotFound
+  case monthlyPlanNotFound(String)
 
   var errorDescription: String? {
     switch self {
     case .sk2ProductNotFound:
       return "Superwall didn't pass a StoreKit 2 product to purchase. Are you sure you're not "
         + "configuring Superwall with a SuperwallOption to use StoreKit 1?"
+    case .monthlyPlanNotFound(let productId):
+      return "RevenueCat didn't return a monthly billing plan for \(productId)."
     }
   }
 }
@@ -86,7 +89,7 @@ final class RCPurchaseController: PurchaseController {
       guard let sk2Product = product.sk2Product else {
         throw PurchasingError.sk2ProductNotFound
       }
-      let storeProduct = RevenueCat.StoreProduct(sk2Product: sk2Product)
+      let storeProduct = try await revenueCatProduct(for: product, sk2Product: sk2Product)
       let revenueCatResult = try await Purchases.shared.purchase(product: storeProduct)
       if revenueCatResult.userCancelled {
         return .cancelled
@@ -102,6 +105,25 @@ final class RCPurchaseController: PurchaseController {
     } catch {
       return .failed(error)
     }
+  }
+
+  /// Returns the RevenueCat product to purchase.
+  ///
+  /// A yearly subscription paid monthly is the same App Store product as the one paid up front,
+  /// so RevenueCat tells them apart by the identifier: `product_id:monthly` is the monthly
+  /// billing plan. Needs RevenueCat 5.76.0+.
+  private func revenueCatProduct(
+    for product: SuperwallKit.StoreProduct,
+    sk2Product: StoreKit.Product
+  ) async throws -> RevenueCat.StoreProduct {
+    if product.billingPlanType != .monthly {
+      return RevenueCat.StoreProduct(sk2Product: sk2Product)
+    }
+    let monthlyPlanId = "\(product.productIdentifier):monthly"
+    guard let storeProduct = await Purchases.shared.products([monthlyPlanId]).first else {
+      throw PurchasingError.monthlyPlanNotFound(product.productIdentifier)
+    }
+    return storeProduct
   }
 
   // MARK: Handle Restores

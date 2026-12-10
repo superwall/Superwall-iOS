@@ -11,6 +11,35 @@ import Foundation
 struct SuperwallProductsResponse: Decodable {
   /// The list of products.
   let data: [SuperwallProduct]
+
+  enum CodingKeys: String, CodingKey {
+    case data
+  }
+
+  init(data: [SuperwallProduct]) {
+    self.data = data
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    // Decode product by product, so one malformed product doesn't lose all the others.
+    let products = try container.decode([Throwable<SuperwallProduct>].self, forKey: .data)
+    var decoded: [SuperwallProduct] = []
+    for product in products {
+      switch product.result {
+      case .success(let product):
+        decoded.append(product)
+      case .failure(let error):
+        Logger.debug(
+          logLevel: .warn,
+          scope: .network,
+          message: "Skipped a product from the products endpoint that couldn't be read.",
+          error: error
+        )
+      }
+    }
+    data = decoded
+  }
 }
 
 /// A product from the Superwall catalog.
@@ -45,13 +74,54 @@ public struct SuperwallProduct: Decodable, Sendable {
   public let storefront: String
 }
 
+extension SuperwallProduct {
+  enum CodingKeys: String, CodingKey {
+    case object
+    case identifier
+    case name
+    case platform
+    case price
+    case subscription
+    case entitlements
+    case storefront
+  }
+
+  /// Decodes leniently: `object`, `entitlements` and `storefront` fall back to defaults when
+  /// they're missing, instead of failing the product.
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    object = try container.decodeIfPresent(String.self, forKey: .object) ?? "product"
+    identifier = try container.decode(String.self, forKey: .identifier)
+    name = try container.decodeIfPresent(String.self, forKey: .name)
+    platform = try container.decode(SuperwallProductPlatform.self, forKey: .platform)
+    price = try container.decodeIfPresent(SuperwallProductPrice.self, forKey: .price)
+    subscription = try container.decodeIfPresent(SuperwallProductSubscription.self, forKey: .subscription)
+    entitlements = try container.decodeIfPresent([SuperwallEntitlementRef].self, forKey: .entitlements) ?? []
+    storefront = try container.decodeIfPresent(String.self, forKey: .storefront) ?? ""
+  }
+}
+
 /// Reference to an entitlement.
 public struct SuperwallEntitlementRef: Decodable, Sendable {
   /// The entitlement identifier.
   public let identifier: String
 
-  /// The type of entitlement.
+  /// The type of entitlement. Empty when the response doesn't include it.
   public let type: String
+}
+
+extension SuperwallEntitlementRef {
+  enum CodingKeys: String, CodingKey {
+    case identifier
+    case type
+  }
+
+  /// A missing `type` decodes as empty instead of failing the product.
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    identifier = try container.decode(String.self, forKey: .identifier)
+    type = try container.decodeIfPresent(String.self, forKey: .type) ?? ""
+  }
 }
 
 /// The platform a product is available on.
@@ -92,6 +162,17 @@ public struct SuperwallProductSubscription: Decodable, Sendable {
     case periodCount = "period_count"
     case trialPeriodDays = "trial_period_days"
     case trialPeriodPrice = "trial_period_price"
+  }
+}
+
+extension SuperwallProductSubscription {
+  /// A missing `period_count` means one period.
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    period = try container.decode(SuperwallSubscriptionPeriod.self, forKey: .period)
+    periodCount = try container.decodeIfPresent(Int.self, forKey: .periodCount) ?? 1
+    trialPeriodDays = try container.decodeIfPresent(Int.self, forKey: .trialPeriodDays)
+    trialPeriodPrice = try container.decodeIfPresent(SuperwallProductPrice.self, forKey: .trialPeriodPrice)
   }
 }
 

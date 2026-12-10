@@ -299,6 +299,8 @@ struct MMPInstallMatchConfigTests {
     let dependencyContainer = DependencyContainer()
     let manager = dependencyContainer.mmpAttributionManager!
     let finished = Counter()
+    // Taken before the match starts, so the wait can't measure shorter than the match.
+    let start = Date()
 
     // The match finishes a moment later, so the paywall only sees it finished
     // if it actually waited.
@@ -310,7 +312,6 @@ struct MMPInstallMatchConfigTests {
     }
     dependencyContainer.configManager.store.update(ConfigUpdate.retrieved(makeConfig(mmpEnabled: true)))
 
-    let start = Date()
     await manager.waitForPendingMatch(
       ifUsedBy: makeTrigger(expression: "user.acquisition_source == \"tiktok\""),
       timeout: 10
