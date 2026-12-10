@@ -163,23 +163,28 @@ actor SK2ReceiptManager: ReceiptManagerType {
     var capturedWillRenew: Bool?
     var capturedOfferType: LatestSubscription.OfferType?
 
+    var lapsedProductIds: Set<String> = []
+
     entitlementsByProductId = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
       from: txnsPerEntitlement,
       rawEntitlementsByProductId: entitlementsByProductId,
       productIdsByEntitlementId: productIdsByEntitlementId,
       subscriptions: &subscriptions,
       subscriptionStatusProvider: StoreKitSubscriptionStatusProvider(),
-      enableExperimentalDeviceVariables: enableExperimentalDeviceVariables
-    ) { state, willRenew, offerType in
-      capturedState = state
-      capturedWillRenew = willRenew
-      capturedOfferType = offerType
-    }
+      enableExperimentalDeviceVariables: enableExperimentalDeviceVariables,
+      onLatestSubscriptionUpdate: { state, willRenew, offerType in
+        capturedState = state
+        capturedWillRenew = willRenew
+        capturedOfferType = offerType
+      },
+      onLapsedProductIds: { lapsedProductIds = $0 }
+    )
 
     purchases = Self.correctPurchases(
       purchases,
       entitlementsByProductId: entitlementsByProductId,
-      subscriptions: subscriptions
+      subscriptions: subscriptions,
+      lapsedProductIds: lapsedProductIds
     )
 
     // Update actor-isolated properties after the async call
@@ -212,9 +217,11 @@ actor SK2ReceiptManager: ReceiptManagerType {
   ///
   /// A refund may revoke the subscription but individual transactions in
   /// Transaction.all may still appear active (no revocationDate). The
-  /// entitlement's state from subscriptionStatus is authoritative, so if
-  /// all entitlements for a product are revoked/expired we mark the
-  /// purchase as inactive.
+  /// state from subscriptionStatus is authoritative for its subscription
+  /// group, so a purchase is marked inactive if its group grants nothing
+  /// (`lapsedProductIds`) or all entitlements for its product are
+  /// revoked/expired. Another group keeping the same entitlement active
+  /// doesn't make a refunded purchase active.
   ///
   /// The reverse holds in a billing grace period: the latest transaction
   /// has expired, but Apple keeps the subscriber's access, so its purchase
@@ -222,7 +229,8 @@ actor SK2ReceiptManager: ReceiptManagerType {
   static func correctPurchases(
     _ purchases: Set<Purchase>,
     entitlementsByProductId: [String: Set<Entitlement>],
-    subscriptions: [SubscriptionTransaction]
+    subscriptions: [SubscriptionTransaction],
+    lapsedProductIds: Set<String>
   ) -> Set<Purchase> {
     var correctedPurchases: Set<Purchase> = []
     for purchase in purchases {
@@ -230,6 +238,7 @@ actor SK2ReceiptManager: ReceiptManagerType {
       let allRevokedOrExpired = !productEntitlements.isEmpty && productEntitlements.allSatisfy {
         !$0.isActive
       }
+      let isLapsed = allRevokedOrExpired || lapsedProductIds.contains(purchase.id)
       let isInGracePeriod = subscriptions.contains {
         $0.isInGracePeriod
           && $0.productId == purchase.id
@@ -239,7 +248,7 @@ actor SK2ReceiptManager: ReceiptManagerType {
         correctedPurchases.insert(
           Purchase(id: purchase.id, isActive: true, purchaseDate: purchase.purchaseDate)
         )
-      } else if allRevokedOrExpired && purchase.isActive {
+      } else if isLapsed && purchase.isActive {
         correctedPurchases.insert(
           Purchase(id: purchase.id, isActive: false, purchaseDate: purchase.purchaseDate)
         )

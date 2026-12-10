@@ -1015,6 +1015,7 @@
 		B91D4755E1FDCBBC2D3CD8C3 /* InternalPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B36299FDDEC7022F0F45A801 /* InternalPresentation.swift */; };
 		B967996F7B613CDD028E6658 /* LoggerMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4976DC691C3001D7B49DE270 /* LoggerMock.swift */; };
 		B9964D534AC18F336FF95282 /* CustomStoreCheckout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 423DA7BED2F088AC6F8E7038 /* CustomStoreCheckout.swift */; };
+		B9ED431D81539A70E2C7C504 /* PerGroupEntitlementResolutionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF4EA45EDA660CBBA6F97990 /* PerGroupEntitlementResolutionTests.swift */; };
 		BA0F9C3C11CD8F5367839DA6 /* SuperwallEventObjc.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63F4E993A2A86075BB6FB9FD /* SuperwallEventObjc.swift */; };
 		BA1416132CD360BCBA93D698 /* WebArchiveFileSytemManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCC728E79E36A4CDD87F3078 /* WebArchiveFileSytemManager.swift */; };
 		BA51F11F0D8A6AAFAA5E1D36 /* CustomerCenterDependenciesMocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 829E0F3170048583855173A7 /* CustomerCenterDependenciesMocks.swift */; };
@@ -2269,6 +2270,7 @@
 		EE875868E6FD1F70A32C9614 /* EntitlementUnknownFieldsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntitlementUnknownFieldsTests.swift; sourceTree = "<group>"; };
 		EEE0510BC2F7917AA57B896D /* AlertControllerFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertControllerFactory.swift; sourceTree = "<group>"; };
 		EF301A818CE83F4EBB3A7003 /* TestModeManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestModeManager.swift; sourceTree = "<group>"; };
+		EF4EA45EDA660CBBA6F97990 /* PerGroupEntitlementResolutionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerGroupEntitlementResolutionTests.swift; sourceTree = "<group>"; };
 		EFA6E24E16D14D1A71DC568F /* GetPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GetPresenter.swift; sourceTree = "<group>"; };
 		F0846AAAB3C367F0CFD12F03 /* StandardEventPlacementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandardEventPlacementTests.swift; sourceTree = "<group>"; };
 		F115F0BE94943D7B60CDDD4A /* LogPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogPresentation.swift; sourceTree = "<group>"; };
@@ -4011,6 +4013,7 @@
 			children = (
 				C58AE43284A4CA189838C785 /* EntitlementProcessorTests.swift */,
 				426257A9DFC90B9591489C30 /* MockReceiptData.swift */,
+				EF4EA45EDA660CBBA6F97990 /* PerGroupEntitlementResolutionTests.swift */,
 				A5835332B3293CD8D95892EB /* ReceiptManagerPurchasedProductFetchTests.swift */,
 				41BC64245E011EF07D9A195A /* ReceiptManagerTests.swift */,
 				6D188CC7A867F9FF40F9D676 /* ReceiptManagerTrialEligibilityTests.swift */,
@@ -5121,6 +5124,7 @@
 				AB3C5D229DF564070A28A5E3 /* PaywallViewControllerDrawerTests.swift in Sources */,
 				23B3FC8CB1F80BB062617A2B /* PaywallViewControllerMock.swift in Sources */,
 				BCBD928E0C0860FD4A49301E /* PaywallViewStateTests.swift in Sources */,
+				B9ED431D81539A70E2C7C504 /* PerGroupEntitlementResolutionTests.swift in Sources */,
 				C7C0A80CE6A09FFF30EDDC94 /* PermissionStatusTests.swift in Sources */,
 				F85171E410F9D816047FA411 /* PermissionTypeTests.swift in Sources */,
 				DD2407F79E09F921EB1581FE /* PlacementsQueueTests.swift in Sources */,
