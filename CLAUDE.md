@@ -310,7 +310,41 @@ rebuilds `customerInfo` from the publication's `after` state, never by reading t
 `web` still reads the saved redeem response, outside the store. The saved grants and product map are
 read on a background queue that starts in `init`, never on the thread that creates the object;
 `store` waits for that read, so nothing sees them empty. Go through `store`, not `loadedStore`.
-`TestModeManager.subscriptionStatusOverride` reads test mode and its status in one locked step.
+`TestModeManager.overriddenSubscriptionStatus` reads test mode and its status in one locked step.
+
+### Test mode store
+
+`TestModeManager` keeps test mode in a `StateStore` (compare with Android's `TestModeState.kt`).
+`TestModeState.mode` is `.inactive`, or `.active` with the reason and a session: products, free
+trial override, and one `entitlements` value, `.untouched` until the tester chooses or buys
+something, then `.kept(Set<Entitlement>)`. The entitlement IDs, the subscription status and the
+customer info test mode keeps are all worked out from it, never stored. `TestModeUpdate` reducers are
+the only way it changes; everything but `activated` leaves an inactive state alone, and
+`deactivated` drops the whole session. A purchase adds the bought entitlements as subscribed and
+keeps the others as the tester set them.
+
+Changes go through `TestModeAction`s (`testModeManager.dispatch`), which return the state before and
+after in one locked step: use `justActivated`/`justDeactivated` rather than reading `isTestMode`
+again. Purchases, restores and the modal's result are dropped while test mode is off. Every change
+to the kept entitlements saves whether one is active (`saveHasActiveSubscription`), since the next
+launch reads that to tell a test status from a real subscription. Side effects
+are the `TestModeContext` methods. `clearSavedSettings` runs through `deferUntilUnlocked`, because
+removing a `UserDefaults` key calls the app's observers on the spot. The status and customer info
+reach the rest of the SDK through
+`publishOverrides`/`publishTestModeEnded`, which queue sends on the manager's `SerialTaskCoordinator`.
+Each send reads the session when it runs, so a send queued before test mode turned off sends nothing.
+Callers that need the send to have landed `await finishPublishing()`, as `processConfig` does
+before loading real purchases.
+
+With a purchase controller the app owns the assigned status, so test mode never writes it. The sink
+publishes `SubscriptionStatusChange.testModeChange`, which only reads test mode's override again, and
+publishes it once more when test mode ends, so the status goes back to what the controller last
+assigned. Without a purchase controller the sink assigns the test status, and `.inactive` when test
+mode ends, before the real purchases load.
+
+The modal is how the status first gets set in test mode, which loads no real purchases. When it
+can't be shown (UIKit refuses it, it never appears, or there's no window to show it on), the saved
+settings are applied instead, so the status is never left unset.
 
 ### Observer mode store
 

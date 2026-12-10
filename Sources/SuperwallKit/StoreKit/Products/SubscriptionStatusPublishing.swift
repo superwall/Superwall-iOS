@@ -177,7 +177,7 @@ struct StatusWithGrants: Equatable {
 
 extension Superwall: EntitlementsPublishing {
   func currentTestModeOverride() -> SubscriptionStatus? {
-    return dependencyContainer.testModeManager?.subscriptionStatusOverride
+    return dependencyContainer.testModeManager?.overriddenSubscriptionStatus
   }
 
   /// Emits the status and rebuilds customer info from the state this change

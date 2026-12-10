@@ -76,25 +76,28 @@ final class EntitlementsPublishingTests {
     #expect(activeIds(superwall.customerInfo) == ["pro"])
   }
 
-  /// Test mode writes its override on one thread while a status change reads
+  /// Test mode changes its override on one thread while a status change reads
   /// it on another.
   @Test func testModeOverride_isReadWhileItsWritten() async {
     let options = SuperwallOptions()
     options.testModeBehavior = .always
     let dependencyContainer = DependencyContainer(options: options, cache: CacheMock())
     let superwall = Superwall(dependencyContainer: dependencyContainer)
-    let testModeManager: TestModeManager = dependencyContainer.testModeManager
+    let isolated = IsolatedDefaults()
+    defer { isolated.remove() }
+    // Sends nothing to `Superwall.shared`.
+    let testModeManager = dependencyContainer.silentTestModeManager(defaults: isolated.defaults)
     testModeManager.evaluateTestMode(config: .stub(), options: options)
-    let statuses: [SubscriptionStatus] = [
-      .inactive,
-      .active([appStoreEntitlement("pro")]),
-      .active([appStoreEntitlement("pro"), appStoreEntitlement("plus")])
+    let picks: [Set<Entitlement>] = [
+      [],
+      [appStoreEntitlement("pro")],
+      [appStoreEntitlement("pro"), appStoreEntitlement("plus")]
     ]
 
     await withTaskGroup(of: Void.self) { group in
       for index in 0..<500 {
         group.addTask {
-          testModeManager.overriddenSubscriptionStatus = statuses[index % statuses.count]
+          testModeManager.dispatch(.restored(picks[index % picks.count]))
         }
         group.addTask {
           _ = superwall.currentTestModeOverride()
@@ -102,8 +105,9 @@ final class EntitlementsPublishingTests {
       }
     }
 
-    testModeManager.overriddenSubscriptionStatus = .inactive
+    testModeManager.dispatch(.restored([]))
     #expect(superwall.currentTestModeOverride() == .inactive)
+    await testModeManager.finishPublishing()
   }
 
   /// The status-change event lists the grants that were in place when that

@@ -612,38 +612,24 @@ class ConfigManager {
     let testModeManager = factory.makeTestModeManager()
 
     // Evaluate test mode before loading products
-    let wasTestMode = testModeManager.isTestMode
-    let testModeReason = testModeManager.evaluateTestMode(config: config, options: options)
+    let testMode = testModeManager.evaluateTestMode(config: config, options: options)
+    let isTestMode = testMode.after.isActive
     storeAndApply(
       config,
-      keepingForNextLaunch: testModeReason?.comesFromConfig != true
+      keepingForNextLaunch: testMode.after.reason?.comesFromConfig != true
     )
-    let testModeJustActivated = !wasTestMode && testModeManager.isTestMode
-    let testModeJustDeactivated = wasTestMode && !testModeManager.isTestMode
+    // Turning test mode off hands the status back to the SDK. That has to
+    // land before the purchases below set the real one.
+    await testModeManager.finishPublishing()
 
     var hasPublishedConfig = false
-    if testModeManager.isTestMode {
+    if isTestMode {
       // In test mode, fetch products from API instead of StoreKit
       await fetchTestModeProducts(testModeManager: testModeManager)
     } else {
-      // If test mode was just turned off, reset subscription status
-      // so stale test entitlements don't persist. Skip when using an
-      // external purchase controller — it owns the status and
-      // loadPurchasedProducts / the controller itself will restore it.
-      if testModeJustDeactivated,
-        !factory.makeHasExternalPurchaseController() {
-        Superwall.shared.setSubscriptionStatus(assigned: .inactive)
-        // Granted entitlements survive test mode, so the customer info has
-        // to keep carrying them while the status does.
-        Superwall.shared.customerInfo = CustomerInfo(
-          subscriptions: [],
-          nonSubscriptions: [],
-          entitlements: []
-        ).merging(with: .blank(), granting: entitlementsInfo.granted)
-      }
       // The saved copy from a test-mode launch can still hold test
       // entitlements, so it isn't restored when test mode just turned off.
-      if let savedCustomerInfo = savedCustomerInfo, !testModeJustDeactivated {
+      if let savedCustomerInfo = savedCustomerInfo, !testMode.justDeactivated {
         await factory.restorePurchases(
           from: savedCustomerInfo,
           grantedEntitlements: entitlementsInfo.granted,
@@ -663,7 +649,7 @@ class ConfigManager {
       }
     }
 
-    if !testModeManager.isTestMode {
+    if !isTestMode {
       Task {
         await webEntitlementRedeemer.pollWebEntitlements(config: config, isFirstTime: isFirstTime)
       }
@@ -673,9 +659,8 @@ class ConfigManager {
     }
 
     // Show test mode alert if it's the first time OR if test mode just became active
-    if isFirstTime || testModeJustActivated,
-      testModeManager.isTestMode,
-      let reason = testModeManager.testModeReason {
+    if isFirstTime || testMode.justActivated,
+      let reason = testMode.after.reason {
       if DevMode.isActive(options) {
         await applyDefaultTestModeState(testModeManager: testModeManager)
       } else {
@@ -973,7 +958,7 @@ class ConfigManager {
   private func fetchTestModeProducts(testModeManager: TestModeManager) async {
     do {
       let response = try await network.getSuperwallProducts()
-      testModeManager.setProducts(response.data)
+      testModeManager.dispatch(.productsLoaded(response.data))
 
       // Also populate storeKitManager.productsById with test products
       for superwallProduct in response.data {
@@ -1002,17 +987,8 @@ class ConfigManager {
   /// starts inactive so paywalls present, and purchases flip them for real.
   @MainActor
   private func applyDefaultTestModeState(testModeManager: TestModeManager) async {
-    testModeManager.setEntitlements([])
-    let testModeCustomerInfo = CustomerInfo(
-      subscriptions: [],
-      nonSubscriptions: [],
-      entitlements: []
-    )
-    testModeManager.overriddenCustomerInfo = testModeCustomerInfo
-    Superwall.shared.customerInfo = testModeCustomerInfo
-    testModeManager.overriddenSubscriptionStatus = .inactive
-    Superwall.shared.setSubscriptionStatus(assigned: .inactive)
-    storage.save(false, forType: IsTestModeActiveSubscription.self)
+    testModeManager.dispatch(.defaultsApplied)
+    await testModeManager.finishPublishing()
   }
 
   /// Test mode never turns on where the SDK has no screens to show, so this
@@ -1020,23 +996,31 @@ class ConfigManager {
   @MainActor
   private func presentTestModeModal(reason: TestModeReason, config: Config) async {
     #if canImport(WebKit)
+    let testModeManager = factory.makeTestModeManager()
+    let allEntitlementIds = config.products.flatMap { $0.entitlements.map { $0.id } }
+    let availableEntitlements = Array(Set(allEntitlementIds)).sorted()
     #if os(macOS)
     // Without a window to attach to, as in a menu bar app, the modal opens a window of its own.
     let rootVC = PlatformApplication.sharedApplication?.activeWindow?.rootViewController
     #else
     guard let rootVC = PlatformApplication.sharedApplication?.activeWindow?.rootViewController else {
+      Logger.debug(
+        logLevel: .warn,
+        scope: .superwallCore,
+        message: "There's no window to show the test mode sheet on, so using the saved test mode settings."
+      )
+      await applySavedTestModeSettings(
+        testModeManager: testModeManager,
+        availableEntitlements: availableEntitlements
+      )
       return
     }
     #endif
 
-    let testModeManager = factory.makeTestModeManager()
     let identityManager = testModeManager.identityManager
     let userId = identityManager.userId
     let isIdentified = identityManager.isLoggedIn
     let hasPurchaseController = factory.makeHasExternalPurchaseController()
-
-    let allEntitlementIds = config.products.flatMap { $0.entitlements.map { $0.id } }
-    let availableEntitlements = Array(Set(allEntitlementIds)).sorted()
 
     await Superwall.shared.track(InternalSuperwallEvent.TestModeModalOpen())
 
@@ -1049,6 +1033,7 @@ class ConfigManager {
       initialFreeTrialOverride: testModeManager.freeTrialOverride,
       apiKey: storage.apiKey,
       networkEnvironment: options.networkEnvironment,
+      defaults: testModeManager.defaults,
       from: rootVC
     )
 
@@ -1057,35 +1042,34 @@ class ConfigManager {
       freeTrialOverride: result.freeTrialOverride.rawValue
     ))
 
-    // Set the selected entitlements on the test mode manager
-    let entitlementIds = Set(result.entitlements.map { $0.id })
-    testModeManager.setEntitlements(entitlementIds)
-
-    // Apply the free trial override
-    testModeManager.freeTrialOverride = result.freeTrialOverride
-
-    // Create test mode CustomerInfo with selected entitlements
-    // This is separate from real device purchases
-    let testModeCustomerInfo = CustomerInfo(
-      subscriptions: [],
-      nonSubscriptions: [],
-      entitlements: Array(result.entitlements)
-    )
-    testModeManager.overriddenCustomerInfo = testModeCustomerInfo
-    Superwall.shared.customerInfo = testModeCustomerInfo
-
-    // Update subscription status based on whether any entitlements are active
-    let hasActiveEntitlements = result.entitlements.contains { $0.isActive }
-    if hasActiveEntitlements {
-      let status = SubscriptionStatus.active(result.entitlements)
-      testModeManager.overriddenSubscriptionStatus = status
-      Superwall.shared.setSubscriptionStatus(assigned: status)
-      storage.save(true, forType: IsTestModeActiveSubscription.self)
-    } else {
-      testModeManager.overriddenSubscriptionStatus = .inactive
-      Superwall.shared.setSubscriptionStatus(assigned: .inactive)
-      storage.save(false, forType: IsTestModeActiveSubscription.self)
-    }
+    testModeManager.dispatch(.modalClosed(
+      entitlements: result.entitlements,
+      freeTrialOverride: result.freeTrialOverride
+    ))
+    await testModeManager.finishPublishing()
     #endif
   }
+
+  #if canImport(WebKit) && !os(macOS)
+  /// Applies what the tester chose the last time the test mode modal closed,
+  /// for a launch with no window to show it on, such as one in the
+  /// background. Test mode loads no real purchases, so without this nothing
+  /// would set the subscription status and paywalls would wait on it.
+  @MainActor
+  func applySavedTestModeSettings(
+    testModeManager: TestModeManager,
+    availableEntitlements: [String]
+  ) async {
+    let saved = TestModeModalResult.saved(
+      in: testModeManager.defaults,
+      availableEntitlements: availableEntitlements,
+      initialFreeTrialOverride: testModeManager.freeTrialOverride
+    )
+    testModeManager.dispatch(.modalClosed(
+      entitlements: saved.entitlements,
+      freeTrialOverride: saved.freeTrialOverride
+    ))
+    await testModeManager.finishPublishing()
+  }
+  #endif
 }
