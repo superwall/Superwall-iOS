@@ -20,26 +20,38 @@ protocol TestModeStatusSink {
 
 /// Sends test mode's status and customer info to `Superwall.shared`.
 struct SuperwallTestModeStatusSink: TestModeStatusSink {
-  /// An external purchase controller owns the status, and restores it itself
-  /// once test mode turns off.
+  /// Replaced in tests.
+  var superwall: () -> Superwall = { Superwall.shared }
+  /// An external purchase controller owns the assigned status. Test mode
+  /// only covers it, so the status goes back to what the controller last
+  /// assigned once test mode turns off.
   var hasExternalPurchaseController: () -> Bool = { false }
   var grantedEntitlements: () -> Set<Entitlement> = { [] }
 
   @MainActor
   func send(customerInfo: CustomerInfo, status: SubscriptionStatus) {
-    Superwall.shared.customerInfo = customerInfo
-    Superwall.shared.setSubscriptionStatus(assigned: status)
+    let superwall = superwall()
+    superwall.customerInfo = customerInfo
+    if hasExternalPurchaseController() {
+      superwall.publishSubscriptionStatus(.testModeChange)
+      return
+    }
+    superwall.setSubscriptionStatus(assigned: status)
   }
 
   @MainActor
   func sendTestModeEnded() {
+    let superwall = superwall()
     if hasExternalPurchaseController() {
+      // The purchase controller may only assign a status when its own
+      // purchases change, so the one it last assigned is published again.
+      superwall.publishSubscriptionStatus(.testModeChange)
       return
     }
-    Superwall.shared.setSubscriptionStatus(assigned: .inactive)
+    superwall.setSubscriptionStatus(assigned: .inactive)
     // Granted entitlements survive test mode, so the customer info has to
     // keep carrying them while the status does.
-    Superwall.shared.customerInfo = CustomerInfo(
+    superwall.customerInfo = CustomerInfo(
       subscriptions: [],
       nonSubscriptions: [],
       entitlements: []

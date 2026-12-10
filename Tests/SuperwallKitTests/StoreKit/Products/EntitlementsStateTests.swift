@@ -197,6 +197,22 @@ struct EntitlementsStateReducerTests {
     #expect(state.status == .active([grant]))
   }
 
+  @Test func testModeChanged_setsTheOverride_andLeavesTheAssignedStatusAlone() {
+    let grant = entitlement("granted")
+    var state = reduce([
+      .grantsChanged([grant], testMode: .off),
+      .developerAssignedStatus(status("own"), testMode: .off),
+      .testModeChanged(.overriding(status("simulated")))
+    ])
+    #expect(state.assignedStatus == status("own"))
+    #expect(state.granted == [grant])
+    #expect(state.status == status("simulated"))
+
+    state = reduce([.testModeChanged(.off)], from: state)
+    #expect(state.assignedStatus == status("own"))
+    #expect(state.status == .active([entitlement("own"), grant]))
+  }
+
   @Test func testModeOverride_isBuiltFromAnOptional() {
     #expect(TestModeOverride(nil) == .off)
     #expect(TestModeOverride(.inactive) == .overriding(.inactive))
@@ -322,6 +338,29 @@ struct EntitlementsActionTests {
     context.override.mutate { $0 = nil }
     let merged = context.dispatch(.changeStatus(.sdkAssignment(.inactive)))
     #expect(merged.status == .inactive)
+  }
+
+  @Test func testModeChange_publishesTheOverride_andSavesNothing() {
+    let context = FakeEntitlementsContext()
+    context.dispatch(.changeStatus(.developerAssignment(status("own"))))
+    context.calls.mutate { $0 = [] }
+
+    context.override.mutate { $0 = status("simulated") }
+    let overridden = context.dispatch(.changeStatus(.testModeChange))
+    #expect(overridden.assignedStatus == status("own"))
+    #expect(context.calls.value == [
+      .queuePublication(status("simulated")),
+      .deliverPublications(storeLocked: false)
+    ])
+
+    context.calls.mutate { $0 = [] }
+    context.override.mutate { $0 = nil }
+    let handedBack = context.dispatch(.changeStatus(.testModeChange))
+    #expect(handedBack.testMode == .off)
+    #expect(context.calls.value == [
+      .queuePublication(status("own")),
+      .deliverPublications(storeLocked: false)
+    ])
   }
 
   @Test func receiveProductEntitlements_savesOnlyAChange_andPublishesNothing() {

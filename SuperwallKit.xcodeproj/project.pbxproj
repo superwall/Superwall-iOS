@@ -564,6 +564,7 @@
 		684B7D4BC1DA548B44B49EB3 /* UIViewController+AsyncPresent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69A4D77D819DDB696834E1B7 /* UIViewController+AsyncPresent.swift */; };
 		6897B0B9E3BC760FBCA2AB7C /* InternalPurchaseController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B5B7A4C7137EB233CC1262 /* InternalPurchaseController.swift */; };
 		68AF64973AC860BE2A41B8D4 /* LoadingInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57478172574516BD5EDD254A /* LoadingInfo.swift */; };
+		68E82173BE79F9F87F67DACA /* TestModeStatusSinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2972390B5517C11A8104CC9F /* TestModeStatusSinkTests.swift */; };
 		68ECCE1A2645D6085CB8F56A /* ShimmerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D123D95036ED6CE3B097BBF0 /* ShimmerView.swift */; };
 		6920DAD7B0AFCC8C691E2CBB /* PurchaseCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E4A9BDC6252EE01D88197D /* PurchaseCardView.swift */; };
 		698646693937FE5DFD307EE9 /* TestModeModalViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C8FD734F57A50B6EAFBF833 /* TestModeModalViewController.swift */; };
@@ -1565,6 +1566,7 @@
 		2845A6B61C43D18F869D750E /* Model.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = Model.xcdatamodel; sourceTree = "<group>"; };
 		2888B05A273E9EB6E9382332 /* UIColor+Hex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIColor+Hex.swift"; sourceTree = "<group>"; };
 		28A1C8B0D79B8AC70ECF0CBB /* ConfigState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigState.swift; sourceTree = "<group>"; };
+		2972390B5517C11A8104CC9F /* TestModeStatusSinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestModeStatusSinkTests.swift; sourceTree = "<group>"; };
 		299441C3A6D3948BC5E0C741 /* PaywallInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallInfo.swift; sourceTree = "<group>"; };
 		299F91895EE88281B5ED8320 /* SWBounceButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SWBounceButton.swift; sourceTree = "<group>"; };
 		29E672B0703E6D85A3C65888 /* StoreTransactionType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTransactionType.swift; sourceTree = "<group>"; };
@@ -3116,6 +3118,7 @@
 				75BE3E4AE2C7C2D879010B05 /* TestModeManagerTests.swift */,
 				701D6015B3D9E179D4E79282 /* TestModeModalTests.swift */,
 				C2D0172DEF427F7476CFAFC8 /* TestModeStateTests.swift */,
+				2972390B5517C11A8104CC9F /* TestModeStatusSinkTests.swift */,
 				38CFE5D31B49B7613DA1302C /* TestModeTransactionHandlerTests.swift */,
 			);
 			path = TestMode;
@@ -5158,6 +5161,7 @@
 				ED8C20A36E6DF6AC419108C5 /* TestModeModalTests.swift in Sources */,
 				A84304EC10CBF75C5A65DACD /* TestModeSettingsStoreTests.swift in Sources */,
 				280DBBD9D4F42C42C1DA5C44 /* TestModeStateTests.swift in Sources */,
+				68E82173BE79F9F87F67DACA /* TestModeStatusSinkTests.swift in Sources */,
 				867F78D17B1582852E0013B0 /* TestModeTransactionHandlerTests.swift in Sources */,
 				18AF6ECA7931799A21F75658 /* TrackTests.swift in Sources */,
 				474BCD30656157847E71E4FD /* TrackingAuthorizationStatusConversionTests.swift in Sources */,
