@@ -292,6 +292,26 @@ request. Controllers are matched by paywall id, not cache key, because the key h
 paywall was loaded with. Each controller's own state is read before the cache is locked, and the
 `unload` action then removes only the ones still cached, in one step.
 
+### Entitlements store
+
+`EntitlementsInfo` keeps the entitlements in a `StateStore` (`EntitlementsState`): the by-product
+map, granted entitlements, the assigned subscription status, the test-mode override as of the last
+change (`TestModeOverride`) and the grant warning (`GrantWarning`). The published status
+(`Superwall.subscriptionStatus`), `active`, `all` and `inactive` are computed from those on each
+read; don't store anything derived from the status or from `isActive`, or it can fall behind.
+`EntitlementsUpdate` cases are named events (`developerAssignedStatus`, `grantsChanged`, ...).
+Changes go through the closed `EntitlementsAction` enum, and its side effects are the methods of
+`EntitlementsContext`, which `EntitlementsInfo` implements: saving, the warning log (deferred until
+unlocked), and queuing each change as an `EntitlementsPublication` that's delivered in order once
+the store is unlocked. The test-mode override is read inside the action, with the store locked, so
+the writer that publishes last read it last; don't read it before dispatching. `Superwall` is the
+`EntitlementsPublishing` receiver: it emits `$subscriptionStatus` and `statusWithGrants`, and
+rebuilds `customerInfo` from the publication's `after` state, never by reading the store again.
+`web` still reads the saved redeem response, outside the store. The saved grants and product map are
+read on a background queue that starts in `init`, never on the thread that creates the object;
+`store` waits for that read, so nothing sees them empty. Go through `store`, not `loadedStore`.
+`TestModeManager.subscriptionStatusOverride` reads test mode and its status in one locked step.
+
 ### Observer mode store
 
 `ObserverModeTracker` keeps what observer mode remembers in an `ObserverModeState`: the StoreKit 1
