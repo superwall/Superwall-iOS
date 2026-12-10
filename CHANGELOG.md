@@ -2,6 +2,14 @@
 
 The changelog for `SuperwallKit`. Also see the [releases](https://github.com/superwall/Superwall-iOS/releases) on GitHub.
 
+## 4.20.1
+
+### Fixes
+
+- Fixes `Superwall.shared.entitlements.active` briefly lagging behind a new subscription status, and `entitlements.all` being empty for a moment after launch.
+- Fixes `customerInfo` sometimes keeping an older value than the subscription status when the status changed while customer info was being updated.
+- Fixes the subscription status change event sometimes listing the wrong granted entitlements.
+
 ## 4.20.0
 
 ### Enhancements
