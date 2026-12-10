@@ -152,6 +152,7 @@ private final class FakeObserverModeContext: ObserverModeContext, @unchecked Sen
   private var internalTracked: [ObservedTransaction] = []
   private var internalFetches = 0
   private var internalFollowUpsRanUnlocked: [Bool] = []
+  private var internalStartsQueuedLocked: [Bool] = []
   /// Runs while a fetch is in progress, so a test can act during one.
   var duringFetch: (() -> Void)?
 
@@ -182,6 +183,7 @@ private final class FakeObserverModeContext: ObserverModeContext, @unchecked Sen
   var tracked: [ObservedTransaction] { locked { internalTracked } }
   var fetches: Int { locked { internalFetches } }
   var followUpsRanUnlocked: [Bool] { locked { internalFollowUpsRanUnlocked } }
+  var startsQueuedLocked: [Bool] { locked { internalStartsQueuedLocked } }
 
   func fetchTransactions() async -> StoreKitTransactions {
     locked { internalFetches += 1 }
@@ -194,10 +196,10 @@ private final class FakeObserverModeContext: ObserverModeContext, @unchecked Sen
   }
 
   func startObserving(productId: String) {
-    let unlocked = isStoreUnlocked()
+    let wasLocked = !isStoreUnlocked(within: 0.1)
     locked {
       internalStartedObserving.append(productId)
-      internalFollowUpsRanUnlocked.append(unlocked)
+      internalStartsQueuedLocked.append(wasLocked)
     }
   }
 
@@ -210,14 +212,14 @@ private final class FakeObserverModeContext: ObserverModeContext, @unchecked Sen
   }
 
   /// Whether another thread can read the store right now.
-  private func isStoreUnlocked() -> Bool {
+  private func isStoreUnlocked(within timeout: TimeInterval = 1) -> Bool {
     let read = DispatchSemaphore(value: 0)
     let store = self.store
     DispatchQueue.global().async {
       _ = store.state
       read.signal()
     }
-    return read.wait(timeout: .now() + 1) == .success
+    return read.wait(timeout: .now() + timeout) == .success
   }
 
   @discardableResult
@@ -308,7 +310,9 @@ struct ObserverModeActionTests {
     #expect(outcomes.count(of: .unchanged) == 199)
     #expect(context.startedObserving == ["monthly"])
     #expect(context.saves.map(\.purchasingProductIds) == [["monthly"]])
-    #expect(context.followUpsRanUnlocked == [true])
+    // Queued in the step that claims the purchase, so a thread that finds it
+    // claimed finds the observation queued too.
+    #expect(context.startsQueuedLocked == [true])
   }
 
   @Test("leaving the queue frees the product to be observed again")
@@ -589,14 +593,66 @@ private final class OutcomeLog: @unchecked Sendable {
   }
 }
 
-/// Returns the products it was given, or none, and counts the lookups.
+/// Holds whoever waits on it until it's opened.
+private final class Gate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var isOpen = false
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      lock.lock()
+      if isOpen {
+        lock.unlock()
+        continuation.resume()
+        return
+      }
+      waiting.append(continuation)
+      lock.unlock()
+    }
+  }
+
+  func open() {
+    lock.lock()
+    isOpen = true
+    let waiting = self.waiting
+    self.waiting = []
+    lock.unlock()
+    for continuation in waiting {
+      continuation.resume()
+    }
+  }
+}
+
+/// A value set once, from any thread.
+private final class Recorded<Value>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var internalValue: Value?
+
+  var value: Value? {
+    lock.lock()
+    defer { lock.unlock() }
+    return internalValue
+  }
+
+  func set(_ value: Value) {
+    lock.lock()
+    internalValue = value
+    lock.unlock()
+  }
+}
+
+/// Returns the products it was given, or none, and counts the lookups. A
+/// lookup waits for `gate`, if there is one.
 private final class FakeProductsFetcher: ProductFetchable, @unchecked Sendable {
   private let lock = NSLock()
   private let products: Set<StoreProduct>
+  private let gate: Gate?
   private var internalLookups = 0
 
-  init(products: Set<StoreProduct>) {
+  init(products: Set<StoreProduct>, gate: Gate? = nil) {
     self.products = products
+    self.gate = gate
   }
 
   var lookups: Int {
@@ -614,6 +670,7 @@ private final class FakeProductsFetcher: ProductFetchable, @unchecked Sendable {
     lock.lock()
     internalLookups += 1
     lock.unlock()
+    await gate?.wait()
     return products.filter { identifiers.contains($0.productIdentifier) }
   }
 }
@@ -663,14 +720,15 @@ private func loadProducts(
 @Suite("ObserverModeTracker StoreKit 1 purchases")
 struct ObserverModeSK1PurchaseTests {
   private func makeSK1Tracker(
-    products: Set<StoreProduct>
+    products: Set<StoreProduct>,
+    holdingLookupsAt gate: Gate? = nil
   ) -> (ObserverModeTracker, DependencyContainer, FakeProductsFetcher, TrackedEvents) {
     let options = SuperwallOptions()
     options.shouldObservePurchases = true
     options.storeKitVersion = .storeKit1
     let container = DependencyContainer(options: options, cache: CacheMock())
     let tracked = TrackedEvents()
-    let fetcher = FakeProductsFetcher(products: products)
+    let fetcher = FakeProductsFetcher(products: products, gate: gate)
     loadProducts(from: fetcher, storeKitVersion: .storeKit1, tracking: tracked, in: container)
     let tracker = ObserverModeTracker(
       storage: ObserverModeStorage(),
@@ -702,6 +760,41 @@ struct ObserverModeSK1PurchaseTests {
     #expect(starts.count == 1)
     #expect(starts.first?.isObserved == true)
     #expect(tracker.state.purchasingProductIds == ["monthly"])
+  }
+
+  @Test("a second purchasing callback waits for the purchase to be observed")
+  func repeatedCallWaitsForTheObservation() async throws {
+    let product = StoreProduct(sk1Product: MockSkProduct(productIdentifier: "monthly"))
+    let gate = Gate()
+    let (tracker, container, fetcher, _) = makeSK1Tracker(products: [product], holdingLookupsAt: gate)
+    let coordinator = container.makePurchasingCoordinator()
+    coordinator.reset()
+
+    // The first callback claims the purchase and is still loading its product.
+    let first = Task {
+      await tracker.observeSK1Purchase(ofProductId: "monthly")
+    }
+    for _ in 0..<200 where fetcher.lookups == 0 {
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(fetcher.lookups == 1)
+
+    // What the purchase's result, next in the second callback, would find.
+    let observedWhenSecondReturned = Recorded<String>()
+    let second = Task {
+      await tracker.observeSK1Purchase(ofProductId: "monthly")
+      observedWhenSecondReturned.set(coordinator.purchase?.product.productIdentifier ?? "nothing")
+    }
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(observedWhenSecondReturned.value == nil)
+
+    gate.open()
+    await first.value
+    await second.value
+
+    #expect(observedWhenSecondReturned.value == "monthly")
+    #expect(fetcher.lookups == 1)
+    coordinator.reset()
   }
 
   @Test("observing a second StoreKit 1 purchase abandons the first one, not the second")

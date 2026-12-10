@@ -109,7 +109,9 @@ protocol ObserverModeContext: AnyObject {
   func save(_ state: ObserverModeState)
 
   /// Looks up the product and follows the StoreKit 1 purchase until it
-  /// finishes. Queues the work on the task lane.
+  /// finishes. Queues the work on the task lane. Called with the store
+  /// locked, so whoever finds the purchase already claimed can wait for it on
+  /// the lane; it only queues, and must not wait.
   func startObserving(productId: String)
 
   /// Tracks a StoreKit 2 purchase the app made itself. Queues the work on
@@ -130,8 +132,9 @@ enum ObserverModeOutcome: Equatable {
 }
 
 /// The only ways observer mode changes. Each checks the state and changes it
-/// in one locked step, so two threads can't both act on the same purchase,
-/// and starts any follow-up once the store is unlocked.
+/// in one locked step, so two threads can't both act on the same purchase.
+/// Observing a StoreKit 1 purchase is queued in that step, and tracking
+/// starts once the store is unlocked.
 enum ObserverModeAction: StoreAction {
   /// StoreKit 1 reported that the app started purchasing the product.
   case sk1PurchaseStarted(productId: String)
@@ -161,9 +164,7 @@ enum ObserverModeAction: StoreAction {
         return .unchanged
       }
       apply(.purchasingStarted(productId: productId))
-      store.deferUntilUnlocked {
-        context.startObserving(productId: productId)
-      }
+      context.startObserving(productId: productId)
       return .startedObserving
 
     case .sk1TransactionsLeftQueue(let productIds):

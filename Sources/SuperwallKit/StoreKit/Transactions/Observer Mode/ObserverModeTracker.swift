@@ -52,12 +52,12 @@ final class ObserverModeTracker: ObserverModeContext, @unchecked Sendable {
 
   /// Starts observing a StoreKit 1 purchase the app started, unless it's
   /// already being observed, such as a purchase put back on the queue.
-  /// Returns once the purchase is being followed.
+  /// Returns once the purchase is being followed, also when another call
+  /// started observing it and is still loading its product: the caller's
+  /// next transaction may be this purchase's result.
   func observeSK1Purchase(ofProductId productId: String) async {
-    let outcome = store.dispatch(ObserverModeAction.sk1PurchaseStarted(productId: productId), in: self)
-    if outcome == .startedObserving {
-      await operations.flush()
-    }
+    store.dispatch(ObserverModeAction.sk1PurchaseStarted(productId: productId), in: self)
+    await operations.flush()
   }
 
   /// Forgets the StoreKit 1 purchases of products whose transactions left
