@@ -141,6 +141,8 @@ enum EntitlementsUpdate: Reducer {
   case sdkAssignedStatus(SubscriptionStatus, testMode: TestModeOverride)
   /// ``Superwall/grantedEntitlements`` changed.
   case grantsChanged(Set<Entitlement>, testMode: TestModeOverride)
+  /// Test mode changed its override, or dropped it.
+  case testModeChanged(TestModeOverride)
 
   func reduce(_ state: EntitlementsState) -> EntitlementsState {
     var state = state
@@ -177,6 +179,8 @@ enum EntitlementsUpdate: Reducer {
     case let .grantsChanged(granted, testMode):
       state.testMode = testMode
       state.granted = granted
+    case .testModeChanged(let testMode):
+      state.testMode = testMode
     }
     return state
   }
@@ -236,6 +240,8 @@ enum EntitlementsAction: StoreAction {
         store.update(EntitlementsUpdate.sdkAssignedStatus(status, testMode: testMode))
       case .grantChange(let granted):
         store.update(EntitlementsUpdate.grantsChanged(granted, testMode: testMode))
+      case .testModeChange:
+        store.update(EntitlementsUpdate.testModeChanged(testMode))
       }
       let after = store.state
       if before.granted != after.granted {

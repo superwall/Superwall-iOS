@@ -292,12 +292,22 @@ struct TestModeActionTests {
     #expect(context.calls.isEmpty)
   }
 
-  @Test("purchased publishes the overrides")
+  @Test("purchased saves an active subscription and publishes the overrides")
   func purchased() {
     let context = FakeTestModeContext(active: true)
     let change = context.dispatch(.purchased(entitlementIds: ["pro"]))
     #expect(change.after.session?.entitlementIds == ["pro"])
-    #expect(context.calls == [.publishOverrides])
+    #expect(context.calls == [.saveHasActiveSubscription(true), .publishOverrides])
+  }
+
+  @Test("A purchase after the modal closed with nothing active saves an active subscription")
+  func purchasedAfterChoosingNothing() {
+    let context = FakeTestModeContext(active: true)
+    context.dispatch(.modalClosed(entitlements: [], freeTrialOverride: .useDefault))
+    #expect(context.calls == [.saveHasActiveSubscription(false), .publishOverrides])
+
+    context.dispatch(.purchased(entitlementIds: ["pro"]))
+    #expect(context.calls.suffix(2) == [.saveHasActiveSubscription(true), .publishOverrides])
   }
 
   @Test("modalClosed saves whether a pick is active and publishes the overrides")
@@ -314,11 +324,14 @@ struct TestModeActionTests {
     #expect(context.calls.suffix(2) == [.saveHasActiveSubscription(false), .publishOverrides])
   }
 
-  @Test("restored publishes the overrides")
+  @Test("restored saves whether a pick is active and publishes the overrides")
   func restored() {
     let context = FakeTestModeContext(active: true)
     context.dispatch(.restored([Entitlement(id: "pro")]))
-    #expect(context.calls == [.publishOverrides])
+    #expect(context.calls == [.saveHasActiveSubscription(true), .publishOverrides])
+
+    context.dispatch(.restored([expiredPro]))
+    #expect(context.calls.suffix(2) == [.saveHasActiveSubscription(false), .publishOverrides])
   }
 
   @Test("defaultsApplied saves no active subscription and publishes the overrides")
@@ -487,6 +500,28 @@ struct TestModeManagerStoreTests {
       #expect(pair.0 == offset)
       #expect(pair.1 == offset + 1)
     }
+    await manager.finishPublishing()
+    withExtendedLifetime(container) {}
+  }
+
+  @Test("A purchase or restore keeps the saved active subscription in step with the status")
+  func purchaseAndRestoreSaveTheActiveSubscription() async {
+    let isolated = IsolatedDefaults()
+    defer { isolated.remove() }
+    let (manager, container) = makeManager(defaults: isolated.defaults)
+    let storage = container.storage!
+    manager.evaluateTestMode(config: .stub(), options: alwaysOn)
+    manager.dispatch(.modalClosed(entitlements: [], freeTrialOverride: .useDefault))
+    #expect(storage.get(IsTestModeActiveSubscription.self) == false)
+
+    manager.dispatch(.purchased(entitlementIds: ["pro"]))
+    #expect(storage.get(IsTestModeActiveSubscription.self) == true)
+
+    manager.dispatch(.restored([expiredPro]))
+    #expect(storage.get(IsTestModeActiveSubscription.self) == false)
+
+    manager.dispatch(.restored([Entitlement(id: "pro")]))
+    #expect(storage.get(IsTestModeActiveSubscription.self) == true)
     await manager.finishPublishing()
     withExtendedLifetime(container) {}
   }

@@ -325,7 +325,9 @@ keeps the others as the tester set them.
 
 Changes go through `TestModeAction`s (`testModeManager.dispatch`), which return the state before and
 after in one locked step: use `justActivated`/`justDeactivated` rather than reading `isTestMode`
-again. Purchases, restores and the modal's result are dropped while test mode is off. Side effects
+again. Purchases, restores and the modal's result are dropped while test mode is off. Every change
+to the kept entitlements saves whether one is active (`saveHasActiveSubscription`), since the next
+launch reads that to tell a test status from a real subscription. Side effects
 are the `TestModeContext` methods. `clearSavedSettings` runs through `deferUntilUnlocked`, because
 removing a `UserDefaults` key calls the app's observers on the spot. The status and customer info
 reach the rest of the SDK through
@@ -333,6 +335,16 @@ reach the rest of the SDK through
 Each send reads the session when it runs, so a send queued before test mode turned off sends nothing.
 Callers that need the send to have landed `await finishPublishing()`, as `processConfig` does
 before loading real purchases.
+
+With a purchase controller the app owns the assigned status, so test mode never writes it. The sink
+publishes `SubscriptionStatusChange.testModeChange`, which only reads test mode's override again, and
+publishes it once more when test mode ends, so the status goes back to what the controller last
+assigned. Without a purchase controller the sink assigns the test status, and `.inactive` when test
+mode ends, before the real purchases load.
+
+The modal is how the status first gets set in test mode, which loads no real purchases. When it
+can't be shown (UIKit refuses it, it never appears, or there's no window to show it on), the saved
+settings are applied instead, so the status is never left unset.
 
 ### Observer mode store
 

@@ -996,23 +996,31 @@ class ConfigManager {
   @MainActor
   private func presentTestModeModal(reason: TestModeReason, config: Config) async {
     #if canImport(WebKit)
+    let testModeManager = factory.makeTestModeManager()
+    let allEntitlementIds = config.products.flatMap { $0.entitlements.map { $0.id } }
+    let availableEntitlements = Array(Set(allEntitlementIds)).sorted()
     #if os(macOS)
     // Without a window to attach to, as in a menu bar app, the modal opens a window of its own.
     let rootVC = PlatformApplication.sharedApplication?.activeWindow?.rootViewController
     #else
     guard let rootVC = PlatformApplication.sharedApplication?.activeWindow?.rootViewController else {
+      Logger.debug(
+        logLevel: .warn,
+        scope: .superwallCore,
+        message: "There's no window to show the test mode sheet on, so using the saved test mode settings."
+      )
+      await applySavedTestModeSettings(
+        testModeManager: testModeManager,
+        availableEntitlements: availableEntitlements
+      )
       return
     }
     #endif
 
-    let testModeManager = factory.makeTestModeManager()
     let identityManager = testModeManager.identityManager
     let userId = identityManager.userId
     let isIdentified = identityManager.isLoggedIn
     let hasPurchaseController = factory.makeHasExternalPurchaseController()
-
-    let allEntitlementIds = config.products.flatMap { $0.entitlements.map { $0.id } }
-    let availableEntitlements = Array(Set(allEntitlementIds)).sorted()
 
     await Superwall.shared.track(InternalSuperwallEvent.TestModeModalOpen())
 
@@ -1041,4 +1049,27 @@ class ConfigManager {
     await testModeManager.finishPublishing()
     #endif
   }
+
+  #if canImport(WebKit) && !os(macOS)
+  /// Applies what the tester chose the last time the test mode modal closed,
+  /// for a launch with no window to show it on, such as one in the
+  /// background. Test mode loads no real purchases, so without this nothing
+  /// would set the subscription status and paywalls would wait on it.
+  @MainActor
+  func applySavedTestModeSettings(
+    testModeManager: TestModeManager,
+    availableEntitlements: [String]
+  ) async {
+    let saved = TestModeModalResult.saved(
+      in: testModeManager.defaults,
+      availableEntitlements: availableEntitlements,
+      initialFreeTrialOverride: testModeManager.freeTrialOverride
+    )
+    testModeManager.dispatch(.modalClosed(
+      entitlements: saved.entitlements,
+      freeTrialOverride: saved.freeTrialOverride
+    ))
+    await testModeManager.finishPublishing()
+  }
+  #endif
 }
