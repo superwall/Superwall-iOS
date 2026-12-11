@@ -65,16 +65,22 @@ struct ResolvedSubscriptionStatus: Sendable {
   /// When the billing grace period ends, if StoreKit reports one.
   let gracePeriodExpiresAt: Date?
 
+  /// The product the group's subscription is on, which is the one its newest
+  /// transaction is for. `nil` when StoreKit doesn't say.
+  let productId: String?
+
   init(
     state: LatestSubscription.State?,
     willRenew: Bool,
     offerType: LatestSubscription.OfferType?,
-    gracePeriodExpiresAt: Date? = nil
+    gracePeriodExpiresAt: Date? = nil,
+    productId: String? = nil
   ) {
     self.state = state
     self.willRenew = willRenew
     self.offerType = offerType
     self.gracePeriodExpiresAt = gracePeriodExpiresAt
+    self.productId = productId
   }
 }
 
@@ -102,8 +108,16 @@ struct StoreKitSubscriptionStatusProvider: SubscriptionStatusProvider {
       state: getSubscriptionState(from: status),
       willRenew: getWillAutoRenew(from: status),
       offerType: offerType,
-      gracePeriodExpiresAt: getGracePeriodExpirationDate(from: status)
+      gracePeriodExpiresAt: getGracePeriodExpirationDate(from: status),
+      productId: getProductId(from: status)
     )
+  }
+
+  func getProductId(from status: StoreKit.Product.SubscriptionInfo.Status?) -> String? {
+    if case let .verified(transaction) = status?.transaction {
+      return transaction.productID
+    }
+    return nil
   }
 
   func getWillAutoRenew(from status: StoreKit.Product.SubscriptionInfo.Status?) -> Bool {
@@ -233,6 +247,11 @@ enum EntitlementProcessor {
     var willRenew: Bool
     var state: LatestSubscription.State?
     var offerType: LatestSubscription.OfferType?
+
+    /// What StoreKit reported for this source's subscription group, if it was
+    /// asked. This can be about a product that isn't in this source, in which
+    /// case ``state`` and ``willRenew`` don't follow it.
+    var groupStatus: ResolvedSubscriptionStatus?
 
     /// Whether any transaction in this source is still unrevoked. A source whose
     /// every transaction has been revoked grants nothing, whatever the
@@ -500,6 +519,7 @@ enum EntitlementProcessor {
 
     for (entitlementId, transactions) in transactionsByEntitlement {
       var sources = grantSources(for: transactions)
+      let unlockingProductIds = productIdsByEntitlementId[entitlementId] ?? []
 
       for index in sources.indices {
         // A lifetime purchase has no subscription group to ask about.
@@ -520,14 +540,28 @@ enum EntitlementProcessor {
           continue
         }
 
-        sources[index].willRenew = status.willRenew
-        sources[index].state = status.state
+        sources[index].groupStatus = status
         sources[index].offerType = status.offerType
+
+        // The status is about the product the group's subscription is on now.
+        // After a move to a product in the same group that doesn't unlock this
+        // entitlement, it says nothing about this source beyond the
+        // subscription being over.
+        let describesThisSource = status.productId.map { productId in
+          unlockingProductIds.contains(productId) || sources[index].productIds.contains(productId)
+        } ?? true
+
+        if describesThisSource {
+          sources[index].willRenew = status.willRenew
+          sources[index].state = status.state
+        }
 
         // Apple keeps access during a billing grace period, but the
         // transaction's expiry date is already behind us. A group whose every
         // transaction was refunded has no access to keep.
-        let isInGracePeriod = status.state == .inGracePeriod && sources[index].hasUnrevokedTransaction
+        let isInGracePeriod = status.state == .inGracePeriod
+          && sources[index].hasUnrevokedTransaction
+          && describesThisSource
 
         // The group's status only speaks for its own group. `Transaction.all`
         // can hold a transaction without a revocation date or with a future
@@ -557,9 +591,10 @@ enum EntitlementProcessor {
           break
         }
 
-        if let subscriptionIndex = subscriptions.firstIndex(
-          where: { $0.transactionId == statusTransaction.transactionId }
-        ) {
+        if describesThisSource,
+          let subscriptionIndex = subscriptions.firstIndex(
+            where: { $0.transactionId == statusTransaction.transactionId }
+          ) {
           subscriptions[subscriptionIndex].willRenew = status.willRenew
           subscriptions[subscriptionIndex].isInGracePeriod = isInGracePeriod
           subscriptions[subscriptionIndex].isInBillingRetryPeriod = status.state == .inBillingRetryPeriod
@@ -590,9 +625,11 @@ enum EntitlementProcessor {
     onLapsedProductIds?(lapsedProductIds)
 
     if let latestSubscription = latestSubscription {
+      // These describe the customer's latest subscription, whichever product
+      // it's on, so they follow the group's status.
       onLatestSubscriptionUpdate?(
-        latestSubscription.state,
-        latestSubscription.willRenew,
+        latestSubscription.groupStatus?.state ?? latestSubscription.state,
+        latestSubscription.groupStatus?.willRenew ?? latestSubscription.willRenew,
         latestSubscription.offerType
       )
     }

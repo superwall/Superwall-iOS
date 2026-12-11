@@ -457,6 +457,271 @@ struct PerGroupEntitlementResolutionTests {
     #expect(subscriptions.first?.isInGracePeriod == true)
   }
 
+  @Test("A grace period on another product in the group doesn't bring back an entitlement it doesn't unlock")
+  func gracePeriodAfterAMoveWithinTheGroup() async {
+    let baseDate = Date()
+    let gracePeriodExpiresAt = baseDate.addingTimeInterval(259_200)
+    // The customer had the pro product, then moved down to basic in the same
+    // group. A basic renewal has now failed to bill.
+    let oldPro = makeTransaction(
+      productId: "pro_monthly",
+      transactionId: "txn_pro",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-5_184_000),
+      expirationDate: baseDate.addingTimeInterval(-2_592_000),
+      willRenew: false
+    )
+    let lapsedBasic = makeTransaction(
+      productId: "basic_monthly",
+      transactionId: "txn_basic",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-2_592_000),
+      expirationDate: baseDate.addingTimeInterval(-60)
+    )
+
+    let pro = makeEntitlement(id: "pro", productIds: ["pro_monthly"])
+    let basic = makeEntitlement(id: "basic", productIds: ["basic_monthly"])
+    var (_, subscriptions) = EntitlementProcessor.processTransactions(from: [oldPro, lapsedBasic])
+
+    let provider = MockSubscriptionStatusProvider(
+      statusesByGroupId: [
+        "group_1": ResolvedSubscriptionStatus(
+          state: .inGracePeriod,
+          willRenew: true,
+          offerType: nil,
+          gracePeriodExpiresAt: gracePeriodExpiresAt,
+          productId: "basic_monthly"
+        )
+      ]
+    )
+
+    var lapsedProductIds: Set<String> = []
+    let result = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
+      from: ["pro": [oldPro], "basic": [lapsedBasic]],
+      rawEntitlementsByProductId: ["pro_monthly": Set([pro]), "basic_monthly": Set([basic])],
+      productIdsByEntitlementId: ["pro": ["pro_monthly"], "basic": ["basic_monthly"]],
+      subscriptions: &subscriptions,
+      subscriptionStatusProvider: provider,
+      onLapsedProductIds: { lapsedProductIds = $0 }
+    )
+
+    // The grace period is on basic, so it neither keeps nor describes pro.
+    let proEntitlement = result["pro_monthly"]?.first
+    #expect(proEntitlement?.isActive == false)
+    #expect(proEntitlement?.state == nil)
+    #expect(proEntitlement?.isInGracePeriod == nil)
+    #expect(proEntitlement?.willRenew == false)
+
+    let basicEntitlement = result["basic_monthly"]?.first
+    #expect(basicEntitlement?.isActive == true)
+    #expect(basicEntitlement?.state == .inGracePeriod)
+    #expect(basicEntitlement?.willRenew == true)
+    #expect(basicEntitlement?.expiresAt == gracePeriodExpiresAt)
+    #expect(lapsedProductIds == ["pro_monthly"])
+
+    let proRow = subscriptions.first { $0.transactionId == "txn_pro" }
+    #expect(proRow?.isActive == false)
+    #expect(proRow?.isInGracePeriod == false)
+    #expect(proRow?.willRenew == false)
+    let basicRow = subscriptions.first { $0.transactionId == "txn_basic" }
+    #expect(basicRow?.isActive == true)
+    #expect(basicRow?.isInGracePeriod == true)
+  }
+
+  @Test("A grace period keeps every entitlement its product unlocks")
+  func gracePeriodKeepsEveryEntitlementOfItsProduct() async {
+    let baseDate = Date()
+    // Pro unlocks both entitlements. The customer moved up from basic, and a
+    // pro renewal has now failed to bill.
+    let oldBasic = makeTransaction(
+      productId: "basic_monthly",
+      transactionId: "txn_basic",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-5_184_000),
+      expirationDate: baseDate.addingTimeInterval(-2_592_000)
+    )
+    let lapsedPro = makeTransaction(
+      productId: "pro_monthly",
+      transactionId: "txn_pro",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-2_592_000),
+      expirationDate: baseDate.addingTimeInterval(-60)
+    )
+
+    let pro = makeEntitlement(id: "pro", productIds: ["pro_monthly"])
+    let basic = makeEntitlement(id: "basic", productIds: ["basic_monthly", "pro_monthly"])
+    var (_, subscriptions) = EntitlementProcessor.processTransactions(from: [oldBasic, lapsedPro])
+
+    let provider = MockSubscriptionStatusProvider(
+      statusesByGroupId: [
+        "group_1": ResolvedSubscriptionStatus(
+          state: .inGracePeriod,
+          willRenew: true,
+          offerType: nil,
+          productId: "pro_monthly"
+        )
+      ]
+    )
+
+    let result = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
+      from: ["pro": [lapsedPro], "basic": [oldBasic, lapsedPro]],
+      rawEntitlementsByProductId: ["pro_monthly": Set([pro, basic]), "basic_monthly": Set([basic])],
+      productIdsByEntitlementId: ["pro": ["pro_monthly"], "basic": ["basic_monthly", "pro_monthly"]],
+      subscriptions: &subscriptions,
+      subscriptionStatusProvider: provider
+    )
+
+    #expect(result["pro_monthly"]?.count == 2)
+    #expect(result["pro_monthly"]?.allSatisfy { $0.isActive } == true)
+    #expect(subscriptions.first { $0.transactionId == "txn_pro" }?.isInGracePeriod == true)
+    #expect(subscriptions.first { $0.transactionId == "txn_basic" }?.isActive == false)
+  }
+
+  @Test("A grace period after moving down keeps only what the new product unlocks")
+  func gracePeriodAfterMovingDownFromAProductThatUnlockedBoth() async {
+    let baseDate = Date()
+    // Pro unlocks both entitlements and basic unlocks one. The customer moved
+    // down to basic, and a basic renewal has now failed to bill.
+    let oldPro = makeTransaction(
+      productId: "pro_monthly",
+      transactionId: "txn_pro",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-5_184_000),
+      expirationDate: baseDate.addingTimeInterval(-2_592_000),
+      willRenew: false
+    )
+    let lapsedBasic = makeTransaction(
+      productId: "basic_monthly",
+      transactionId: "txn_basic",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-2_592_000),
+      expirationDate: baseDate.addingTimeInterval(-60)
+    )
+
+    let pro = makeEntitlement(id: "pro", productIds: ["pro_monthly"])
+    let basic = makeEntitlement(id: "basic", productIds: ["basic_monthly", "pro_monthly"])
+    var (_, subscriptions) = EntitlementProcessor.processTransactions(from: [oldPro, lapsedBasic])
+
+    let provider = MockSubscriptionStatusProvider(
+      statusesByGroupId: [
+        "group_1": ResolvedSubscriptionStatus(
+          state: .inGracePeriod,
+          willRenew: true,
+          offerType: nil,
+          productId: "basic_monthly"
+        )
+      ]
+    )
+
+    var lapsedProductIds: Set<String> = []
+    let result = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
+      from: ["pro": [oldPro], "basic": [oldPro, lapsedBasic]],
+      rawEntitlementsByProductId: ["pro_monthly": Set([pro, basic]), "basic_monthly": Set([basic])],
+      productIdsByEntitlementId: ["pro": ["pro_monthly"], "basic": ["basic_monthly", "pro_monthly"]],
+      subscriptions: &subscriptions,
+      subscriptionStatusProvider: provider,
+      onLapsedProductIds: { lapsedProductIds = $0 }
+    )
+
+    let entitlements = result["pro_monthly"] ?? []
+    #expect(entitlements.first { $0.id == "pro" }?.isActive == false)
+    #expect(entitlements.first { $0.id == "basic" }?.isActive == true)
+    #expect(entitlements.first { $0.id == "basic" }?.latestProductId == "basic_monthly")
+    #expect(lapsedProductIds == ["pro_monthly"])
+    #expect(subscriptions.first { $0.transactionId == "txn_pro" }?.isInGracePeriod == false)
+    #expect(subscriptions.first { $0.transactionId == "txn_basic" }?.isInGracePeriod == true)
+  }
+
+  @Test("A grace period on a product that unlocks the entitlement applies even before its transaction is seen")
+  func gracePeriodOnAnUnseenProductThatUnlocksTheEntitlement() async {
+    let baseDate = Date()
+    let lapsedMonthly = makeTransaction(
+      productId: "monthly",
+      transactionId: "txn_monthly",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-2_592_000),
+      expirationDate: baseDate.addingTimeInterval(-60)
+    )
+
+    let (raw, productIds) = fixtures(for: ["monthly", "yearly"])
+    var (_, subscriptions) = EntitlementProcessor.processTransactions(from: [lapsedMonthly])
+
+    let provider = MockSubscriptionStatusProvider(
+      statusesByGroupId: [
+        "group_1": ResolvedSubscriptionStatus(
+          state: .inGracePeriod,
+          willRenew: true,
+          offerType: nil,
+          productId: "yearly"
+        )
+      ]
+    )
+
+    let result = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
+      from: ["premium": [lapsedMonthly]],
+      rawEntitlementsByProductId: raw,
+      productIdsByEntitlementId: productIds,
+      subscriptions: &subscriptions,
+      subscriptionStatusProvider: provider
+    )
+
+    #expect(result["monthly"]?.first?.isActive == true)
+    #expect(result["monthly"]?.first?.state == .inGracePeriod)
+  }
+
+  @Test("A status for a product that unlocks nothing doesn't describe the old entitlement")
+  func statusForAnotherProductDoesNotDescribeTheOldEntitlement() async {
+    let baseDate = Date()
+    // The customer moved from pro to a product no entitlement is set up for,
+    // and is subscribed to that.
+    let oldPro = makeTransaction(
+      productId: "pro_monthly",
+      transactionId: "txn_pro",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-5_184_000),
+      expirationDate: baseDate.addingTimeInterval(-2_592_000),
+      willRenew: false
+    )
+
+    let (raw, productIds) = fixtures(for: ["pro_monthly"], entitlementId: "pro")
+    var (_, subscriptions) = EntitlementProcessor.processTransactions(from: [oldPro])
+
+    let provider = MockSubscriptionStatusProvider(
+      statusesByGroupId: [
+        "group_1": ResolvedSubscriptionStatus(
+          state: .subscribed,
+          willRenew: true,
+          offerType: nil,
+          productId: "other_monthly"
+        )
+      ]
+    )
+
+    var capturedState: LatestSubscription.State?
+    var capturedWillRenew: Bool?
+
+    let result = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
+      from: ["pro": [oldPro]],
+      rawEntitlementsByProductId: raw,
+      productIdsByEntitlementId: productIds,
+      subscriptions: &subscriptions,
+      subscriptionStatusProvider: provider
+    ) { state, willRenew, _ in
+      capturedState = state
+      capturedWillRenew = willRenew
+    }
+
+    let entitlement = result["pro_monthly"]?.first
+    #expect(entitlement?.isActive == false)
+    #expect(entitlement?.state == nil)
+    #expect(entitlement?.willRenew == false)
+    #expect(subscriptions.first?.willRenew == false)
+    // The latest subscription variables still follow the customer's
+    // subscription, whichever product it's on.
+    #expect(capturedState == .subscribed)
+    #expect(capturedWillRenew == true)
+  }
+
   @Test("A grace period in one group keeps the entitlement active on its own")
   func gracePeriodGrantsAlongsideAnExpiredGroup() async {
     let baseDate = Date()
