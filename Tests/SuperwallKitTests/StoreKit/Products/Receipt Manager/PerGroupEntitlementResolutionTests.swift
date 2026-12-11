@@ -366,6 +366,7 @@ struct PerGroupEntitlementResolutionTests {
     #expect(entitlement?.isActive == false)
     #expect(entitlement?.state == .revoked)
     #expect(lapsedProductIds == ["monthly", "yearly"])
+    #expect(subscriptions.allSatisfy { !$0.isActive })
     // With nothing granting access, the scalars fall back to the most recent
     // purchase so the entitlement still reports its last known state.
     #expect(entitlement?.latestProductId == "yearly")
@@ -812,6 +813,67 @@ struct PerGroupEntitlementResolutionTests {
     }
   }
 
+  @Test("A refunded purchase still makes its group the latest subscription")
+  func latestSubscriptionCountsARefundedPurchase() async {
+    let baseDate = Date()
+    // Group 1 is still active through the yearly, and its newest purchase was
+    // refunded.
+    let oldYearly = makeTransaction(
+      productId: "yearly",
+      transactionId: "txn_yearly",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-2_592_000),
+      expirationDate: baseDate.addingTimeInterval(86_400),
+      willRenew: false
+    )
+    let refundedMonthly = makeTransaction(
+      productId: "monthly",
+      transactionId: "txn_monthly",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-3600),
+      expirationDate: baseDate.addingTimeInterval(2_592_000),
+      isRevoked: true
+    )
+    // Bought between the two.
+    let weekly = makeTransaction(
+      productId: "weekly",
+      transactionId: "txn_weekly",
+      subscriptionGroupId: "group_2",
+      purchaseDate: baseDate.addingTimeInterval(-86_400),
+      expirationDate: baseDate.addingTimeInterval(3600)
+    )
+
+    let transactions = [oldYearly, refundedMonthly, weekly]
+    let (raw, productIds) = fixtures(for: ["yearly", "monthly", "weekly"])
+    var (_, subscriptions) = EntitlementProcessor.processTransactions(from: transactions)
+
+    let provider = MockSubscriptionStatusProvider(
+      statusesByGroupId: [
+        "group_1": ResolvedSubscriptionStatus(state: .subscribed, willRenew: false, offerType: .promotional),
+        "group_2": ResolvedSubscriptionStatus(state: .subscribed, willRenew: true, offerType: .trial)
+      ]
+    )
+
+    var capturedWillRenew: Bool?
+    var capturedOfferType: LatestSubscription.OfferType?
+
+    let result = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
+      from: ["premium": transactions],
+      rawEntitlementsByProductId: raw,
+      productIdsByEntitlementId: productIds,
+      subscriptions: &subscriptions,
+      subscriptionStatusProvider: provider
+    ) { _, willRenew, offerType in
+      capturedWillRenew = willRenew
+      capturedOfferType = offerType
+    }
+
+    #expect(capturedWillRenew == false)
+    #expect(capturedOfferType == .promotional)
+    // The refund still doesn't name the product unlocking the entitlement.
+    #expect(result["yearly"]?.first?.latestProductId == "yearly")
+  }
+
   @Test("A lifetime purchase is never reported as the latest subscription")
   func lifetimeIsNotTheLatestSubscription() async {
     let baseDate = Date()
@@ -1164,6 +1226,49 @@ struct PerGroupEntitlementResolutionTests {
     #expect(result["monthly"]?.first?.isActive == true)
     #expect(result["monthly"]?.first?.latestProductId == "monthly")
     #expect(lapsedProductIds == ["yearly"])
+    #expect(subscriptions.first { $0.transactionId == "txn_monthly" }?.isActive == true)
+    #expect(subscriptions.first { $0.transactionId == "txn_yearly" }?.isActive == false)
+  }
+
+  @Test("An expired group's transactions aren't active, whatever their dates say")
+  func expiredGroupTransactionsAreInactive() async {
+    let baseDate = Date()
+    let renewal = makeTransaction(
+      productId: "monthly",
+      transactionId: "txn_renewal",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-86_400),
+      originalPurchaseDate: baseDate.addingTimeInterval(-2_678_400),
+      expirationDate: baseDate.addingTimeInterval(2_592_000)
+    )
+    let first = makeTransaction(
+      productId: "monthly",
+      transactionId: "txn_first",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-2_678_400),
+      expirationDate: baseDate.addingTimeInterval(-86_400)
+    )
+
+    let (raw, productIds) = fixtures(for: ["monthly"])
+    var (_, subscriptions) = EntitlementProcessor.processTransactions(from: [renewal, first])
+    #expect(subscriptions.first { $0.transactionId == "txn_renewal" }?.isActive == true)
+
+    let provider = MockSubscriptionStatusProvider(
+      mockWillAutoRenew: false,
+      mockState: .expired
+    )
+
+    let result = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
+      from: ["premium": [renewal, first]],
+      rawEntitlementsByProductId: raw,
+      productIdsByEntitlementId: productIds,
+      subscriptions: &subscriptions,
+      subscriptionStatusProvider: provider
+    )
+
+    #expect(result["monthly"]?.first?.isActive == false)
+    #expect(subscriptions.count == 2)
+    #expect(subscriptions.allSatisfy { !$0.isActive })
   }
 
   @Test("A refund describes a lapsed group even when an older purchase survives")

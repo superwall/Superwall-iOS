@@ -275,6 +275,11 @@ enum EntitlementProcessor {
     var latestPurchaseDate: Date {
       return representative.purchaseDate
     }
+
+    /// When this source was last bought into, refunded or not.
+    var lastPurchaseDate: Date {
+      return lastKnownRepresentative.purchaseDate
+    }
   }
 
   /// Splits an entitlement's transactions into independent grant sources,
@@ -375,10 +380,11 @@ enum EntitlementProcessor {
   /// bought last, not which one is granting access, so this differs from
   /// ``representativeSource(from:)``: a yearly bought last year has more time
   /// left than a monthly bought yesterday, but the monthly is the latest one.
+  /// A refunded purchase still counts as bought.
   static func latestSubscriptionSource(from sources: [GrantSource]) -> GrantSource? {
     return sources
       .filter { !$0.isLifetime }
-      .max { $0.latestPurchaseDate < $1.latestPurchaseDate }
+      .max { $0.lastPurchaseDate < $1.lastPurchaseDate }
   }
 
   /// Process entitlements from transactions, enriching them with metadata
@@ -531,6 +537,11 @@ enum EntitlementProcessor {
         case .revoked,
           .expired:
           sources[index].isActive = false
+          // The transactions can't be active when their subscription isn't.
+          for subscriptionIndex in subscriptions.indices
+          where sources[index].productIds.contains(subscriptions[subscriptionIndex].productId) {
+            subscriptions[subscriptionIndex].isActive = false
+          }
         case .inGracePeriod:
           if isInGracePeriod {
             sources[index].isActive = true
@@ -571,7 +582,7 @@ enum EntitlementProcessor {
       // The latest subscription is the most recently bought one across every
       // entitlement, so it doesn't depend on the order entitlements come in.
       if let candidate = latestSubscriptionSource(from: sources),
-        candidate.latestPurchaseDate > (latestSubscription?.latestPurchaseDate ?? .distantPast) {
+        candidate.lastPurchaseDate > (latestSubscription?.lastPurchaseDate ?? .distantPast) {
         latestSubscription = candidate
       }
     }
