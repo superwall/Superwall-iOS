@@ -65,9 +65,13 @@ public final class Entitlement: NSObject, Codable, Sendable {
   /// All product identifiers that map to the entitlement.
   public let productIds: Set<String>
 
-  /// The product identifer of the latest transaction to unlock this entitlement.
+  /// The product identifer of the purchase that unlocks this entitlement.
   ///
-  /// If one or more lifetime products unlock this entitlement, the `latestProductId` will always be the product identifier of the first lifetime product.
+  /// More than one purchase can unlock an entitlement at once, such as subscriptions in different subscription
+  /// groups. This is the lifetime product if there is one, or else the active subscription with the most time left.
+  /// When nothing is active, it's the product of the most recent purchase.
+  ///
+  /// If more than one lifetime product unlocks this entitlement, this is the most recently bought one.
   ///
   /// This is `nil` if there aren't any transactions that unlock this entitlement or if it was manually granted from Superwall.
   public let latestProductId: String?
@@ -79,10 +83,14 @@ public final class Entitlement: NSObject, Codable, Sendable {
 
   /// The purchase date of the first transaction that unlocked this entitlement.
   ///
+  /// Refunded purchases and consumables don't count towards this.
+  ///
   /// This is `nil` if there aren't any transactions that unlock this entitlement.
   public let startsAt: Date?
 
   /// The date that the entitlement was last renewed.
+  ///
+  /// If more than one subscription unlocks this entitlement, this is the most recent renewal of any of them.
   ///
   /// This could be `nil` if:
   ///   - There aren't any transactions that unlock this entitlement.
@@ -90,7 +98,9 @@ public final class Entitlement: NSObject, Codable, Sendable {
   ///   - If the entitlement belongs to a non-renewing subscription or non-consumable product.
   public let renewedAt: Date?
 
-  /// The expiry date of the last transaction that unlocked this entitlement.
+  /// The expiry date of the purchase that unlocks this entitlement, which is the one ``latestProductId`` names.
+  ///
+  /// For a subscription in a billing grace period, this is when the grace period ends.
   ///
   /// This is `nil` if there aren't any transactions that unlock this entitlement or
   /// if a lifetime product unlocked this entitlement.
@@ -112,7 +122,8 @@ public final class Entitlement: NSObject, Codable, Sendable {
     return state == .revoked
   }
 
-  /// Indicates whether the last subscription transaction associated with this entitlement will auto renew.
+  /// Indicates whether the subscription that unlocks this entitlement, which is the one ``latestProductId``
+  /// names, will auto renew.
   ///
   /// This is `nil` if there aren't any transactions that unlock this entitlement or if it was manually granted from Superwall.
   public let willRenew: Bool?

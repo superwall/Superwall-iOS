@@ -1509,10 +1509,30 @@ struct EntitlementProcessorTests {
 // MARK: - Mock Subscription Status Provider
 
 struct MockSubscriptionStatusProvider: SubscriptionStatusProvider {
-  var mockWillAutoRenew: Bool
-  var mockState: LatestSubscription.State?
-  var mockOfferType: LatestSubscription.OfferType?
-  var mockGracePeriodExpirationDate: Date?
+  /// Statuses by subscription group ID, for tests where each group answers
+  /// differently. A group that isn't listed gets `defaultStatus`.
+  var statusesByGroupId: [String: ResolvedSubscriptionStatus]
+  var defaultStatus: ResolvedSubscriptionStatus?
+
+  /// The transactions the provider was asked about, in order.
+  let resolvedTransactionIds = Recorder()
+
+  final class Recorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: [String] = []
+
+    var all: [String] {
+      lock.lock()
+      defer { lock.unlock() }
+      return ids
+    }
+
+    func record(_ id: String) {
+      lock.lock()
+      defer { lock.unlock() }
+      ids.append(id)
+    }
+  }
 
   init(
     mockWillAutoRenew: Bool = true,
@@ -1520,31 +1540,30 @@ struct MockSubscriptionStatusProvider: SubscriptionStatusProvider {
     mockOfferType: LatestSubscription.OfferType? = nil,
     mockGracePeriodExpirationDate: Date? = nil
   ) {
-    self.mockWillAutoRenew = mockWillAutoRenew
-    self.mockState = mockState
-    self.mockOfferType = mockOfferType
-    self.mockGracePeriodExpirationDate = mockGracePeriodExpirationDate
+    self.statusesByGroupId = [:]
+    self.defaultStatus = ResolvedSubscriptionStatus(
+      state: mockState,
+      willRenew: mockWillAutoRenew,
+      offerType: mockOfferType,
+      gracePeriodExpiresAt: mockGracePeriodExpirationDate
+    )
   }
 
-  func getSubscriptionStatus(for transaction: any EntitlementTransaction) async -> StoreKit.Product.SubscriptionInfo.Status? {
-    return nil // Simplified for testing
+  init(
+    statusesByGroupId: [String: ResolvedSubscriptionStatus],
+    defaultStatus: ResolvedSubscriptionStatus? = nil
+  ) {
+    self.statusesByGroupId = statusesByGroupId
+    self.defaultStatus = defaultStatus
   }
 
-  func getWillAutoRenew(from status: StoreKit.Product.SubscriptionInfo.Status?) -> Bool {
-    return mockWillAutoRenew
-  }
+  func resolveStatus(for transaction: any EntitlementTransaction) async -> ResolvedSubscriptionStatus? {
+    resolvedTransactionIds.record(transaction.transactionId)
 
-  func getSubscriptionState(from status: StoreKit.Product.SubscriptionInfo.Status?) -> LatestSubscription.State? {
-    return mockState
-  }
-
-  func getGracePeriodExpirationDate(from status: StoreKit.Product.SubscriptionInfo.Status?) -> Date? {
-    return mockGracePeriodExpirationDate
-  }
-
-  @available(iOS 17.2, macOS 14.2, watchOS 10.2, visionOS 1.1, *)
-  func getOfferType(from transaction: any EntitlementTransaction) -> LatestSubscription.OfferType? {
-    return mockOfferType
+    if let groupId = transaction.subscriptionGroupId,
+      let status = statusesByGroupId[groupId] {
+      return status
+    }
+    return defaultStatus
   }
 }
-

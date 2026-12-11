@@ -718,7 +718,8 @@ struct AutomaticPurchaseControllerTests {
     let purchases = SK2ReceiptManager.correctPurchases(
       [Purchase(id: productId, isActive: false, purchaseDate: purchaseDate)],
       entitlementsByProductId: entitlementsByProductId,
-      subscriptions: subscriptions
+      subscriptions: subscriptions,
+      lapsedProductIds: []
     )
     let customerInfo = CustomerInfo(
       subscriptions: subscriptions,

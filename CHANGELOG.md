@@ -15,6 +15,9 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes the next launch taking a test mode purchase or restore for a real subscription.
 - Fixes test mode entitlements staying as the subscription status after test mode turned off when using a purchase controller.
 - Fixes paywalls waiting on the subscription status when test mode turns on with no window to show its sheet on, such as a launch in the background.
+- Fixes an entitlement becoming inactive when a subscription in one subscription group is refunded or expires while a subscription in another group still unlocks it, when using StoreKit 2.
+- An entitlement's `latestProductId`, `expiresAt` and `willRenew` now all describe the purchase that unlocks it, instead of mixing details from different subscriptions.
+- Fixes a refunded or expired subscription sometimes still showing as active in `customerInfo.subscriptions`, when using StoreKit 2.
 
 ## 4.20.0
 
