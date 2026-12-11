@@ -18,6 +18,8 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes an entitlement becoming inactive when a subscription in one subscription group is refunded or expires while a subscription in another group still unlocks it, when using StoreKit 2.
 - An entitlement's `latestProductId`, `expiresAt` and `willRenew` now all describe the purchase that unlocks it, instead of mixing details from different subscriptions.
 - Fixes a refunded or expired subscription sometimes still showing as active in `customerInfo.subscriptions`, when using StoreKit 2.
+- Fixes a billing grace period bringing back an entitlement the user no longer has after moving to another product in the same subscription group, when using StoreKit 2.
+- Fixes an inactive entitlement reporting the `state` and `willRenew` of a different product in the same subscription group, when using StoreKit 2.
 
 ## 4.20.0
 
