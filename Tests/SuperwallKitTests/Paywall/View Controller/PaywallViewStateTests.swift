@@ -1518,6 +1518,33 @@ struct PaywallViewControllerStoreTests {
     viewController.delegate = nil
   }
 
+  @Test("The paywall starts fading in as soon as its content is ready", arguments: [false, true])
+  @MainActor
+  func revealOnReady(manualSpinner: Bool) async throws {
+    let controller = PresentingPaywallViewControllerMock.make(loadView: false)
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.rootViewController = controller
+    window.isHidden = false
+    defer { window.isHidden = true }
+    controller.updateLoading(.webViewLoadStarted)
+    controller.addShimmerView(onPresent: true)
+    window.layoutIfNeeded()
+    if manualSpinner { controller.updateLoading(.manualLoadingStarted) }
+
+    let layer = controller.webView.layer
+    #expect(controller.webView.alpha == 0)
+    controller.webContentDidLoad()
+    #expect(controller.loadingState == (manualSpinner ? .manualLoading : .ready))
+    #expect(controller.webView.alpha == 1)
+
+    // Reading the model layer alone would also pass during a delayed fade.
+    // Sample the presented web view midway through the old 250 ms pause.
+    CATransaction.flush()
+    try await Task.sleep(nanoseconds: 125_000_000)
+    let visible = try #require(layer.presentation())
+    #expect(visible.opacity > 0)
+  }
+
   @Test("The page loading while a spinner shows for something else keeps the spinner")
   @MainActor
   func webContentLoadedKeepsManualSpinner() {
