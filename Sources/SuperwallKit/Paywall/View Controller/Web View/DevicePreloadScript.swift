@@ -18,7 +18,7 @@ import WebKit
 /// remains the source of truth and is sent unchanged.
 enum DevicePreloadScript {
   /// Returns the script source, or `nil` if the payload can't be encoded.
-  static func source(deviceLocale: String) -> String? {
+  static func source(deviceLocale: String, layoutModel: String? = nil) -> String? {
     let payload = ["deviceLocale": deviceLocale]
     guard
       let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -26,7 +26,24 @@ enum DevicePreloadScript {
     else {
       return nil
     }
-    return "window.__SW_DEVICE_PRELOAD__ = \(json);"
+    let localeScript = "window.__SW_DEVICE_PRELOAD__ = \(json);"
+    // The WebView can also navigate to other sites. Only published CLI
+    // documents need the model to resolve their cutout before first paint.
+    guard let layoutModel, layoutModel.hasPrefix("iPhone") || layoutModel.hasPrefix("iPad"),
+      let encoded = try? JSONEncoder().encode(layoutModel),
+      let model = String(data: encoded, encoding: .utf8)
+    else { return localeScript }
+    return """
+      \(localeScript)
+      if (
+        (location.origin === "https://user-content.superwalleditor.com" ||
+          location.origin === "https://bunny-editor-backup.sw-22.com") &&
+        /^[/]runtime[/]sha[/][0-9a-f]{12}[/]headless[/]document[/]headless[/][0-9]+[/][0-9a-f]{64}[.]html$/
+          .test(location.pathname)
+      ) {
+        window.__SW_DEVICE_PRELOAD__.deviceModel = \(model);
+      }
+      """
   }
 }
 

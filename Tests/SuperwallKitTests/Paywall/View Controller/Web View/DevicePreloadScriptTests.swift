@@ -33,6 +33,34 @@ struct DevicePreloadScriptTests {
   }
 
   @MainActor
+  @Test("The first CLI script sees the model only on published paywall origins", arguments: [
+    ("https://user-content.superwalleditor.com", "headless/document/headless/42", true),
+    ("https://bunny-editor-backup.sw-22.com", "headless/document/headless/42", true),
+    ("https://user-content.superwalleditor.com", "store/document/42", false),
+    ("https://user-content.superwalleditor.com", "headless/document/headless/42/teleport", false),
+    ("https://example.test", "headless/document/headless/42", false)
+  ])
+  func layoutModelScope(origin: String, path: String, allowed: Bool) async throws {
+    let snapshot = String(repeating: "a", count: 64)
+    let address = "\(origin)/runtime/sha/0123456789ab/\(path)/\(snapshot).html?sw_cache_key=123"
+    let source = try #require(DevicePreloadScript.source(deviceLocale: "en_US", layoutModel: "iPhone14,2"))
+    let config = WKWebViewConfiguration()
+    config.userContentController.addUserScript(
+      WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    )
+    let view = WKWebView(frame: .zero, configuration: config)
+    let url = try #require(URL(string: address))
+    view.loadHTMLString("<script>window.first = {...window.__SW_DEVICE_PRELOAD__}</script>", baseURL: url)
+    for _ in 0..<200 {
+      if !view.isLoading && view.url == url { break }
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    let first = try await view.evaluateJavaScript("window.first") as? [String: String]
+    #expect(first?["deviceLocale"] == "en_US")
+    #expect(first?["deviceModel"] == (allowed ? "iPhone14,2" : nil))
+  }
+
+  @MainActor
   @Test("Only configured main-frame documents receive current display prices")
   func scopedPrices() throws {
     var paywall = Paywall.stub()
@@ -44,7 +72,8 @@ struct DevicePreloadScriptTests {
       ProductVariable(
         name: "primary",
         attributes: ["price": "12,99 €", "monthlyPrice": "1,08 €", "rawPrice": "12.99", "isSubscribed": true],
-        id: "sku", hasIntroOffer: true
+        id: "sku",
+        hasIntroOffer: true
       )
     ]
     let expected = ["primary.price": "12,99 €", "primary.monthlyPrice": "1,08 €"]
