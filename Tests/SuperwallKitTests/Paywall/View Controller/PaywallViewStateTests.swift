@@ -1537,8 +1537,8 @@ struct PaywallViewControllerStoreTests {
     let web = controller.webView
     _ = try await web.callAsyncJavaScript(
       """
-      window.frames = [];
-      window.requestAnimationFrame = callback => frames.push(callback);
+      window.testFrames = [];
+      window.requestAnimationFrame = callback => testFrames.push(callback);
       """,
       contentWorld: .defaultClient
     )
@@ -1548,13 +1548,15 @@ struct PaywallViewControllerStoreTests {
     #expect(controller.shimmerView != nil)
 
     let pending = try await web.callAsyncJavaScript(
-      "frames.shift()(); return frames.length",
+      "testFrames.shift()(); return testFrames.length",
       contentWorld: .defaultClient
     )
     #expect(pending as? Int == 1)
     #expect(web.alpha == 0)
-    _ = try await web.callAsyncJavaScript("frames.shift()()", contentWorld: .defaultClient)
-    for _ in 0..<50 where controller.shimmerView != nil {
+    _ = try await web.callAsyncJavaScript("testFrames.shift()()", contentWorld: .defaultClient)
+    for _ in 0..<50 {
+      if controller.shimmerView == nil { break }
+      #expect(web.transform.isIdentity)
       try await Task.sleep(nanoseconds: 10_000_000)
     }
     #expect(controller.loadingState == (manualSpinner ? .manualLoading : .ready))
@@ -1579,7 +1581,7 @@ struct PaywallViewControllerStoreTests {
     controller.webContentDidLoad()
     if restart { controller.webViewPageDidRestart() }
 
-    try await Task.sleep(nanoseconds: 250_000_000)
+    try await Task.sleep(nanoseconds: 500_000_000)
     #expect(controller.loadingState == (restart ? .loadingURL : .ready))
     #expect(controller.webView.alpha == (restart ? 0 : 1))
     #expect((controller.shimmerView != nil) == restart)

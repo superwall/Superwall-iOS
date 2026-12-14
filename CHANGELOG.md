@@ -2,6 +2,12 @@
 
 The changelog for `SuperwallKit`. Also see the [releases](https://github.com/superwall/Superwall-iOS/releases) on GitHub.
 
+## Unreleased
+
+### Enhancements
+
+- Paywalls now fade in over 100 ms without a vertical slide or the previous 250 ms pause. Compatible paywalls can display localized prices earlier during loading.
+
 ## 4.20.1
 
 ### Fixes

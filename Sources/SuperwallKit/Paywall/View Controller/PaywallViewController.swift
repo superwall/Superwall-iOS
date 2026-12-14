@@ -853,7 +853,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
 
     // accept64 can finish while WebKit is still displaying the unpriced page.
     // The first callback runs before paint. Wait through that rendering cycle
-    // before replacing the shimmer, without animating the content in.
+    // before fading from the shimmer to the updated content.
     let id = UUID()
     pendingReveal = id
     webView.callAsyncJavaScript(
@@ -900,7 +900,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     dispatch(.event(.webViewLoadFailed(date)))
   }
 
-  private static let paywallRevealDuration: TimeInterval = 0
+  private static let paywallRevealDuration: TimeInterval = 0.1
 
   private func revealWebViewBehindSpinner() {
     guard shimmerView != nil else { return }
@@ -910,9 +910,6 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
       animations: {
         self.shimmerView?.alpha = 0.0
         self.webView.alpha = 1.0
-        #if !os(macOS)
-        self.webView.transform = .identity
-        #endif
       },
       completion: { [weak self] _ in
         self?.shimmerView?.removeFromSuperview()
@@ -943,18 +940,10 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
       showRefreshButtonAfterTimeout(true)
       PlatformView.springAnimate {
         self.webView.alpha = 0.0
-        #if !os(macOS)
-        self.webView.transform = CGAffineTransform.identity.translatedBy(x: 0, y: -10)
-        #endif
       }
     case .ready:
       let spinnerDidShow = oldValue == .loadingPurchase || oldValue == .manualLoading
       let shimmerStillVisible = shimmerView != nil
-      #if !os(macOS)
-      // An NSView has no transform, so the web view fades in without the nudge.
-      let translation = CGAffineTransform.identity.translatedBy(x: 0, y: 10)
-      webView.transform = spinnerDidShow && !shimmerStillVisible ? .identity : translation
-      #endif
       showRefreshButtonAfterTimeout(false)
       hideLoadingView()
 
@@ -964,9 +953,6 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
           animations: {
             self.shimmerView?.alpha = 0.0
             self.webView.alpha = 1.0
-            #if !os(macOS)
-            self.webView.transform = .identity
-            #endif
           },
           completion: { [weak self] _ in
             guard let self = self else {
