@@ -614,7 +614,8 @@ final class PaywallMessageHandler: WebEventDelegate {
 
         let delay = self?.delegate?.paywall.presentation.delay ?? 0
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
-          self?.delegate?.webContentDidLoad()
+          guard let self, self.documentId == documentId else { return }
+          self.delegate?.webContentDidLoad()
         }
       }
 

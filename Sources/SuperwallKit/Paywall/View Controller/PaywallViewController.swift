@@ -740,7 +740,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     }
 
     dispatch(.event(.webViewLoadStarted(Date())))
-    dispatch(.pageRestarted)
+    webViewPageDidRestart()
     webView.messageHandler.documentWillLoad()
 
     if let paywallArchiveManager = self.paywallArchiveManager,
@@ -840,11 +840,46 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
 
   // MARK: - State Handling
 
-  /// Reveals the web view content behind the spinner overlay when the web
-  /// view finishes loading while a manual spinner (e.g. Stripe recovery) is
-  /// active. Replaces the shimmer with the web view while keeping
-  /// the spinner visible so the user knows a background operation is ongoing.
+  private var pendingReveal: UUID?
+
   func webContentDidLoad() {
+    // Offscreen preloads have no visible frame to protect and WebKit may
+    // suspend animation callbacks until the web view enters a window.
+    guard webView.window != nil else {
+      pendingReveal = nil
+      finishWebContentLoad()
+      return
+    }
+
+    // accept64 can finish while WebKit is still displaying the unpriced page.
+    // The first callback runs before paint. Wait through that rendering cycle
+    // before replacing the shimmer, without animating the content in.
+    let id = UUID()
+    pendingReveal = id
+    webView.callAsyncJavaScript(
+      """
+      return new Promise(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+      });
+      """,
+      in: nil,
+      in: .defaultClient
+    ) { [weak self] _ in
+      self?.finishPendingReveal(id)
+    }
+    // A view moved offscreen while waiting may stop receiving frames.
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
+      self?.finishPendingReveal(id)
+    }
+  }
+
+  private func finishPendingReveal(_ id: UUID) {
+    guard pendingReveal == id else { return }
+    pendingReveal = nil
+    finishWebContentLoad()
+  }
+
+  private func finishWebContentLoad() {
     // A spinner showing for something else, such as a Stripe recovery poll,
     // stays up until that finishes, with the page shown behind it.
     if dispatch(.event(.loading(.webContentLoaded))) == .loadingState(.manualLoading) {
@@ -861,6 +896,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
   }
 
   func webViewLoadFailed(at date: Date) {
+    pendingReveal = nil
     dispatch(.event(.webViewLoadFailed(date)))
   }
 
@@ -1522,6 +1558,7 @@ extension PaywallViewController: SWWebViewDelegate {
   }
 
   func webViewPageDidRestart() {
+    pendingReveal = nil
     dispatch(.pageRestarted)
   }
 }
