@@ -864,11 +864,13 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     dispatch(.event(.webViewLoadFailed(date)))
   }
 
+  private static let paywallRevealDuration: TimeInterval = 0.2
+
   private func revealWebViewBehindSpinner() {
     guard shimmerView != nil else { return }
     showRefreshButtonAfterTimeout(false)
     PlatformView.animate(
-      withDuration: 0.6,
+      withDuration: Self.paywallRevealDuration,
       animations: {
         self.shimmerView?.alpha = 0.0
         self.webView.alpha = 1.0
@@ -922,7 +924,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
 
       if !spinnerDidShow || shimmerStillVisible {
         PlatformView.animate(
-          withDuration: 0.6,
+          withDuration: Self.paywallRevealDuration,
           animations: {
             self.shimmerView?.alpha = 0.0
             self.webView.alpha = 1.0
