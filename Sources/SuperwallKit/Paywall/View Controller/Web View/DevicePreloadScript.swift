@@ -7,6 +7,7 @@
 
 #if canImport(WebKit)
 import Foundation
+import WebKit
 
 /// Builds the JavaScript injected into the paywall webview at document start.
 ///
@@ -26,6 +27,64 @@ enum DevicePreloadScript {
       return nil
     }
     return "window.__SW_DEVICE_PRELOAD__ = \(json);"
+  }
+}
+
+/// A read-only shortcut for the same display strings sent by TemplateLogic.
+/// Re-read the current paywall for each navigation, including cached web views.
+/// A price request never marks the paywall ready or starts another StoreKit load.
+@MainActor
+final class PaywallPriceHandler: NSObject, WKScriptMessageHandlerWithReply {
+  private static let name = "paywallPrices"
+  private static let script = """
+    window.__swPriceRequest = window.webkit.messageHandlers.paywallPrices
+      .postMessage(null).catch(() => null);
+    """
+
+  private let currentPaywall: () -> Paywall?
+
+  init(currentPaywall: @escaping () -> Paywall?) {
+    self.currentPaywall = currentPaywall
+  }
+
+  func install(on controller: WKUserContentController) {
+    controller.addScriptMessageHandler(
+      self,
+      contentWorld: .page,
+      name: Self.name
+    )
+    controller.addUserScript(
+      WKUserScript(
+        source: Self.script,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true
+      )
+    )
+  }
+
+  func userContentController(
+    _ userContentController: WKUserContentController,
+    didReceive message: WKScriptMessage,
+    replyHandler: @escaping (Any?, String?) -> Void
+  ) {
+    let values = prices(for: message.frameInfo.request.url, mainFrame: message.frameInfo.isMainFrame)
+    replyHandler(values, nil)
+  }
+
+  func prices(for url: URL?, mainFrame: Bool) -> [String: String] {
+    guard
+      mainFrame, let url, url.scheme == "https",
+      let paywall = currentPaywall(),
+      url == paywall.url || paywall.urlConfig.endpoints.contains(where: { $0.url == url })
+    else { return [:] }
+
+    var prices: [String: String] = [:]
+    for product in paywall.productVariables ?? [] where product.name != "selected" {
+      for field in ["price", "dailyPrice", "weeklyPrice", "monthlyPrice", "yearlyPrice"] {
+        prices[product.name + "." + field] = product.attributes[field].string
+      }
+    }
+    return prices
   }
 }
 #endif

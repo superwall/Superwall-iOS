@@ -144,6 +144,9 @@ class SWWebView: WKWebView {
       name: "paywallMessageHandler"
     )
 
+    PaywallPriceHandler { [weak self] in self?.delegate?.paywall }
+      .install(on: wkConfig.userContentController)
+
     // Inject the device locale before any page JavaScript runs so paywall.js
     // can render localized strings on first paint, rather than after the
     // (receipt/product-gated) template_variables message arrives.
