@@ -842,7 +842,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
 
   /// Reveals the web view content behind the spinner overlay when the web
   /// view finishes loading while a manual spinner (e.g. Stripe recovery) is
-  /// active. Animates the shimmer away and fades in the web view, but keeps
+  /// active. Replaces the shimmer with the web view while keeping
   /// the spinner visible so the user knows a background operation is ongoing.
   func webContentDidLoad() {
     // A spinner showing for something else, such as a Stripe recovery poll,
@@ -864,7 +864,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     dispatch(.event(.webViewLoadFailed(date)))
   }
 
-  private static let paywallRevealDuration: TimeInterval = 0.2
+  private static let paywallRevealDuration: TimeInterval = 0
 
   private func revealWebViewBehindSpinner() {
     guard shimmerView != nil else { return }
