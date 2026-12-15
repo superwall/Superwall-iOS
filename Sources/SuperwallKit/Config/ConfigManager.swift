@@ -74,6 +74,7 @@ class ConfigManager {
     & DeviceHelperFactory
     & TestModeManagerFactory
     & HasExternalPurchaseControllerFactory
+    & EventIdentityFactory
   private let factory: Factory
 
   /// Tracks the user's experiment assignments in the order they were chosen.
@@ -760,6 +761,10 @@ class ConfigManager {
   ) {
     let experimentIds = Set(triggers.flatMap { $0.audiences.map { $0.experiment.id } })
     let currentAssignments = assignments.filter { experimentIds.contains($0.experimentId) }
+    // Read with the assignments, since another user may have replaced this
+    // one by the time they're tracked.
+    let identity = factory.makeEventIdentity()
+    let firstSeenDate = storage.firstSeenDate()
 
     // One at a time, so the last one tracked is the latest set of assignments.
     experimentAssignmentsTracking.enqueue { [weak self] in
@@ -768,9 +773,10 @@ class ConfigManager {
       }
       let experimentAssignments = InternalSuperwallEvent.ExperimentAssignments(
         assignments: currentAssignments,
+        identity: identity,
         appTransactionId: ReceiptManager.appTransactionId,
         appInstallDate: self.deviceHelper.appInstallDateValue,
-        firstSeenDate: self.storage.firstSeenDate()
+        firstSeenDate: firstSeenDate
       )
       await self.trackEvent(experimentAssignments)
     }

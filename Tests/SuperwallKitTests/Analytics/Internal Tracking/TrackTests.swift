@@ -2891,6 +2891,7 @@ struct TrackingTests {
     let result = await Superwall.shared.track(
       InternalSuperwallEvent.ExperimentAssignments(
         assignments: assignments,
+        identity: nil,
         appTransactionId: "txn_123",
         appInstallDate: installDate,
         firstSeenDate: firstSeenDate
@@ -2919,10 +2920,46 @@ struct TrackingTests {
     #expect(decoded[1]["is_sent_to_server"] as? Bool == true)
   }
 
+  @Test func experimentAssignments_areSentAsTheUserTheyBelongTo() async throws {
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(options: SuperwallOptions(), factory: dependencyContainer)
+    dependencyContainer.network = network
+    dependencyContainer.placementsQueue = PlacementsQueue(
+      network: network,
+      configManager: dependencyContainer.configManager
+    )
+    let superwall = Superwall(dependencyContainer: dependencyContainer)
+    // Not the user the SDK has now, as when they've been replaced since.
+    let previousUser = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+
+    await superwall.track(
+      InternalSuperwallEvent.ExperimentAssignments(
+        assignments: [],
+        identity: previousUser,
+        appTransactionId: nil,
+        appInstallDate: nil,
+        firstSeenDate: nil
+      )
+    )
+    await dependencyContainer.placementsQueue.flushInternal()
+
+    var request: (events: EventsRequest, identity: EventIdentity?)?
+    let deadline = Date().addingTimeInterval(10)
+    while request == nil, Date() < deadline {
+      request = try await network.sentEventRequests(atLeast: 0).first {
+        $0.events.events.contains { $0["event_name"].stringValue == "experiment_assignments" }
+      }
+      try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    #expect(request != nil)
+    #expect(request?.identity == previousUser)
+  }
+
   @Test func experimentAssignments_missingValues() async {
     let result = await Superwall.shared.track(
       InternalSuperwallEvent.ExperimentAssignments(
         assignments: [],
+        identity: nil,
         appTransactionId: nil,
         appInstallDate: nil,
         firstSeenDate: nil

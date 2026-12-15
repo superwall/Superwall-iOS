@@ -108,6 +108,12 @@ protocol IdentityFactory: AnyObject {
   func makeIdentityManager() -> IdentityManager
 }
 
+protocol EventIdentityFactory: AnyObject {
+  /// The user that events tracked now belong to, with the entitlements they
+  /// have.
+  func makeEventIdentity() -> EventIdentity
+}
+
 protocol TransactionManagerFactory: AnyObject {
   func makeTransactionManager() -> TransactionManager
 }

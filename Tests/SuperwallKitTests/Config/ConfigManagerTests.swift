@@ -375,11 +375,16 @@ struct ConfigManagerTests {
     private let lock = NSLock()
     private var events: [InternalSuperwallEvent.ExperimentAssignments] = []
 
-    func record(_ event: Trackable) {
+    /// Returns how many have been tracked, this one included.
+    @discardableResult
+    func record(_ event: Trackable) -> Int {
       guard let event = event as? InternalSuperwallEvent.ExperimentAssignments else {
-        return
+        return lock.withLock { events.count }
       }
-      lock.withLock { events.append(event) }
+      return lock.withLock {
+        events.append(event)
+        return events.count
+      }
     }
 
     /// The events tracked so far, once there are at least `count` of them.
@@ -586,6 +591,75 @@ struct ConfigManagerTests {
     try await Task.sleep(nanoseconds: 100_000_000)
 
     #expect(try await tracked.events(atLeast: 0).isEmpty)
+  }
+
+  @Test
+  func getAssignments_tracksThemForTheUserTheyWereReadFor() async throws {
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(options: SuperwallOptions(), factory: dependencyContainer)
+    let storage = StorageMock()
+    let tracked = TrackedAssignments()
+    let configManager = makeConfigManager(
+      dependencyContainer: dependencyContainer,
+      network: network,
+      storage: storage,
+      tracked: tracked
+    )
+    // Holds the first event in tracking, so the second waits behind it.
+    let (firstEventReleased, releaseFirstEvent) = AsyncStream<Void>.makeStream()
+    configManager.trackEvent = { event in
+      if tracked.record(event) == 1 {
+        for await _ in firstEventReleased {
+          break
+        }
+      }
+    }
+
+    let localVariant: VariantOption = .stub()
+    let firstServerVariant: VariantOption = .stub()
+    let secondServerVariant: VariantOption = .stub()
+    storage.overwriteAssignments([
+      Assignment(
+        experimentId: "experiment",
+        variant: localVariant.toExperimentVariant(),
+        isSentToServer: false
+      )
+    ])
+    configManager.store.update(ConfigUpdate.retrieved(
+      makeConfig(
+        experimentId: "experiment",
+        variants: [localVariant, firstServerVariant, secondServerVariant]
+      )
+    ))
+
+    network.assignments = [
+      PostbackAssignment(experimentId: "experiment", variantId: firstServerVariant.id)
+    ]
+    try await configManager.getAssignments()
+    _ = try await tracked.events(atLeast: 1)
+
+    let previousUser = dependencyContainer.makeEventIdentity()
+    let previousFirstSeenDate = Date(timeIntervalSince1970: 1_700_000_000)
+    storage.save(previousFirstSeenDate, forType: FirstSeenDate.self)
+    network.assignments = [
+      PostbackAssignment(experimentId: "experiment", variantId: secondServerVariant.id)
+    ]
+    try await configManager.getAssignments()
+
+    // Another user replaces them before those assignments are tracked.
+    dependencyContainer.identityManager.store.update(
+      IdentityUpdate.reset(aliasId: "$SuperwallAlias:new", seed: 1)
+    )
+    storage.save(Date(), forType: FirstSeenDate.self)
+    #expect(dependencyContainer.makeEventIdentity().aliasId != previousUser.aliasId)
+    releaseFirstEvent.yield()
+
+    let events = try await tracked.events(atLeast: 2)
+    #expect(events.count == 2)
+    let lastEvent = try #require(events.last)
+    #expect(lastEvent.assignments.first?.variant == secondServerVariant.toExperimentVariant())
+    #expect(lastEvent.identity == previousUser)
+    #expect(lastEvent.firstSeenDate == previousFirstSeenDate)
   }
 
   // MARK: - Fetch Configuration

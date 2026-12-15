@@ -842,6 +842,8 @@ enum InternalSuperwallEvent {
   struct ExperimentAssignments: TrackableSuperwallEvent {
     let superwallEvent: SuperwallEvent = .experimentAssignments
     let assignments: Set<Assignment>
+    /// The user the assignments belong to.
+    let identity: EventIdentity?
     let appTransactionId: String?
     let appInstallDate: Date?
     let firstSeenDate: Date?

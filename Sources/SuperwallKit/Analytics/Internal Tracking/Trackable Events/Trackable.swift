@@ -21,6 +21,10 @@ protocol Trackable {
   /// instead of with the next batch. For an event big enough that a request the
   /// server turns away shouldn't take other events with it. Defaults to false.
   var isSentInOwnRequest: Bool { get }
+  /// The user the event is for, when it's tracked some time after what it
+  /// reports and another user may have replaced them by then. Defaults to
+  /// `nil`, which is the user when it's tracked.
+  var identity: EventIdentity? { get }
 
   /// Parameters that are marked with a $ when sent back to the server to be recognised as Superwall parameters.
   func getSuperwallParameters() async -> [String: Any]
@@ -29,5 +33,9 @@ protocol Trackable {
 extension Trackable {
   var isSentInOwnRequest: Bool {
     return false
+  }
+
+  var identity: EventIdentity? {
+    return nil
   }
 }

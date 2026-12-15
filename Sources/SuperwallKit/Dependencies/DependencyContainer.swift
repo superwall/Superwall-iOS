@@ -535,7 +535,7 @@ extension DependencyContainer: RequestFactory {
 }
 
 // MARK: - ApiFactory
-extension DependencyContainer: ApiFactory {
+extension DependencyContainer: ApiFactory, EventIdentityFactory {
   func makeHeaders(
     fromRequest request: URLRequest,
     isForDebugging: Bool,
