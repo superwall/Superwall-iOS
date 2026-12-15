@@ -57,14 +57,18 @@ struct NotificationReportingUpdateTests {
     let lastSent = NotificationTokenLastSent(fingerprint: "f", sentAt: now)
 
     let loaded = state(
-      .loaded(registration: registration, lastSent: lastSent, heldOpens: [open("1")], deviceId: "device")
+      .loaded(
+        .init(registration: registration, lastSent: lastSent, heldOpens: [open("1")]),
+        deviceId: "device",
+        apiKey: nil
+      )
     )
     #expect(loaded.isLoaded)
     #expect(loaded.registration == registration)
     #expect(loaded.lastSent == lastSent)
     #expect(loaded.heldOpens == [open("1")])
 
-    let empty = state(.loaded(registration: nil, lastSent: nil, heldOpens: [], deviceId: nil))
+    let empty = state(.loaded(.init(), deviceId: nil, apiKey: nil))
     #expect(empty.isLoaded)
     #expect(empty.registration == NotificationTokenState())
   }
@@ -80,7 +84,11 @@ struct NotificationReportingUpdateTests {
     let lastSent = NotificationTokenLastSent(fingerprint: "f", sentAt: now)
 
     let restored = state(
-      .loaded(registration: registration, lastSent: lastSent, heldOpens: [open("1")], deviceId: "new device")
+      .loaded(
+        .init(registration: registration, lastSent: lastSent, heldOpens: [open("1")]),
+        deviceId: "new device",
+        apiKey: nil
+      )
     )
     var expected = NotificationTokenState()
     expected.enabled = false
@@ -91,7 +99,11 @@ struct NotificationReportingUpdateTests {
     // The same device, or one whose vendor ID isn't known yet, keeps it.
     for deviceId in ["old device", nil] {
       let kept = state(
-        .loaded(registration: registration, lastSent: lastSent, heldOpens: [], deviceId: deviceId)
+        .loaded(
+          .init(registration: registration, lastSent: lastSent, heldOpens: []),
+          deviceId: deviceId,
+          apiKey: nil
+        )
       )
       #expect(kept.registration == registration)
       #expect(kept.lastSent == lastSent)
@@ -100,9 +112,68 @@ struct NotificationReportingUpdateTests {
     // So does a token saved while the vendor ID wasn't known.
     registration.deviceId = nil
     let unmarked = state(
-      .loaded(registration: registration, lastSent: lastSent, heldOpens: [], deviceId: "new device")
+      .loaded(
+        .init(registration: registration, lastSent: lastSent, heldOpens: []),
+        deviceId: "new device",
+        apiKey: nil
+      )
     )
     #expect(unmarked.registration == registration)
+  }
+
+  @Test("loaded forgets what was sent to another project, but not the token or the opt-out")
+  func loaded_anotherProject() {
+    var registration = NotificationTokenState()
+    registration.address = "ab"
+    registration.enabled = false
+    registration.deviceId = "device"
+    registration.apiKey = "old project"
+    registration.uploadedOptIn = payload(address: "ab")
+    registration.lastEventCreatedAt = now
+    let lastSent = NotificationTokenLastSent(fingerprint: "f", sentAt: now)
+
+    let switched = state(
+      .loaded(
+        .init(registration: registration, lastSent: lastSent, heldOpens: [open("1")]),
+        deviceId: "device",
+        apiKey: "new project"
+      )
+    )
+    var expected = registration
+    expected.apiKey = "new project"
+    expected.uploadedOptIn = nil
+    #expect(switched.registration == expected)
+    #expect(switched.lastSent == nil)
+    #expect(switched.heldOpens.isEmpty)
+
+    // The same project, or one whose API key isn't known, keeps it all.
+    for apiKey in ["old project", nil] {
+      let kept = state(
+        .loaded(
+          .init(registration: registration, lastSent: lastSent, heldOpens: [open("1")]),
+          deviceId: "device",
+          apiKey: apiKey
+        )
+      )
+      #expect(kept.registration == registration)
+      #expect(kept.lastSent == lastSent)
+      #expect(kept.heldOpens == [open("1")])
+    }
+
+    // So does a registration saved without a project, which takes this one.
+    registration.apiKey = nil
+    let unmarked = state(
+      .loaded(
+        .init(registration: registration, lastSent: lastSent, heldOpens: [open("1")]),
+        deviceId: "device",
+        apiKey: "new project"
+      )
+    )
+    expected = registration
+    expected.apiKey = "new project"
+    #expect(unmarked.registration == expected)
+    #expect(unmarked.lastSent == lastSent)
+    #expect(unmarked.heldOpens == [open("1")])
   }
 
   @Test("tokenReceived, optedOut and optedIn change only their own fields")
@@ -416,7 +487,11 @@ struct NotificationTokenActionTests {
     registration.deviceId = "device"
 
     context.dispatch(
-      .load(registration: registration, lastSent: nil, heldOpens: [open("1")], deviceId: "device")
+      .load(
+        .init(registration: registration, lastSent: nil, heldOpens: [open("1")]),
+        deviceId: "device",
+        apiKey: nil
+      )
     )
 
     #expect(context.store.state.registration == registration)
@@ -434,12 +509,39 @@ struct NotificationTokenActionTests {
     let lastSent = NotificationTokenLastSent(fingerprint: "f", sentAt: now)
 
     context.dispatch(
-      .load(registration: registration, lastSent: lastSent, heldOpens: [open("1")], deviceId: "new device")
+      .load(
+        .init(registration: registration, lastSent: lastSent, heldOpens: [open("1")]),
+        deviceId: "new device",
+        apiKey: nil
+      )
     )
 
     var expected = NotificationTokenState()
     expected.enabled = false
     #expect(context.saves == [.registration(expected), .lastSent(nil)])
+  }
+
+  @Test("load saves what's left after forgetting what another project was sent")
+  func load_anotherProject() {
+    let context = FakeNotificationContext()
+    var registration = NotificationTokenState()
+    registration.address = "ab"
+    registration.apiKey = "old project"
+    registration.uploadedOptIn = payload(address: "ab")
+    let lastSent = NotificationTokenLastSent(fingerprint: "f", sentAt: now)
+
+    context.dispatch(
+      .load(
+        .init(registration: registration, lastSent: lastSent, heldOpens: [open("1")]),
+        deviceId: nil,
+        apiKey: "new project"
+      )
+    )
+
+    var expected = NotificationTokenState()
+    expected.address = "ab"
+    expected.apiKey = "new project"
+    #expect(context.saves == [.registration(expected), .lastSent(nil), .heldOpens([])])
   }
 
   @Test("a registration change is saved only when something changed")

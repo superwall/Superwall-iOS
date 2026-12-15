@@ -210,12 +210,16 @@ final class NotificationTokenManager: NotificationTokenContext {
     guard let storage = storage else {
       return false
     }
+    let saved = SavedNotificationState(
+      registration: storage.get(NotificationTokenStateStorage.self),
+      lastSent: storage.get(NotificationTokenLastSentStorage.self),
+      heldOpens: storage.get(NotificationHeldOpensStorage.self) ?? []
+    )
     dispatch(
       .load(
-        registration: storage.get(NotificationTokenStateStorage.self),
-        lastSent: storage.get(NotificationTokenLastSentStorage.self),
-        heldOpens: storage.get(NotificationHeldOpensStorage.self) ?? [],
-        deviceId: knownDeviceId
+        saved,
+        deviceId: knownDeviceId,
+        apiKey: storage.apiKey.isEmpty ? nil : storage.apiKey
       )
     )
     return true

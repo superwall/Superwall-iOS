@@ -211,6 +211,10 @@ day.
   issued to. A backup restored onto another device brings the file with it, so
   a token saved for a different vendor ID is forgotten on load (the opt-out
   stays).
+- It's also saved with the API key of the project the SDK was configured with.
+  Another project has been sent nothing, so on load with a different key what
+  was sent (`lastSent`, `uploadedOptIn`) and the held opens are forgotten, and
+  the token and opt-out are sent to the new project.
 - Opens that arrive before config are saved and sent, with the time of the tap,
   once config arrives, on a later launch if need be.
 - The public calls are static and go through `NotificationCallRouter`, which

@@ -25,6 +25,10 @@ struct NotificationTokenState: Codable, Equatable {
   /// backup restored onto another device brings the saved registration with
   /// it, and the token in it isn't that device's.
   var deviceId: String?
+  /// The API key of the Superwall project the SDK was last configured with.
+  /// Nothing sent to one project reaches another, so what was sent is
+  /// forgotten when the app is configured with a different one.
+  var apiKey: String?
   /// The newest opt-in whose upload began. Superwall may be able to send to
   /// its token, whether or not the upload was heard back from, until an
   /// opt-out of that token sent after it lands.
@@ -42,6 +46,13 @@ struct NotificationTokenLastSent: Codable, Equatable {
   /// A hash of the event's parameters and the identity it was sent for.
   let fingerprint: String
   let sentAt: Date
+}
+
+/// What earlier launches saved to storage.
+struct SavedNotificationState: Equatable {
+  var registration: NotificationTokenState?
+  var lastSent: NotificationTokenLastSent?
+  var heldOpens: [PrivateSuperwallEvent.NotificationOpen] = []
 }
 
 // MARK: - State
@@ -88,13 +99,10 @@ struct NotificationReportingState: Equatable {
 enum NotificationReportingUpdate: Reducer {
   /// What earlier launches saved was read from storage. `deviceId` is this
   /// device's vendor ID, if it's known: a token saved for another device is
-  /// forgotten, along with what was sent for it.
-  case loaded(
-    registration: NotificationTokenState?,
-    lastSent: NotificationTokenLastSent?,
-    heldOpens: [PrivateSuperwallEvent.NotificationOpen],
-    deviceId: String?
-  )
+  /// forgotten, along with what was sent for it. `apiKey` is the Superwall
+  /// project's, if it's known: what was sent to another project is forgotten,
+  /// but the token is kept for this one.
+  case loaded(SavedNotificationState, deviceId: String?, apiKey: String?)
   /// The app passed in the device's token. `deviceId` is the device's vendor
   /// ID, if it's known.
   case tokenReceived(address: String, deviceId: String?)
@@ -136,15 +144,18 @@ extension NotificationReportingState {
   func applying(_ update: NotificationReportingUpdate) -> NotificationReportingState {
     var state = self
     switch update {
-    case let .loaded(registration, lastSent, heldOpens, deviceId):
+    case let .loaded(saved, deviceId, apiKey):
       state.isLoaded = true
-      state.registration = registration ?? NotificationTokenState()
-      state.lastSent = lastSent
-      state.heldOpens = heldOpens
+      state.registration = saved.registration ?? NotificationTokenState()
+      state.lastSent = saved.lastSent
+      state.heldOpens = saved.heldOpens
       if let deviceId = deviceId,
         let savedDeviceId = state.registration.deviceId,
         savedDeviceId != deviceId {
         state.forgetToken()
+      }
+      if let apiKey = apiKey {
+        state.useProject(withApiKey: apiKey)
       }
     case let .tokenReceived(address, deviceId):
       state.registration.address = address
@@ -188,6 +199,19 @@ extension NotificationReportingState {
     registration.uploadedOptIn = nil
     registration.lastEventCreatedAt = nil
     lastSent = nil
+  }
+
+  /// Forgets what was sent to another project, and the opens of its
+  /// notifications. The token and the opt-out are the device's, so they stay
+  /// and are sent to this one.
+  private mutating func useProject(withApiKey apiKey: String) {
+    if let savedApiKey = registration.apiKey,
+      savedApiKey != apiKey {
+      registration.uploadedOptIn = nil
+      lastSent = nil
+      heldOpens = []
+    }
+    registration.apiKey = apiKey
   }
 
   private mutating func queueEvent(

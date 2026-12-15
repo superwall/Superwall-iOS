@@ -52,13 +52,8 @@ enum NotificationTokenAction: StoreAction {
   }
 
   /// Takes on what earlier launches saved, apart from a token that was saved
-  /// for another device.
-  case load(
-    registration: NotificationTokenState?,
-    lastSent: NotificationTokenLastSent?,
-    heldOpens: [PrivateSuperwallEvent.NotificationOpen],
-    deviceId: String?
-  )
+  /// for another device and what was sent to another Superwall project.
+  case load(SavedNotificationState, deviceId: String?, apiKey: String?)
   /// Stores the device's token.
   case receiveToken(address: String, deviceId: String?)
   /// Opts the device in to or out of Superwall notifications.
@@ -94,12 +89,12 @@ enum NotificationTokenAction: StoreAction {
     var savedRegistration = before.registration
     var savedLastSent = before.lastSent
     var savedHeldOpens = before.heldOpens
-    // What `load` took on is what storage already holds, unless it forgot a
-    // token that was saved for another device.
-    if case let .load(registration, lastSent, heldOpens, _) = self {
-      savedRegistration = registration ?? NotificationTokenState()
-      savedLastSent = lastSent
-      savedHeldOpens = heldOpens
+    // What `load` took on is what storage already holds, unless it forgot
+    // something or the project's API key hadn't been saved.
+    if case let .load(saved, _, _) = self {
+      savedRegistration = saved.registration ?? NotificationTokenState()
+      savedLastSent = saved.lastSent
+      savedHeldOpens = saved.heldOpens
     }
     let after = store.state
     if after.registration != savedRegistration {
@@ -123,13 +118,12 @@ enum NotificationTokenAction: StoreAction {
     let store = context.store
 
     switch self {
-    case let .load(registration, lastSent, heldOpens, deviceId):
+    case let .load(saved, deviceId, apiKey):
       store.update(
         NotificationReportingUpdate.loaded(
-          registration: registration,
-          lastSent: lastSent,
-          heldOpens: heldOpens,
-          deviceId: deviceId
+          saved,
+          deviceId: deviceId,
+          apiKey: apiKey
         )
       )
     case let .receiveToken(address, deviceId):

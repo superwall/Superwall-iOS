@@ -904,6 +904,70 @@ struct NotificationTokenManagerTests {
     #expect(harness.tokenEvents.map { $0.payload.address } == ["deadbeef0001", "deadbeef0001"])
   }
 
+  @Test func token_isSentToANewProject() async {
+    let harness = Harness()
+    harness.storage.apiKey = "pk_first"
+    let first = harness.makeManager()
+    first.setPushToken(token)
+    await first.waitUntilIdle()
+
+    // The same project has it, so the next launch sends nothing.
+    let relaunched = harness.makeManager()
+    relaunched.refresh()
+    await relaunched.waitUntilIdle()
+    #expect(harness.tokenEvents.count == 1)
+
+    // The app is configured with another project, which has been sent nothing.
+    harness.storage.apiKey = "pk_second"
+    let switched = harness.makeManager()
+    switched.refresh()
+    await switched.waitUntilIdle()
+
+    #expect(harness.tokenEvents.map { $0.payload.address } == ["deadbeef0001", "deadbeef0001"])
+    #expect(harness.storage.get(NotificationTokenStateStorage.self)?.apiKey == "pk_second")
+
+    // Which then has it too.
+    let relaunchedAgain = harness.makeManager()
+    relaunchedAgain.refresh()
+    await relaunchedAgain.waitUntilIdle()
+    #expect(harness.tokenEvents.count == 2)
+  }
+
+  @Test func tokenSentToAnotherProject_isNotOptedOutWithTrackingOff() async {
+    let harness = Harness()
+    harness.storage.apiKey = "pk_first"
+    let first = harness.makeManager()
+    first.setPushToken(token)
+    await first.waitUntilIdle()
+
+    harness.storage.apiKey = "pk_second"
+    harness.trackingAllowed = false
+    let switched = harness.makeManager()
+    switched.setEnabled(false)
+    await switched.waitUntilIdle()
+
+    #expect(harness.tokenEvents.count == 1)
+  }
+
+  @Test func opensHeldForAnotherProject_areDropped() async {
+    let harness = Harness()
+    harness.storage.apiKey = "pk_first"
+    harness.hasConfig = false
+    let first = harness.makeManager()
+    first.trackOpen(userInfo: ["sw": ["sendId": "send_1"]])
+    await first.waitUntilIdle()
+    #expect(harness.storage.get(NotificationHeldOpensStorage.self)?.count == 1)
+
+    harness.storage.apiKey = "pk_second"
+    harness.hasConfig = true
+    let switched = harness.makeManager()
+    switched.refresh()
+    await switched.waitUntilIdle()
+
+    #expect(harness.opens.isEmpty)
+    #expect(harness.storage.get(NotificationHeldOpensStorage.self) == nil)
+  }
+
   // MARK: - Storage
 
   @Test func workQueuedAfterStorageIsGone_doesNothing() async {
