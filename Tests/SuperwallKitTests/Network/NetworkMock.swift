@@ -128,7 +128,12 @@ final class NetworkMock: Network {
     return assignment
   }
 
+  /// When set, runs while the assignments request is out, so a test can
+  /// change things before it answers.
+  var whileGettingAssignments: (() async -> Void)?
+
   override func getAssignments() async throws -> [PostbackAssignment] {
+    await whileGettingAssignments?()
     return assignments
   }
 

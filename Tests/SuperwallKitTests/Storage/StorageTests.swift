@@ -103,18 +103,25 @@ struct StorageTests {
   }
 
   @Test
-  func firstSeenDate_savedAgainAfterReset() {
+  func firstSeenDate_replacedByTheNewUsersAfterReset() throws {
+    let previousUsersDate = Date(timeIntervalSince1970: 1_700_000_000)
+    // A real cache, since the mock keeps the user's files through a reset.
+    let cache = Cache(directoryNamespace: UUID().uuidString)
+    cache.write(true, forType: DidTrackFirstSeen.self)
+    cache.write(previousUsersDate, forType: FirstSeenDate.self)
     let storage = Storage(
       factory: StorageMock.DeviceInfoFactoryMock(),
-      cache: CacheMock()
+      cache: cache
     )
-    storage.recordFirstSeenTracked()
-    #expect(storage.firstSeenDate() != nil)
+    #expect(storage.firstSeenDate() == previousUsersDate)
+    let beforeReset = Date().addingTimeInterval(-1)
 
     storage.reset()
 
     // The new user's date is there straight after the reset, without waiting.
-    #expect(storage.firstSeenDate() != nil)
+    let newUsersDate = try #require(storage.firstSeenDate())
+    #expect(newUsersDate >= beforeReset)
+    #expect(storage.get(FirstSeenDate.self) == newUsersDate)
   }
 }
 

@@ -126,6 +126,34 @@ struct PlacementsQueueTests {
   }
 
   @Test
+  func flush_keepsTheAppUserIdWhenAnAnonymousEventIsQueuedLast() async throws {
+    let setup = makeQueue(behavior: .all)
+    let identified = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    // Tracked before `identify`, but it reached the queue after an event tracked after it.
+    let anonymous = EventIdentity(appUserId: nil, aliasId: "alias_a")
+
+    for identity in [identified, anonymous] {
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        identity: identity
+      )
+    }
+    await setup.queue.flushInternal()
+    try await Task.sleep(nanoseconds: 100_000_000)
+
+    #expect(setup.network.sentEvents.first?.events.count == 2)
+    #expect(setup.network.sentEventIdentities == [identified])
+    // Sent after a reset, the request still names the identified user.
+    let headers = try #require(setup.network.sentEventIdentities.first??.applied(to: [
+      "X-App-User-ID": "",
+      "X-Alias-ID": "alias_b"
+    ]))
+    #expect(headers["X-App-User-ID"] == "user_a")
+    #expect(headers["X-Alias-ID"] == "alias_a")
+  }
+
+  @Test
   func eventIdentity_replacesHeadersThatNameAnotherUser() {
     let identity = EventIdentity(appUserId: nil, aliasId: "alias_a")
     let headers = [

@@ -185,8 +185,11 @@ actor PlacementsQueue {
       // Send to network
       let events = EventsRequest(events: eventsToSend.map { $0.data })
       let handlers = eventsToSend.map { $0.onDelivery }
-      // The last event has the user's latest app user ID.
-      let identity = eventsToSend.last?.identity
+      // An alias gets its app user ID once, so an event that has one has the
+      // latest. Events don't always reach the queue in the order they were
+      // tracked, so it isn't always the last event.
+      let identity = eventsToSend.last { $0.identity?.appUserId != nil }?.identity
+        ?? eventsToSend.last?.identity
       for handler in handlers {
         handler?(.started)
       }

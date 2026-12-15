@@ -507,6 +507,54 @@ struct ConfigManagerTests {
   }
 
   @Test
+  func getAssignments_reportsForAConfigAppliedWhileTheRequestWasOut() async throws {
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(options: SuperwallOptions(), factory: dependencyContainer)
+    let storage = StorageMock()
+    let tracked = TrackedAssignments()
+    let configManager = makeConfigManager(
+      dependencyContainer: dependencyContainer,
+      network: network,
+      storage: storage,
+      tracked: tracked
+    )
+
+    let localVariant: VariantOption = .stub()
+    let serverVariant: VariantOption = .stub()
+    let newVariant: VariantOption = .stub()
+    storage.overwriteAssignments([
+      Assignment(
+        experimentId: "old_experiment",
+        variant: localVariant.toExperimentVariant(),
+        isSentToServer: false
+      )
+    ])
+    network.assignments = [
+      PostbackAssignment(experimentId: "old_experiment", variantId: serverVariant.id)
+    ]
+    configManager.store.update(ConfigUpdate.retrieved(
+      makeConfig(experimentId: "old_experiment", variants: [localVariant, serverVariant])
+    ))
+    // The config is refreshed while the assignments request is out, and the
+    // new one has a different experiment.
+    network.configReturnValue = .success(
+      makeConfig(experimentId: "new_experiment", variants: [newVariant])
+        .setting(\.buildId, to: "new")
+    )
+    network.whileGettingAssignments = { [configManager] in
+      await configManager.refreshConfiguration()
+    }
+
+    try await configManager.getAssignments()
+    try await Task.sleep(nanoseconds: 100_000_000)
+
+    let events = try await tracked.events(atLeast: 1)
+    let lastEvent = try #require(events.last)
+    #expect(lastEvent.assignments.map { $0.experimentId } == ["new_experiment"])
+    #expect(lastEvent.assignments.first?.variant == newVariant.toExperimentVariant())
+  }
+
+  @Test
   func getAssignments_tracksNothingWhenTheServerChangesNothing() async throws {
     let dependencyContainer = DependencyContainer()
     let network = NetworkMock(options: SuperwallOptions(), factory: dependencyContainer)

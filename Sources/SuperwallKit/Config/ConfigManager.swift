@@ -79,6 +79,14 @@ class ConfigManager {
   /// Tracks the user's experiment assignments in the order they were chosen.
   private let experimentAssignmentsTracking = SerialTaskCoordinator()
 
+  /// Held while assignments are chosen or replaced, so each change is saved
+  /// and tracked before the next one starts.
+  private let assignmentsLock = NSLock()
+
+  /// The triggers of the config applied last, which is ahead of `config`
+  /// until that config has finished loading. Guarded by `assignmentsLock`.
+  private var assignmentTriggers: Set<Trigger>?
+
   /// Tracks an event. Replaced in tests to observe what's tracked.
   var trackEvent: (Trackable) async -> Void = { event in
     _ = await Superwall.shared.track(event)
@@ -603,7 +611,7 @@ class ConfigManager {
       storage.delete(LatestConfig.self)
     }
     store.update(ConfigUpdate.triggers(ConfigLogic.getTriggersByPlacementName(from: config.triggers)))
-    choosePaywallVariants(from: config.triggers)
+    choosePaywallVariants(from: config.triggers, isNewConfig: true)
     deviceHelper.startIPCollectionIfEnabled(for: config)
   }
 
@@ -688,7 +696,7 @@ class ConfigManager {
     do {
       let config = try await self.configOrThrow()
 
-      choosePaywallVariants(from: config.triggers)
+      choosePaywallVariants(from: config.triggers, isNewConfig: false)
 
       await webEntitlementRedeemer.redeem(.existingCodes)
       await preloadPaywalls()
@@ -716,16 +724,30 @@ class ConfigManager {
 
   // MARK: - Assignments
 
-  private func choosePaywallVariants(from triggers: Set<Trigger>) {
-    var assignments = storage.getAssignments()
+  /// Chooses a variant for each experiment that has none.
+  ///
+  /// - Parameters:
+  ///   - triggers: The triggers of the config the caller has.
+  ///   - isNewConfig: Whether that config is only now being applied. Otherwise
+  ///     the triggers of the config applied last are used, which can be newer
+  ///     than the caller's.
+  private func choosePaywallVariants(
+    from triggers: Set<Trigger>,
+    isNewConfig: Bool
+  ) {
+    assignmentsLock.withLock {
+      if isNewConfig {
+        assignmentTriggers = triggers
+      }
+      let triggers = assignmentTriggers ?? triggers
+      let assignments = ConfigLogic.chooseAssignments(
+        fromTriggers: triggers,
+        assignments: storage.getAssignments()
+      )
 
-    assignments = ConfigLogic.chooseAssignments(
-      fromTriggers: triggers,
-      assignments: assignments
-    )
-
-    storage.overwriteAssignments(assignments)
-    trackExperimentAssignments(assignments, in: triggers)
+      storage.overwriteAssignments(assignments)
+      trackExperimentAssignments(assignments, in: triggers)
+    }
   }
 
   /// Tracks the variant the user has for each experiment in `triggers`.
@@ -767,17 +789,22 @@ class ConfigManager {
 
     do {
       let serverAssignments = try await network.getAssignments()
-      let localAssignments = storage.getAssignments()
 
-      let transferredAssignments = ConfigLogic.transferAssignments(
-        fromServer: serverAssignments,
-        toDisk: localAssignments,
-        triggers: triggers
-      )
+      assignmentsLock.withLock {
+        // A config applied while the request was out has its own experiments.
+        let triggers = assignmentTriggers ?? triggers
+        let localAssignments = storage.getAssignments()
 
-      storage.overwriteAssignments(transferredAssignments)
-      if !transferredAssignments.isFullyEqual(to: localAssignments) {
-        trackExperimentAssignments(transferredAssignments, in: triggers)
+        let transferredAssignments = ConfigLogic.transferAssignments(
+          fromServer: serverAssignments,
+          toDisk: localAssignments,
+          triggers: triggers
+        )
+
+        storage.overwriteAssignments(transferredAssignments)
+        if !transferredAssignments.isFullyEqual(to: localAssignments) {
+          trackExperimentAssignments(transferredAssignments, in: triggers)
+        }
       }
 
       Task { await preloadPaywalls() }
