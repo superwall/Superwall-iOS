@@ -589,6 +589,34 @@ struct PaywallMessageHandlerTests {
     #expect(await paywallOpenCount(in: webView, reaching: 1, keeping: delegate) == 1)
   }
 
+  /// A page reports that it loaded a moment after its templates are in. If
+  /// another page has replaced it by then, the report is dropped, or it would
+  /// uncover the new page before that one has loaded.
+  @Test(arguments: [true, false])
+  func webContentLoadIsNotReportedForAReplacedPage(isReplaced: Bool) async {
+    let (messageHandler, webView, delegate) = makeHandler()
+    var didSendTemplates = false
+    webView.afterScriptCompletes = { script in
+      // The templates and HTML substitutions go to the page in one script.
+      let isTemplates = script.components(separatedBy: "window.paywall.accept64(").count == 3
+      if !isTemplates || didSendTemplates {
+        return
+      }
+      didSendTemplates = true
+      if isReplaced {
+        messageHandler.documentWillLoad()
+      }
+    }
+
+    messageHandler.documentWillLoad()
+    messageHandler.handle(.onReady(paywallJsVersion: "2"))
+    await waitForSetup(of: webView)
+    try? await Task.sleep(nanoseconds: 300_000_000)
+
+    #expect(didSendTemplates)
+    #expect(delegate.loadingState == (isReplaced ? .loadingURL : .ready))
+  }
+
   @Test
   func paywallOpenWaitsForTheReadyMessage() async {
     let (messageHandler, webView, delegate) = makeHandler()
