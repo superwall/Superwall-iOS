@@ -848,16 +848,8 @@ public final class Superwall: NSObject, ObservableObject {
     var assignments = dependencyContainer.storage.getAssignments()
 
     for trigger in triggers {
-      // The placement name is known, so filters on it can match. Custom
-      // placement params only exist when the app registers the placement.
-      let parameters = TrackingLogic.placementNameParams(
-        trigger.placementName,
-        isStandardEvent: TrackingLogic.isSuperwallEventName(trigger.placementName)
-      )
-      let eventData = PlacementData(
-        name: trigger.placementName,
-        parameters: JSON(parameters),
-        createdAt: Date()
+      let eventData = TrackingLogic.placementDataForConfirmingAssignments(
+        ofPlacementNamed: trigger.placementName
       )
 
       let presentationRequest = dependencyContainer.makePresentationRequest(

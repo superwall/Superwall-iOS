@@ -12,6 +12,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Adds `Superwall.setPushToken(_:)` so Superwall can send push notifications to the device. Call it from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`; the SDK doesn't swizzle or ask for notification permission itself.
 - Adds `Superwall.optOutOfNotifications()` and `Superwall.optInToNotifications()` to stop and resume Superwall push notifications on the device.
 - Adds `Superwall.handleNotificationResponse(_:)` to count opens of the notifications Superwall sends. Call it from `userNotificationCenter(_:didReceive:)`.
+- Adds the `experimentAssignments` event, which lists the variant the user has for each experiment, along with their app transaction ID, install date and first seen date.
 
 ### Fixes
 
@@ -29,6 +30,8 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fixes a refunded or expired subscription sometimes still showing as active in `customerInfo.subscriptions`, when using StoreKit 2.
 - Fixes a billing grace period bringing back an entitlement the user no longer has after moving to another product in the same subscription group, when using StoreKit 2.
 - Fixes an inactive entitlement reporting the `state` and `willRenew` of a different product in the same subscription group, when using StoreKit 2.
+- Fixes `confirmAllAssignments()` skipping experiments whose audience filter checks the placement name.
+- Fixes events tracked just before `reset()`, or before identifying as a different user, sometimes being sent as the new user's.
 
 ## 4.20.0
 

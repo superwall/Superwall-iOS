@@ -733,6 +733,21 @@ struct TrackingLogicTests {
     #expect(params.count == 3)
   }
 
+  @Test func placementDataForConfirmingAssignments() {
+    let custom = TrackingLogic.placementDataForConfirmingAssignments(
+      ofPlacementNamed: "campaign_trigger"
+    )
+    #expect(custom.name == "campaign_trigger")
+    #expect(custom.parameters["$event_name"].string == "campaign_trigger")
+    #expect(custom.parameters["event_name"].string == "campaign_trigger")
+    #expect(custom.parameters["$is_standard_event"].bool == false)
+
+    let standard = TrackingLogic.placementDataForConfirmingAssignments(
+      ofPlacementNamed: "app_open"
+    )
+    #expect(standard.parameters["$is_standard_event"].bool == true)
+  }
+
   @Test func isSuperwallEventName() {
     #expect(TrackingLogic.isSuperwallEventName("app_open"))
     #expect(TrackingLogic.isSuperwallEventName("paywall_decline"))

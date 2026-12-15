@@ -29,6 +29,24 @@ enum TrackingLogic {
     ]
   }
 
+  /// The placement a trigger is evaluated with when confirming every assignment.
+  ///
+  /// The placement name is known, so audience filters on it can match. Custom
+  /// placement params only exist when the app registers the placement.
+  static func placementDataForConfirmingAssignments(
+    ofPlacementNamed placementName: String
+  ) -> PlacementData {
+    let parameters = placementNameParams(
+      placementName,
+      isStandardEvent: isSuperwallEventName(placementName)
+    )
+    return PlacementData(
+      name: placementName,
+      parameters: JSON(parameters),
+      createdAt: Date()
+    )
+  }
+
   /// Whether `placementName` is the name of a ``SuperwallEvent``.
   static func isSuperwallEventName(_ placementName: String) -> Bool {
     return SuperwallEventObjc.allCases.contains { $0.description == placementName }
@@ -208,7 +226,7 @@ enum TrackingLogic {
 
   /// Checks whether the user is registering a placement with the same name as a superwall event.
   static func checkNotSuperwallEvent(_ event: String) throws {
-    let isSuperwallEvent = SuperwallEventObjc.allCases.contains { $0.description == event }
+    let isSuperwallEvent = isSuperwallEventName(event)
       || PrivateSuperwallEvent.reservedNames.contains(event)
     guard isSuperwallEvent else {
       return

@@ -85,7 +85,7 @@ struct CELEvaluatorTests {
     #expect(result == .match(audience: rule))
   }
 
-  @Test func evaluateExpression_placementNameParams_matchEventNameFilter() async {
+  @Test func evaluateExpression_confirmingAssignments_matchesEventNameFilter() async {
     let dependencyContainer = DependencyContainer()
     dependencyContainer.storage.reset()
     let evaluator = CELEvaluator(
@@ -98,12 +98,8 @@ struct CELEvaluatorTests {
 
     let withName = await evaluator.evaluateExpression(
       fromAudienceFilter: rule,
-      placementData: PlacementData(
-        name: "campaign_trigger",
-        parameters: JSON(
-          TrackingLogic.placementNameParams("campaign_trigger", isStandardEvent: false)
-        ),
-        createdAt: Date()
+      placementData: TrackingLogic.placementDataForConfirmingAssignments(
+        ofPlacementNamed: "campaign_trigger"
       )
     )
     #expect(withName == .match(audience: rule))
