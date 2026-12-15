@@ -23,7 +23,7 @@ class Storage {
   var didTrackFirstSeen: Bool {
     get {
       queue.sync {
-        _didTrackFirstSeen
+        unsyncedDidTrackFirstSeen
       }
     }
     set {
@@ -32,7 +32,8 @@ class Storage {
       }
     }
   }
-  private var _didTrackFirstSeen = false
+  /// Only read or changed on `queue`.
+  var unsyncedDidTrackFirstSeen = false
 
   /// Indicates whether first seen has been tracked.
   var didTrackFirstSession: Bool {
@@ -74,7 +75,7 @@ class Storage {
   }
   private var _assignments: Set<Assignment>?
 
-  private let queue = DispatchQueue(label: "com.superwall.storage")
+  let queue = DispatchQueue(label: "com.superwall.storage")
 
   /// The disk cache.
   private let cache: Cache
@@ -103,10 +104,10 @@ class Storage {
 
     self.coreDataManager = coreDataManager ?? CoreDataManager()
 
-    self._didTrackFirstSeen = self.cache.read(DidTrackFirstSeen.self) == true
+    self.unsyncedDidTrackFirstSeen = self.cache.read(DidTrackFirstSeen.self) == true
 
     // If we've already tracked firstSeen, then it can't be the first session. Useful for those upgrading.
-    if _didTrackFirstSeen {
+    if unsyncedDidTrackFirstSeen {
       self._didTrackFirstSession = true
     } else {
       self._didTrackFirstSession = self.cache.read(DidTrackFirstSession.self) == true
@@ -166,29 +167,13 @@ class Storage {
 
     queue.async { [weak self] in
       self?._assignments = nil
-      self?._didTrackFirstSeen = false
+      self?.unsyncedDidTrackFirstSeen = false
     }
 
     recordFirstSeenTracked()
   }
 
   // MARK: - Custom
-  /// Tracks and stores first seen for the user.
-	func recordFirstSeenTracked() {
-    queue.async {
-      if self._didTrackFirstSeen {
-        return
-      }
-
-      Task {
-        await Superwall.shared.track(InternalSuperwallEvent.FirstSeen())
-      }
-      self.save(true, forType: DidTrackFirstSeen.self)
-      self.save(Date(), forType: FirstSeenDate.self)
-      self._didTrackFirstSeen = true
-    }
-	}
-
   func recordFirstSessionTracked() {
     queue.async {
       if self._didTrackFirstSession {

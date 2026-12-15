@@ -279,8 +279,9 @@ public enum SuperwallEvent {
   /// When all the experiment assignments are confirmed by calling ``Superwall/confirmAllAssignments()``.
   case confirmAllAssignments
 
-  /// When the SDK picks a variant for every experiment in the configuration, which happens
-  /// each time the configuration loads and when the user resets.
+  /// When the user's variant for each experiment in the configuration is chosen: each time the
+  /// configuration loads, when the user resets, and when the variants saved for an identified
+  /// user replace the ones chosen on the device.
   case experimentAssignments
 
   /// When the Superwall configuration fails to be retrieved.

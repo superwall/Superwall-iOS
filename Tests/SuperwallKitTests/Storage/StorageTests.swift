@@ -68,6 +68,54 @@ struct StorageTests {
     #expect(savedDate >= before)
     #expect(storage.get(DidTrackFirstSeen.self) == true)
   }
+
+  @Test
+  func firstSeenDate_savedForANewUserBeforeFirstSeenIsTracked() {
+    let storage = Storage(
+      factory: StorageMock.DeviceInfoFactoryMock(),
+      cache: CacheMock()
+    )
+    let before = Date().addingTimeInterval(-1)
+
+    let firstSeenDate = storage.firstSeenDate()
+
+    #expect(firstSeenDate != nil)
+    #expect((firstSeenDate ?? .distantPast) >= before)
+    #expect(storage.get(FirstSeenDate.self) == firstSeenDate)
+
+    // Tracking first seen afterwards keeps the date.
+    storage.recordFirstSeenTracked()
+    #expect(storage.didTrackFirstSeen)
+    #expect(storage.firstSeenDate() == firstSeenDate)
+  }
+
+  @Test
+  func firstSeenDate_nilForAUserFirstSeenBeforeItWasSaved() {
+    let cache = CacheMock()
+    cache.write(true, forType: DidTrackFirstSeen.self)
+    let storage = Storage(
+      factory: StorageMock.DeviceInfoFactoryMock(),
+      cache: cache
+    )
+
+    #expect(storage.firstSeenDate() == nil)
+    #expect(storage.get(FirstSeenDate.self) == nil)
+  }
+
+  @Test
+  func firstSeenDate_savedAgainAfterReset() {
+    let storage = Storage(
+      factory: StorageMock.DeviceInfoFactoryMock(),
+      cache: CacheMock()
+    )
+    storage.recordFirstSeenTracked()
+    #expect(storage.firstSeenDate() != nil)
+
+    storage.reset()
+
+    // The new user's date is there straight after the reset, without waiting.
+    #expect(storage.firstSeenDate() != nil)
+  }
 }
 
 // MARK: - API Key Change Cache Clearing

@@ -76,6 +76,14 @@ class ConfigManager {
     & HasExternalPurchaseControllerFactory
   private let factory: Factory
 
+  /// Tracks the user's experiment assignments in the order they were chosen.
+  private let experimentAssignmentsTracking = SerialTaskCoordinator()
+
+  /// Tracks an event. Replaced in tests to observe what's tracked.
+  var trackEvent: (Trackable) async -> Void = { event in
+    _ = await Superwall.shared.track(event)
+  }
+
   init(
     options: SuperwallOptions,
     storeKitManager: StoreKitManager,
@@ -717,15 +725,32 @@ class ConfigManager {
     )
 
     storage.overwriteAssignments(assignments)
+    trackExperimentAssignments(assignments, in: triggers)
+  }
 
-    let experimentAssignments = InternalSuperwallEvent.ExperimentAssignments(
-      assignments: assignments,
-      appTransactionId: ReceiptManager.appTransactionId,
-      appInstallDate: deviceHelper.appInstallDateValue,
-      firstSeenDate: storage.get(FirstSeenDate.self)
-    )
-    Task {
-      await Superwall.shared.track(experimentAssignments)
+  /// Tracks the variant the user has for each experiment in `triggers`.
+  ///
+  /// Assignments are kept for experiments that have left the config, so those
+  /// are left out.
+  private func trackExperimentAssignments(
+    _ assignments: Set<Assignment>,
+    in triggers: Set<Trigger>
+  ) {
+    let experimentIds = Set(triggers.flatMap { $0.audiences.map { $0.experiment.id } })
+    let currentAssignments = assignments.filter { experimentIds.contains($0.experimentId) }
+
+    // One at a time, so the last one tracked is the latest set of assignments.
+    experimentAssignmentsTracking.enqueue { [weak self] in
+      guard let self = self else {
+        return
+      }
+      let experimentAssignments = InternalSuperwallEvent.ExperimentAssignments(
+        assignments: currentAssignments,
+        appTransactionId: ReceiptManager.appTransactionId,
+        appInstallDate: self.deviceHelper.appInstallDateValue,
+        firstSeenDate: self.storage.firstSeenDate()
+      )
+      await self.trackEvent(experimentAssignments)
     }
   }
 
@@ -742,15 +767,18 @@ class ConfigManager {
 
     do {
       let serverAssignments = try await network.getAssignments()
-      var localAssignments = storage.getAssignments()
+      let localAssignments = storage.getAssignments()
 
-      localAssignments = ConfigLogic.transferAssignments(
+      let transferredAssignments = ConfigLogic.transferAssignments(
         fromServer: serverAssignments,
         toDisk: localAssignments,
         triggers: triggers
       )
 
-      storage.overwriteAssignments(localAssignments)
+      storage.overwriteAssignments(transferredAssignments)
+      if !transferredAssignments.isFullyEqual(to: localAssignments) {
+        trackExperimentAssignments(transferredAssignments, in: triggers)
+      }
 
       Task { await preloadPaywalls() }
     } catch {
