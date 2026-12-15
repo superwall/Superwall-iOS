@@ -589,8 +589,17 @@ extension DependencyContainer: ApiFactory {
   /// have.
   func makeEventIdentity() -> EventIdentity {
     var eventIdentity = identityManager.eventIdentity
-    eventIdentity.activeEntitlementIds = activeEntitlementIds
-    return eventIdentity
+    while true {
+      eventIdentity.activeEntitlementIds = activeEntitlementIds
+      // The user and their entitlements are kept in different places. If the
+      // user was replaced while the entitlements were read, they may be the
+      // new user's, so both are read again.
+      let latestIdentity = identityManager.eventIdentity
+      if latestIdentity.aliasId == eventIdentity.aliasId {
+        return eventIdentity
+      }
+      eventIdentity = latestIdentity
+    }
   }
 }
 

@@ -92,10 +92,9 @@ struct PlacementsQueueTests {
       )
     }
     await setup.queue.flushInternal()
-    try await Task.sleep(nanoseconds: 100_000_000)
 
-    let requests = zip(setup.network.sentEvents, setup.network.sentEventIdentities)
-      .map { (names: $0.events.map { $0["event_name"].stringValue }, identity: $1) }
+    let requests = try await setup.network.sentEventRequests(atLeast: 2)
+      .map { (names: $0.events.events.map { $0["event_name"].stringValue }, identity: $0.identity) }
       .sorted { $0.names.count > $1.names.count }
     #expect(requests.count == 2)
     #expect(requests.first?.names == ["a1", "a2"])
@@ -118,11 +117,11 @@ struct PlacementsQueueTests {
       )
     }
     await setup.queue.flushInternal()
-    try await Task.sleep(nanoseconds: 100_000_000)
 
-    #expect(setup.network.sentEvents.count == 1)
-    #expect(setup.network.sentEvents.first?.events.count == 2)
-    #expect(setup.network.sentEventIdentities == [identified])
+    let requests = try await setup.network.sentEventRequests(atLeast: 1)
+    #expect(requests.count == 1)
+    #expect(requests.first?.events.events.count == 2)
+    #expect(requests.first?.identity == identified)
   }
 
   @Test
@@ -140,12 +139,13 @@ struct PlacementsQueueTests {
       )
     }
     await setup.queue.flushInternal()
-    try await Task.sleep(nanoseconds: 100_000_000)
 
-    #expect(setup.network.sentEvents.first?.events.count == 2)
-    #expect(setup.network.sentEventIdentities == [identified])
+    let requests = try await setup.network.sentEventRequests(atLeast: 1)
+    #expect(requests.count == 1)
+    #expect(requests.first?.events.events.count == 2)
+    #expect(requests.first?.identity == identified)
     // Sent after a reset, the request still names the identified user.
-    let headers = try #require(setup.network.sentEventIdentities.first??.applied(to: [
+    let headers = try #require(requests.first?.identity?.applied(to: [
       "X-App-User-ID": "",
       "X-Alias-ID": "alias_b"
     ]))

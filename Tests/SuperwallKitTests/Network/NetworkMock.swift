@@ -78,6 +78,28 @@ final class NetworkMock: Network {
   /// Requests for different users are sent at the same time.
   private let sentEventsLock = NSLock()
 
+  /// The events requests sent so far with the user each was sent for, once
+  /// there are at least `count` of them. The queue sends from tasks of its
+  /// own, so this waits for them rather than for a fixed time.
+  func sentEventRequests(
+    atLeast count: Int
+  ) async throws -> [(events: EventsRequest, identity: EventIdentity?)] {
+    func requests() -> [(events: EventsRequest, identity: EventIdentity?)] {
+      return sentEventsLock.withLock {
+        zip(sentEvents, sentEventIdentities).map { (events: $0, identity: $1) }
+      }
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while Date() < deadline {
+      let requests = requests()
+      if requests.count >= count {
+        return requests
+      }
+      try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    return requests()
+  }
+
   override func sendEvents(
     events: EventsRequest,
     identity: EventIdentity? = nil
