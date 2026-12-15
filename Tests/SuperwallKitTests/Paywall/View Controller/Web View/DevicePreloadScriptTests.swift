@@ -112,4 +112,83 @@ struct DevicePreloadScriptTests {
     )
     #expect(price as? String == "12,99 €")
   }
+
+  /// Tells the test how WebKit spells a URL it's asked to load, then stops the
+  /// load before anything is fetched.
+  @MainActor
+  private final class SpellingReader: NSObject, WKNavigationDelegate {
+    var onURL: ((URL?) -> Void)?
+
+    func webView(
+      _ webView: WKWebView,
+      decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+      onURL?(navigationAction.request.url)
+      onURL = nil
+      return .cancel
+    }
+  }
+
+  @MainActor
+  private func webKitSpelling(of url: URL) async -> URL? {
+    let view = WKWebView(frame: .zero)
+    let reader = SpellingReader()
+    view.navigationDelegate = reader
+    let reported: URL? = await withCheckedContinuation { continuation in
+      reader.onURL = { continuation.resume(returning: $0) }
+      view.load(URLRequest(url: url))
+    }
+    withExtendedLifetime(view) {}
+    return reported
+  }
+
+  private func pricedPaywall(at url: String) throws -> Paywall {
+    var paywall = Paywall.stub()
+    paywall.url = try #require(URL(string: url))
+    paywall.productVariables = [
+      ProductVariable(
+        name: "primary", attributes: ["price": "12,99 €"], id: "sku", hasIntroOffer: false
+      )
+    ]
+    return paywall
+  }
+
+  @MainActor
+  @Test("A configured page gets prices however WebKit spells its URL", .serialized, arguments: [
+    "https://EXAMPLE.test/paywall?plan=a",
+    "https://example.test:443/paywall?plan=a",
+    "https://example.test",
+    "https://example.test/paywall?plan=a#top"
+  ])
+  func pricesMatchWebKitsSpelling(configured: String) async throws {
+    let paywall = try pricedPaywall(at: configured)
+    let handler = PaywallPriceHandler { paywall }
+    let reported = try #require(await webKitSpelling(of: paywall.url))
+    #expect(handler.prices(for: reported, mainFrame: true)["primary.price"] == "12,99 €")
+  }
+
+  @MainActor
+  @Test("A fragment on the page's URL doesn't make it a different page")
+  func pricesIgnoreTheFragment() throws {
+    let paywall = try pricedPaywall(at: "https://example.test/paywall?plan=a")
+    let handler = PaywallPriceHandler { paywall }
+    let page = URL(string: "https://example.test/paywall?plan=a#top")
+    #expect(handler.prices(for: page, mainFrame: true)["primary.price"] == "12,99 €")
+  }
+
+  @MainActor
+  @Test("A different page on the configured host gets no prices", arguments: [
+    "https://example.test/other?plan=a",
+    "https://example.test/paywall?plan=b",
+    "https://example.test/paywall",
+    "https://example.test/PAYWALL?plan=a",
+    "https://example.test:8443/paywall?plan=a",
+    "https://other.test/paywall?plan=a",
+    "http://example.test/paywall?plan=a"
+  ])
+  func pricesStayWithTheConfiguredPage(other: String) throws {
+    let paywall = try pricedPaywall(at: "https://example.test/paywall?plan=a")
+    let handler = PaywallPriceHandler { paywall }
+    #expect(handler.prices(for: URL(string: other), mainFrame: true).isEmpty)
+  }
 }
