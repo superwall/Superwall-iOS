@@ -44,7 +44,8 @@ struct PerGroupEntitlementResolutionTests {
     expirationDate: Date? = nil,
     isRevoked: Bool = false,
     productType: EntitlementTransactionType = .autoRenewable,
-    willRenew: Bool = true
+    willRenew: Bool = true,
+    offerType: LatestSubscription.OfferType? = nil
   ) -> MockTransaction {
     return MockTransaction(
       productId: productId,
@@ -59,7 +60,7 @@ struct PerGroupEntitlementResolutionTests {
       isInGracePeriod: false,
       isInBillingRetryPeriod: false,
       isActive: !isRevoked && (expirationDate ?? .distantPast) > Date(),
-      offerType: nil,
+      offerType: offerType,
       subscriptionGroupId: subscriptionGroupId
     )
   }
@@ -1023,6 +1024,107 @@ struct PerGroupEntitlementResolutionTests {
     #expect(capturedState == .subscribed)
     #expect(capturedWillRenew == true)
     #expect(capturedOfferType == .trial)
+  }
+
+  @Test("A lapsed group's offer is the offer of the purchase that describes it", arguments: [
+    LatestSubscription.OfferType?.none,
+    .promotional
+  ])
+  func lapsedGroupReportsTheOfferOfItsLatestPurchase(
+    paidOfferType: LatestSubscription.OfferType?
+  ) async {
+    let baseDate = Date()
+    // A trial that ran out, then a paid purchase that was refunded.
+    let trial = makeTransaction(
+      productId: "monthly",
+      transactionId: "txn_trial",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-86_400),
+      expirationDate: baseDate.addingTimeInterval(-7200),
+      offerType: .trial
+    )
+    let refundedPaid = makeTransaction(
+      productId: "yearly",
+      transactionId: "txn_paid",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-7200),
+      expirationDate: baseDate.addingTimeInterval(86_400),
+      isRevoked: true,
+      offerType: paidOfferType
+    )
+
+    let (raw, productIds) = fixtures(for: ["monthly", "yearly"])
+    var (_, subscriptions) = EntitlementProcessor.processTransactions(from: [trial, refundedPaid])
+
+    // The group is asked about through the trial, the purchase that still
+    // counts, so the status has the trial's offer.
+    let provider = MockSubscriptionStatusProvider(
+      statusesByGroupId: [
+        "group_1": ResolvedSubscriptionStatus(state: .revoked, willRenew: false, offerType: .trial)
+      ]
+    )
+
+    var capturedOfferType: LatestSubscription.OfferType? = .trial
+    let result = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
+      from: ["premium": [trial, refundedPaid]],
+      rawEntitlementsByProductId: raw,
+      productIdsByEntitlementId: productIds,
+      subscriptions: &subscriptions,
+      subscriptionStatusProvider: provider
+    ) { _, _, offerType in
+      capturedOfferType = offerType
+    }
+
+    #expect(provider.resolvedTransactionIds.all == ["txn_trial"])
+    let entitlement = result["yearly"]?.first
+    #expect(entitlement?.isActive == false)
+    #expect(entitlement?.latestProductId == "yearly")
+    #expect(entitlement?.offerType == paidOfferType)
+    #expect(capturedOfferType == paidOfferType)
+  }
+
+  @Test("An active group's offer is the offer of the purchase granting access, not of a newer refund")
+  func activeGroupReportsTheOfferOfThePurchaseGrantingAccess() async {
+    let baseDate = Date()
+    let active = makeTransaction(
+      productId: "monthly",
+      transactionId: "txn_active",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-86_400),
+      expirationDate: baseDate.addingTimeInterval(86_400),
+      offerType: .trial
+    )
+    let refunded = makeTransaction(
+      productId: "yearly",
+      transactionId: "txn_refunded",
+      subscriptionGroupId: "group_1",
+      purchaseDate: baseDate.addingTimeInterval(-3600),
+      expirationDate: baseDate.addingTimeInterval(172_800),
+      isRevoked: true,
+      offerType: .promotional
+    )
+
+    let (raw, productIds) = fixtures(for: ["monthly", "yearly"])
+    var (_, subscriptions) = EntitlementProcessor.processTransactions(from: [active, refunded])
+
+    let provider = MockSubscriptionStatusProvider(
+      statusesByGroupId: [
+        "group_1": ResolvedSubscriptionStatus(state: .subscribed, willRenew: true, offerType: .trial)
+      ]
+    )
+
+    let result = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
+      from: ["premium": [active, refunded]],
+      rawEntitlementsByProductId: raw,
+      productIdsByEntitlementId: productIds,
+      subscriptions: &subscriptions,
+      subscriptionStatusProvider: provider
+    )
+
+    let entitlement = result["monthly"]?.first
+    #expect(entitlement?.isActive == true)
+    #expect(entitlement?.latestProductId == "monthly")
+    #expect(entitlement?.offerType == .trial)
   }
 
   @Test("The latest subscription is picked across entitlements, not by iteration order")
