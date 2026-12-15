@@ -48,6 +48,26 @@ struct EventIdentity: Equatable {
   /// lists them.
   var activeEntitlementIds: String?
 
+  /// Reads a user together with the entitlements they have.
+  ///
+  /// The two are kept in different places. If the user was replaced while the
+  /// entitlements were read, they may be the new user's, so both are read
+  /// again.
+  static func read(
+    user: () -> EventIdentity,
+    activeEntitlementIds: () -> String
+  ) -> EventIdentity {
+    var eventIdentity = user()
+    while true {
+      eventIdentity.activeEntitlementIds = activeEntitlementIds()
+      let latestUser = user()
+      if latestUser.aliasId == eventIdentity.aliasId {
+        return eventIdentity
+      }
+      eventIdentity = latestUser
+    }
+  }
+
   /// Makes `headers` describe this user, if they name a different one.
   ///
   /// An alias stays with its user until they're replaced, so headers with the

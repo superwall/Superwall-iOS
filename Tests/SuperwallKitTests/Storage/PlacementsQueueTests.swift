@@ -154,6 +154,49 @@ struct PlacementsQueueTests {
   }
 
   @Test
+  func eventIdentity_readsBothAgainWhenTheUserIsReplacedMeanwhile() {
+    let firstUser = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    let secondUser = EventIdentity(appUserId: nil, aliasId: "alias_b")
+    var currentUser = firstUser
+    var entitlementReads = 0
+
+    let identity = EventIdentity.read(
+      user: { currentUser },
+      activeEntitlementIds: {
+        entitlementReads += 1
+        if entitlementReads == 1 {
+          // The user is replaced while the first user's entitlements are read.
+          currentUser = secondUser
+          return "pro"
+        }
+        return ""
+      }
+    )
+
+    #expect(entitlementReads == 2)
+    #expect(identity.aliasId == "alias_b")
+    #expect(identity.appUserId == nil)
+    #expect(identity.activeEntitlementIds == "")
+  }
+
+  @Test
+  func eventIdentity_readsOnceWhenTheUserStaysTheSame() {
+    let user = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    var entitlementReads = 0
+
+    let identity = EventIdentity.read(
+      user: { user },
+      activeEntitlementIds: {
+        entitlementReads += 1
+        return "pro"
+      }
+    )
+
+    #expect(entitlementReads == 1)
+    #expect(identity == EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "pro"))
+  }
+
+  @Test
   func eventIdentity_replacesHeadersThatNameAnotherUser() {
     let identity = EventIdentity(
       appUserId: nil,
