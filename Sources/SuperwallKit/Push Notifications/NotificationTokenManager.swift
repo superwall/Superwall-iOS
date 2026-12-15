@@ -166,7 +166,7 @@ final class NotificationTokenManager: NotificationTokenContext {
   /// A tap that launches the app usually arrives before config, which holds
   /// the flag. Such an open is saved and sent once config arrives, on a later
   /// launch if need be.
-  func trackOpen(_ open: PrivateSuperwallEvents.NotificationOpen) {
+  func trackOpen(_ open: PrivateSuperwallEvent.NotificationOpen) {
     enqueue { manager in
       if !manager.loadIfNeeded() {
         return
@@ -275,7 +275,7 @@ final class NotificationTokenManager: NotificationTokenContext {
     // Only marked as sent once Superwall has answered for it. If the upload
     // fails, the queue is emptied first or the app quits before it's sent, the
     // next refresh sends it again.
-    let event = PrivateSuperwallEvents.NotificationToken(
+    let event = PrivateSuperwallEvent.NotificationToken(
       payload: queued.payload,
       occurredAt: queued.createdAt,
       isSentWhenTrackingIsOff: queued.isSentWhenTrackingIsOff
@@ -346,7 +346,7 @@ extension NotificationTokenManager {
     storage?.save(lastSent, forType: NotificationTokenLastSentStorage.self)
   }
 
-  func save(heldOpens: [PrivateSuperwallEvents.NotificationOpen]) {
+  func save(heldOpens: [PrivateSuperwallEvent.NotificationOpen]) {
     if heldOpens.isEmpty {
       storage?.delete(NotificationHeldOpensStorage.self)
       return

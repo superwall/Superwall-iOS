@@ -27,6 +27,8 @@ The `Superwall` class is used to access all the features of the SDK. Before usin
 - `EntitlementsInfo`
 - `preloadAllPaywalls()`
 - `preloadPaywalls(forPlacements:)`
+- `unloadAllPaywalls()`
+- `unloadPaywalls(forPlacements:)`
 - `confirmAllAssignments()`
 - `configurationStatus`
 - `ConfigurationStatus`

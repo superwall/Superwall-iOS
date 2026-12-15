@@ -1,0 +1,89 @@
+name: Size Analysis
+
+# Uploads a build to Sentry Size Analysis, so each release's size is on record.
+# Run by the release workflow after a release is published, or by hand.
+#
+# Sentry measures apps, not frameworks, so this archives the near-empty app in
+# scripts/size-analysis, which links SuperwallKit through the Swift package.
+#
+# Secret: SENTRY_AUTH_TOKEN (an organization token).
+# Variables: SENTRY_ORG and SENTRY_PROJECT (the organization and project slugs).
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: macos-26
+    env:
+      SENTRY_CLI_VERSION: 3.8.2
+      # sha256 of that version's sentry-cli-Darwin-arm64, from its GitHub release.
+      SENTRY_CLI_SHA256: c80d92b6d34eb64fe7402f56cc7968fbb15aab1c763254ad428b55cc98ec7dcf
+    steps:
+      - name: Check the Sentry settings
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+        # sentry-cli carries on with an empty value, so stop before the build.
+        run: |
+          for name in SENTRY_AUTH_TOKEN SENTRY_ORG SENTRY_PROJECT; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name isn't set on this repository."
+              exit 1
+            fi
+          done
+
+      - name: Git Checkout
+        uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+
+      - name: xcodegen
+        uses: xavierLowmiller/xcodegen-action@0e613a1e117f20e244b21bf6b70c6f579d05fbdd # 1.2.3
+        with:
+          spec: scripts/size-analysis/project.yml
+
+      - name: Archive the app
+        working-directory: scripts/size-analysis
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          xcodebuild archive \
+            -project SizeAnalysis.xcodeproj \
+            -scheme SizeAnalysis \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/SuperwallKit.xcarchive \
+            MARKETING_VERSION="$(../sdk-version.sh)" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Install sentry-cli
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/sentry-cli" \
+            "https://github.com/getsentry/sentry-cli/releases/download/$SENTRY_CLI_VERSION/sentry-cli-Darwin-arm64"
+          echo "$SENTRY_CLI_SHA256  $RUNNER_TEMP/sentry-cli" | shasum -a 256 -c -
+          chmod +x "$RUNNER_TEMP/sentry-cli"
+
+      - name: Upload to Sentry
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+        # An empty base sha marks this as a build to compare others against,
+        # rather than one to compare with an earlier commit.
+        run: |
+          "$RUNNER_TEMP/sentry-cli" build upload \
+            scripts/size-analysis/build/SuperwallKit.xcarchive \
+            --build-configuration Release \
+            --vcs-provider github \
+            --head-repo-name "$GITHUB_REPOSITORY" \
+            --head-ref "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
+            --base-sha ""

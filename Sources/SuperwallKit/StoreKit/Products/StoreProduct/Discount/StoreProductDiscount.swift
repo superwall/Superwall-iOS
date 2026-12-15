@@ -129,13 +129,15 @@ extension StoreProductDiscount {
     case .day:
       switch subscriptionPeriod.unit {
       case .day: return 1
-      case .week: return Decimal(365) / Decimal(52)
+      // A week is exactly 7 days.
+      case .week: return 7
       case .month: return Decimal(365) / Decimal(12)
       case .year: return 365
       }
     case .week:
       switch subscriptionPeriod.unit {
-      case .day: return Decimal(52) / Decimal(365)
+      // A day is exactly 1/7 of a week.
+      case .day: return Decimal(1) / Decimal(7)
       case .week: return 1
       case .month: return Decimal(52) / Decimal(12)
       case .year: return 52

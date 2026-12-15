@@ -25,7 +25,7 @@ protocol NotificationTokenContext: AnyObject {
 
   /// Saves the opens waiting for config. Called with the store locked, so it
   /// mustn't wait.
-  func save(heldOpens: [PrivateSuperwallEvents.NotificationOpen])
+  func save(heldOpens: [PrivateSuperwallEvent.NotificationOpen])
 }
 
 /// Every change to what the manager keeps track of. Each runs with the store
@@ -37,7 +37,7 @@ enum NotificationTokenAction: StoreAction {
     /// A token event was claimed and should be tracked.
     case sendEvent(QueuedEvent)
     /// The opens that were held, oldest first.
-    case opens([PrivateSuperwallEvents.NotificationOpen])
+    case opens([PrivateSuperwallEvent.NotificationOpen])
   }
 
   /// A token event to track.
@@ -56,7 +56,7 @@ enum NotificationTokenAction: StoreAction {
   case load(
     registration: NotificationTokenState?,
     lastSent: NotificationTokenLastSent?,
-    heldOpens: [PrivateSuperwallEvents.NotificationOpen],
+    heldOpens: [PrivateSuperwallEvent.NotificationOpen],
     deviceId: String?
   )
   /// Stores the device's token.
@@ -81,7 +81,7 @@ enum NotificationTokenAction: StoreAction {
     result: EventUploadResult
   )
   /// Keeps an open until config arrives.
-  case holdOpen(PrivateSuperwallEvents.NotificationOpen)
+  case holdOpen(PrivateSuperwallEvent.NotificationOpen)
   /// Hands back the held opens and forgets them.
   case takeHeldOpens
 

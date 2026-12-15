@@ -21,7 +21,8 @@ class AppSessionManagerTests: XCTestCase {
       configManager: dependencyContainer.configManager,
       identityManager: dependencyContainer.identityManager,
       storage: dependencyContainer.storage,
-      delegate: delegate
+      delegate: delegate,
+      trackSDKEnvironment: {}
     )
     dependencyContainer.appSessionManager = appSessionManager
   }

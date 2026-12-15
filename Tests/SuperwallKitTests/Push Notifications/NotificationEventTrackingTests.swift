@@ -12,7 +12,7 @@ import Foundation
 
 @Suite(.serialized)
 struct NotificationEventTrackingTests {
-  private let event = PrivateSuperwallEvents.NotificationToken(
+  private let event = PrivateSuperwallEvent.NotificationToken(
     payload: NotificationTokenPayload(
       address: "deadbeef",
       apnsEnvironment: .production,
@@ -86,7 +86,7 @@ struct NotificationEventTrackingTests {
     await superwall.track(event)
     let openedAt = Date(timeIntervalSince1970: 1_800_000_000)
     let open = await superwall.track(
-      PrivateSuperwallEvents.NotificationOpen(
+      PrivateSuperwallEvent.NotificationOpen(
         sendId: "send_1",
         contactPointId: "cp_1",
         openedAt: openedAt

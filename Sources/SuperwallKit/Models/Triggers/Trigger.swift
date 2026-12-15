@@ -15,6 +15,19 @@ struct Trigger: Codable, Hashable, Equatable {
 
   var placementName: String
   var audiences: [TriggerRule]
+
+  /// The trigger's position in the config. When several triggers share a placement name,
+  /// the last one is used, whatever order the `Set` holding them iterates in.
+  var documentOrder = 0
+
+  static func == (lhs: Trigger, rhs: Trigger) -> Bool {
+    lhs.placementName == rhs.placementName && lhs.audiences == rhs.audiences
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine(placementName)
+    hasher.combine(audiences)
+  }
 }
 
 extension Trigger: Stubbable {

@@ -34,6 +34,22 @@ struct NetworkTests {
     }
   }
 
+  // MARK: - Events
+  @Test func sendEvents_sendsNothingWhenNoEventCanBeEncoded() async {
+    let dependencyContainer = DependencyContainer()
+    let urlSession = CustomURLSessionMock(factory: dependencyContainer)
+    let network = Network(
+      urlSession: urlSession,
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    let bad = JSON(["event_id": "bad", "parameters": ["k": Double.nan]])
+
+    await network.sendEvents(events: EventsRequest(events: [bad]))
+
+    #expect(!urlSession.didRequest)
+  }
+
   // MARK: - Config
   @Test func config_inBackground() async {
     let dependencyContainer = DependencyContainer()
@@ -282,5 +298,77 @@ struct NetworkTests {
     let list = try JSONDecoder.fromSnakeCase.decode(PaywallPreviewList.self, from: json)
 
     #expect(list.data.isEmpty)
+  }
+
+  // MARK: - Paywall locale
+
+  private func paywallLocaleQuery(locale: String, configLocales: Set<String>) async -> String? {
+    let dependencyContainer = DependencyContainer()
+    var config = Config.stub()
+    config.locales = configLocales
+    let request = await Endpoint<EndpointKinds.Superwall, Paywall>
+      .paywall(
+        withIdentifier: "abc",
+        fromPlacement: nil,
+        retryCount: 0,
+        appUserId: nil,
+        apiKey: "pk",
+        config: config,
+        locale: locale
+      )
+      .makeRequest(with: SuperwallRequestData(factory: dependencyContainer), factory: dependencyContainer)
+    let url = try? #require(request?.url)
+    return url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
+      .queryItems?
+      .first { $0.name == "locale" }?
+      .value
+  }
+
+  @Test("A paywall request for an empty or underscore-only locale has no locale, rather than crashing")
+  func paywallRequestWithEmptyLocale() async {
+    #expect(await paywallLocaleQuery(locale: "", configLocales: ["en"]) == nil)
+    #expect(await paywallLocaleQuery(locale: "_", configLocales: ["", "en"]) == nil)
+  }
+
+  @Test("The short paywall locale is the first non-empty part, as on Android")
+  func paywallShortLocale() async {
+    #expect(await paywallLocaleQuery(locale: "en_GB", configLocales: ["en"]) == "en")
+    #expect(await paywallLocaleQuery(locale: "en_GB", configLocales: ["en_GB", "en"]) == "en_GB")
+    #expect(await paywallLocaleQuery(locale: "_US", configLocales: ["", "en_GB"]) == nil)
+  }
+
+  @Test("A paywall locale with a script falls back to its language, as on Android")
+  func paywallLocaleScriptFallsBackToLanguage() async {
+    #expect(await paywallLocaleQuery(locale: "sr-Latn_RS", configLocales: ["sr"]) == "sr")
+    #expect(await paywallLocaleQuery(locale: "sr-Latn_RS", configLocales: ["sr", "sr-Latn"]) == "sr-Latn")
+    #expect(await paywallLocaleQuery(locale: "sr-Latn_RS", configLocales: ["sr", "sr-Latn", "sr-Latn_RS"]) == "sr-Latn_RS")
+    #expect(await paywallLocaleQuery(locale: "zh-Hans_CN", configLocales: ["zh", "en"]) == "zh")
+    #expect(await paywallLocaleQuery(locale: "zh-Hans_CN", configLocales: ["en"]) == nil)
+  }
+
+  @Test("An empty localeIdentifier option means the device's locale")
+  func emptyLocaleIdentifierOverride() {
+    let dependencyContainer = DependencyContainer()
+    dependencyContainer.configManager.options.localeIdentifier = ""
+    #expect(dependencyContainer.deviceHelper.localeIdentifier == Locale.autoupdatingCurrent.identifier)
+    dependencyContainer.configManager.options.localeIdentifier = "fr_FR"
+    #expect(dependencyContainer.deviceHelper.localeIdentifier == "fr_FR")
+  }
+
+  // MARK: - Options
+
+  @Test("A custom environment sends events and enrichment to its own domain")
+  func customEnvironmentHosts() {
+    let environment = SuperwallOptions.NetworkEnvironment.custom("http://localhost:9000")
+    #expect(environment.baseHost == "localhost")
+    #expect(environment.collectorHost == "localhost")
+    #expect(environment.enrichmentHost == "localhost")
+    #expect(environment.scheme == "http")
+    #expect(environment.port == 9000)
+  }
+
+  @Test("Logging defaults to warn, as documented and as on Android")
+  func loggingDefaultsToWarn() {
+    #expect(SuperwallOptions().logging.level == .warn)
   }
 }

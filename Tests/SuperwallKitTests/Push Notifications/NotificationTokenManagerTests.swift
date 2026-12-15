@@ -55,11 +55,11 @@ private final class Harness: @unchecked Sendable {
   func recordForTest(_ event: Trackable) {
     lock.withLock { _tracked.append(event) }
   }
-  var tokenEvents: [PrivateSuperwallEvents.NotificationToken] {
-    tracked.compactMap { $0 as? PrivateSuperwallEvents.NotificationToken }
+  var tokenEvents: [PrivateSuperwallEvent.NotificationToken] {
+    tracked.compactMap { $0 as? PrivateSuperwallEvent.NotificationToken }
   }
-  var opens: [PrivateSuperwallEvents.NotificationOpen] {
-    tracked.compactMap { $0 as? PrivateSuperwallEvents.NotificationOpen }
+  var opens: [PrivateSuperwallEvent.NotificationOpen] {
+    tracked.compactMap { $0 as? PrivateSuperwallEvent.NotificationOpen }
   }
 
   let storage: StorageMock

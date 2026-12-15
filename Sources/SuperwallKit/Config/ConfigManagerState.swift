@@ -26,6 +26,8 @@ typealias ConfigStore = StateStore<Void, ConfigManagerState>
 struct ConfigManagerState {
   var configState: ConfigState = .retrieving
   var triggersByPlacementName: [String: Trigger] = [:]
+  /// The failure that the fetch now running was started to recover from.
+  var failureBeingRetried: Error?
   /// How many times the last config request was retried.
   var retryCount = 0
   /// The purchases load that config was published ahead of, when the saved
@@ -52,6 +54,9 @@ enum ConfigUpdate: Reducer {
   case initialPurchasesLoad(Task<Void, Never>)
   case retrieved(Config)
   case failed(Error)
+  /// The config is fetched again after a failure. Leaves any other state as it
+  /// was, so only one caller gets to start the fetch.
+  case retrievingAfterFailure
 
   func reduce(_ state: ConfigManagerState) -> ConfigManagerState {
     var state = state
@@ -68,9 +73,19 @@ enum ConfigUpdate: Reducer {
       state.initialPurchasesLoad = task
     case .retrieved(let config):
       state.configState = .retrieved(config)
+      state.failureBeingRetried = nil
       state.publications += 1
     case .failed(let error):
       state.configState = .failed(error)
+      state.failureBeingRetried = nil
+      state.publications += 1
+    case .retrievingAfterFailure:
+      guard let failure = state.configState.failure else {
+        break
+      }
+      state.failureBeingRetried = failure
+      state.retryCount = 0
+      state.configState = .retrieving
       state.publications += 1
     }
     return state

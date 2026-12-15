@@ -85,18 +85,30 @@ actor PlacementsQueue {
       }
   }
 
-  /// Queues `data` for sending. Returns whether the tracking behavior allowed it.
-  /// `onDelivery` is only called for queued events.
+  /// Queues `data` for sending, or sends it now if the placement goes in a request
+  /// of its own. Returns whether the tracking behavior allowed it.
+  /// `onDelivery` is only called for events it allowed.
   @discardableResult
   func enqueue(
     data: JSON,
     from placement: Trackable,
     onDelivery: DeliveryHandler? = nil
   ) -> Bool {
-    let isSentWhenTrackingIsOff = (placement as? PrivateSuperwallEvent)?.isSentWhenTrackingIsOff == true
+    let isSentWhenTrackingIsOff = (placement as? TrackablePrivateEvent)?.isSentWhenTrackingIsOff == true
     if !isSentWhenTrackingIsOff,
       !trackingAllowed(from: placement) {
       return false
+    }
+    if placement.isSentInOwnRequest {
+      let events = EventsRequest(events: [data])
+      onDelivery?(.started)
+      // Holds the network until the request is done: nothing is left in the queue
+      // to say there's still something to send.
+      Task { [network] in
+        let delivery = await network.sendEvents(events: events)
+        onDelivery?(.finished(delivery.result(at: 0)))
+      }
+      return true
     }
     elements.append(
       QueuedEvent(

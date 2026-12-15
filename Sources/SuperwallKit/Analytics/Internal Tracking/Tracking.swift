@@ -30,7 +30,7 @@ extension Superwall {
     onDelivery: PlacementsQueue.DeliveryHandler?
   ) async -> TrackingResult {
     // Get parameters to be sent to the delegate and stored in an event.
-    let eventCreatedAt = (event as? PrivateSuperwallEvent)?.occurredAt ?? Date()
+    let eventCreatedAt = (event as? TrackablePrivateEvent)?.occurredAt ?? Date()
     let parameters = await TrackingLogic.processParameters(
       fromTrackableEvent: event,
       appSessionId: dependencyContainer.appSessionManager.appSession.id
@@ -78,7 +78,10 @@ extension Superwall {
         onDelivery: onDelivery
       )
     }
-    saveOnDevice(eventData, from: event)
+    // Stored events only feed audience filters, which private events can't be part of.
+    if !(event is TrackablePrivateEvent) {
+      dependencyContainer.storage.coreDataManager.savePlacementData(eventData)
+    }
 
     // Only what actually goes to the server counts as sent. The queue learns of a
     // tracking-behavior change asynchronously, so check the options too.
@@ -101,25 +104,8 @@ extension Superwall {
       }
 		}
 
-    return TrackingResult(
-      data: eventData,
-      parameters: parameters,
-      isQueuedForSending: isQueuedForSending
-    )
-  }
-
-  /// Stores the placement on-device, where audience filters count it.
-  ///
-  /// Private events only go to Superwall's servers, so what they carry isn't
-  /// kept where audience filters can read it.
-  private func saveOnDevice(
-    _ eventData: PlacementData,
-    from event: Trackable
-  ) {
-    guard !(event is PrivateSuperwallEvent) else {
-      return
-    }
-    dependencyContainer.storage.coreDataManager.savePlacementData(eventData)
+    let result = TrackingResult(data: eventData, parameters: parameters, isQueuedForSending: isQueuedForSending)
+		return result
   }
 
   /// Attemps to implicitly trigger a paywall for a given analytical placement.

@@ -14,6 +14,9 @@ protocol SWWebViewDelegate: AnyObject {
   var info: PaywallInfo { get }
   var isActive: Bool { get }
   func webViewDidFail()
+  /// The page was replaced by a new one, or its process ended, so whatever the page was
+  /// keeping track of is gone.
+  func webViewPageDidRestart()
 }
 
 enum WebViewError: LocalizedError {
@@ -141,11 +144,20 @@ class SWWebView: WKWebView {
       name: "paywallMessageHandler"
     )
 
+    PaywallPriceHandler { [weak self] in self?.delegate?.paywall }
+      .install(on: wkConfig.userContentController)
+
     // Inject the device locale before any page JavaScript runs so paywall.js
     // can render localized strings on first paint, rather than after the
     // (receipt/product-gated) template_variables message arrives.
+    #if os(iOS)
+    let layoutModel = isiOSAppOnMac ? nil : (PlatformDevice.simulatorModelName ?? PlatformDevice.modelName)
+    #else
+    let layoutModel: String? = nil
+    #endif
     if let preloadSource = DevicePreloadScript.source(
-      deviceLocale: factory.makeDeviceInfo().locale
+      deviceLocale: factory.makeDeviceInfo().locale,
+      layoutModel: layoutModel
     ) {
       wkConfig.userContentController.addUserScript(
         WKUserScript(
@@ -302,6 +314,7 @@ extension SWWebView: WKNavigationDelegate {
     // A new page has replaced the old one. A load that fails before this
     // point leaves the old page, and whether it was ready, as it was.
     messageHandler.documentWillLoad()
+    delegate?.webViewPageDidRestart()
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -331,6 +344,7 @@ extension SWWebView: WKNavigationDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    delegate?.webViewPageDidRestart()
     if delegate?.isActive == true,
       activeProcessTerminationRetryCount < maxActiveProcessTerminationRetries {
       activeProcessTerminationRetryCount += 1

@@ -28,10 +28,18 @@ final class FakePermissionHandler: PermissionHandling {
 final class FakeWebView: SWWebView {
   var willHandleJs = false
   var evaluatedScripts: [String] = []
+  /// Set to have scripts finish as they would on a page. Called with each
+  /// script once its completion handler has run.
+  var afterScriptCompletes: ((String) -> Void)?
 
   override func evaluateJavaScript(_ javaScriptString: String, completionHandler: (@MainActor (Any?, (any Error)?) -> Void)? = nil) {
     willHandleJs = true
     evaluatedScripts.append(javaScriptString)
+    guard let afterScriptCompletes, let completionHandler else {
+      return
+    }
+    completionHandler(nil, nil)
+    afterScriptCompletes(javaScriptString)
   }
 }
 
@@ -51,6 +59,7 @@ final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
   var stripeCheckoutCompleteShouldDismiss: Bool?
   var stripeCheckoutAbandon: (checkoutContextId: String, productId: String)?
   var customStoreCheckouts: [CustomStoreCheckout] = []
+  var openedTeleports: [PendingTeleportState] = []
 
   var request: PresentationRequest?
 
@@ -63,6 +72,10 @@ final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
   var loadingState: SuperwallKit.PaywallLoadingState = .loadingURL
 
   var isActive = false
+
+  var templateInterfaceStyle: String?
+
+  var pageRestartCount = 0
 
   init(
     paywallInfo: SuperwallKit.PaywallInfo,
@@ -91,6 +104,15 @@ final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
 
   func endTeleportWatch() {
     teleportWatch = nil
+  }
+
+  func teleportDidOpen(_ teleport: PendingTeleportState) {
+    openedTeleports.append(teleport)
+  }
+
+  var startedCheckouts: [String] = []
+  func handleStripeCheckoutStart(checkoutContextId: String) {
+    startedCheckouts.append(checkoutContextId)
   }
 
   func presentSafariExternal(_ url: URL, drawsWaitingScreen: Bool, isTeleport: Bool) {
@@ -148,5 +170,13 @@ final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
 
   func webViewLoadFailed(at date: Date) {
     paywall.webviewLoadingInfo.failAt = date
+  }
+}
+
+extension PaywallMessageHandlerDelegateMock: SWWebViewDelegate {
+  func webViewDidFail() {}
+
+  func webViewPageDidRestart() {
+    pageRestartCount += 1
   }
 }

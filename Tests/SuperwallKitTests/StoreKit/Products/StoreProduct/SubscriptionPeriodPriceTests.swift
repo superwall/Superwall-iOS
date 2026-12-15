@@ -7,6 +7,7 @@
 // swiftlint:disable all
 
 import Foundation
+import StoreKit
 import Testing
 @testable import SuperwallKit
 
@@ -310,5 +311,89 @@ struct SubscriptionPeriodPriceTests {
     let weeklyPrice = normalized.pricePerWeek(withTotalPrice: Decimal(string: "6.99")!)
 
     #expect(weeklyPrice == Decimal(string: "6.99"))
+  }
+}
+
+// MARK: - Product variables parity
+
+private final class ParityPeriod: SKProductSubscriptionPeriod {
+  let units: Int
+  let periodUnit: SKProduct.PeriodUnit
+  init(units: Int, unit: SKProduct.PeriodUnit) {
+    self.units = units
+    self.periodUnit = unit
+  }
+  override var numberOfUnits: Int { units }
+  override var unit: SKProduct.PeriodUnit { periodUnit }
+}
+
+private final class ParityDiscount: SKProductDiscount {
+  let discountPrice: NSDecimalNumber
+  let period: ParityPeriod
+  let periods: Int
+  init(price: String, period: ParityPeriod, periods: Int) {
+    self.discountPrice = NSDecimalNumber(string: price)
+    self.period = period
+    self.periods = periods
+  }
+  override var price: NSDecimalNumber { discountPrice }
+  override var priceLocale: Locale { Locale(identifier: "en_US@currency=USD") }
+  override var subscriptionPeriod: SKProductSubscriptionPeriod { period }
+  override var numberOfPeriods: Int { periods }
+  override var paymentMode: SKProductDiscount.PaymentMode { .payAsYouGo }
+  override var type: SKProductDiscount.`Type` { .introductory }
+  override var identifier: String? { nil }
+}
+
+/// Expected values shared with the other Superwall SDKs.
+@Suite("Product variables parity")
+struct ProductVariablesParityPeriodTests {
+  // products-5: the yearly price of a weekly product is exactly price × 52.
+  @Test("Derived prices match exact arithmetic")
+  func derivedPricesAreExact() {
+    let weekly = SubscriptionPeriod(value: 1, unit: .week)
+    #expect(weekly.pricePerYear(withTotalPrice: Decimal(string: "199.99")!) == Decimal(string: "10399.48"))
+    #expect(weekly.pricePerYear(withTotalPrice: Decimal(string: "59.99")!) == Decimal(string: "3119.48"))
+  }
+
+  // products-6: a week is exactly 7 days in the intro maths too.
+  @Test("Intro per-unit prices count a week as 7 days")
+  func introWeekIsSevenDays() throws {
+    let discount = try #require(
+      StoreProductDiscount(
+        sk1Discount: ParityDiscount(price: "19.99", period: ParityPeriod(units: 1, unit: .week), periods: 2)
+      )
+    )
+    // 39.98 / 14 = 2.855, rounded down.
+    #expect(discount.pricePerUnit(.day) == Decimal(string: "2.85"))
+    #expect(discount.pricePerUnit(.week) == Decimal(string: "19.99"))
+    #expect(discount.pricePerUnit(.month) == Decimal(string: "39.98"))
+
+    let twoWeeks = try #require(
+      StoreProductDiscount(
+        sk1Discount: ParityDiscount(price: "6.99", period: ParityPeriod(units: 14, unit: .day), periods: 1)
+      )
+    )
+    // 14 days normalize to 2 weeks: 6.99 / 2.
+    #expect(twoWeeks.pricePerUnit(.week) == Decimal(string: "3.49"))
+  }
+
+  // products-7 and products-11: the template values describe the normalized period.
+  @Test("Template values describe the normalized period")
+  func templateValuesUseTheNormalizedPeriod() {
+    let twelveMonths = SubscriptionPeriod(value: 12, unit: .month).normalized()
+    #expect(twelveMonths.periodName == "year")
+    #expect(twelveMonths.periodlyName == "yearly")
+    #expect(twelveMonths.periodDays == 365)
+    #expect(twelveMonths.periodWeeks == 52)
+
+    let thirtyDays = SubscriptionPeriod(value: 30, unit: .day).normalized()
+    #expect(thirtyDays.periodName == "day")
+    #expect(thirtyDays.periodlyName == "daily")
+    #expect(thirtyDays.pricePerMonth(withTotalPrice: 7) == Decimal(string: "7.09"))
+
+    #expect(SubscriptionPeriod(value: 2, unit: .month).periodlyName == "every 2 months")
+    #expect(SubscriptionPeriod(value: 3, unit: .month).periodlyName == "quarterly")
+    #expect(SubscriptionPeriod(value: 1, unit: .week).periodlyName == "weekly")
   }
 }

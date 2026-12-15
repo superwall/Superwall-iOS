@@ -10,13 +10,20 @@ import Foundation
 struct EventsRequest: Encodable {
   var events: [JSON]
 
-  /// What the logs say about this request: the event count and names, never
-  /// the parameters. Logs reach the app's logging delegate, and parameters can
-  /// hold a push token or the device's IP addresses.
-  var loggableSummary: [String: Any] {
-    return [
-      "event_count": events.count,
-      "event_names": events.map { $0["event_name"].string ?? "unknown" }
-    ]
+  /// The request as it's logged, without the parameters of the events that are
+  /// only for Superwall. Logs reach the app's logging delegate.
+  var redactedForLogs: EventsRequest {
+    let events = events.map { event -> JSON in
+      guard
+        let name = event["event_name"].string,
+        PrivateSuperwallEvent.names.contains(name)
+      else {
+        return event
+      }
+      var event = event
+      event["parameters"] = JSON(CustomURLSession.redactedValue)
+      return event
+    }
+    return EventsRequest(events: events)
   }
 }

@@ -1,24 +1,23 @@
 //
-//  PrivateSuperwallEvents.swift
+//  PrivateSuperwallEvent.swift
 //  SuperwallKit
 //
-//  Created by Brian Anglin on 27/10/2026.
+//  Created by Jake Mor on 23/10/2026.
 //
 
 import Foundation
 
-/// An event the SDK sends to Superwall's servers and nowhere else.
+/// An event the SDK sends to Superwall only.
 ///
-/// Unlike a ``TrackableSuperwallEvent`` it isn't a ``SuperwallEvent``, so it
-/// never reaches ``SuperwallDelegate/handleSuperwallEvent(withInfo:)-50exd``,
-/// can't trigger a paywall and isn't stored on-device for audience filters.
-/// Customers often forward every Superwall event to their own analytics, so
-/// anything sensitive, such as a push token, must only travel in one of these.
+/// Unlike a ``TrackableSuperwallEvent``, it has no public ``SuperwallEvent`` case,
+/// never reaches `SuperwallDelegate.handleSuperwallEvent(withInfo:)` and can't
+/// trigger a paywall. Apps often forward every delegate event to their own
+/// analytics, so anything that's only useful to Superwall goes here.
 ///
 /// Its ``Trackable/audienceFilterParams`` are sent with the event exactly as
 /// they're keyed: unlike Superwall parameters they aren't given a `$` prefix,
 /// and the events encoder leaves dictionary keys alone.
-protocol PrivateSuperwallEvent: Trackable {
+protocol TrackablePrivateEvent: Trackable {
   /// Whether the event is still sent while `eventTrackingBehavior` is `.none`.
   ///
   /// Only for an event that makes Superwall do less with the device, such as
@@ -31,7 +30,7 @@ protocol PrivateSuperwallEvent: Trackable {
   var occurredAt: Date? { get }
 }
 
-extension PrivateSuperwallEvent {
+extension TrackablePrivateEvent {
   var isSentWhenTrackingIsOff: Bool {
     return false
   }
@@ -49,13 +48,41 @@ extension PrivateSuperwallEvent {
   }
 }
 
-enum PrivateSuperwallEvents {
+enum PrivateSuperwallEvent {
+  /// The names of every private event. Their parameters are left out of the logs,
+  /// which reach the app's logging delegate.
+  static let names: Set<String> = [
+    SDKEnvironment.name,
+    NotificationToken.name,
+    NotificationOpen.name
+  ]
+
+  /// The private event names an app can't use for a placement of its own. The
+  /// notification events aren't among them: apps may already have placements
+  /// with those names, which the collector tells apart from the SDK's.
+  static let reservedNames: Set<String> = [SDKEnvironment.name]
+
+  /// The third-party SDKs linked into the app, sent on app open when they've
+  /// changed. See ``SDKEnvironmentInfo``.
+  struct SDKEnvironment: TrackablePrivateEvent {
+    static let name = "sdk_environment"
+    let rawName = SDKEnvironment.name
+    /// With every class name's hash in it, it can run to hundreds of kilobytes.
+    let isSentInOwnRequest = true
+    let info: SDKEnvironmentInfo
+    var audienceFilterParams: [String: Any] = [:]
+
+    func getSuperwallParameters() async -> [String: Any] {
+      return info.toDictionary()
+    }
+  }
+
   /// Reports the device's push token and notification permission, so
   /// Superwall can send the device notifications.
   ///
   /// The collector routes this by name to its own topic, keeping the token out
   /// of the analytics tables.
-  struct NotificationToken: PrivateSuperwallEvent {
+  struct NotificationToken: TrackablePrivateEvent {
     static let name = "notification_token"
 
     let payload: NotificationTokenPayload
@@ -87,7 +114,7 @@ enum PrivateSuperwallEvents {
   }
 
   /// Tracked when the user opens a notification that Superwall sent.
-  struct NotificationOpen: PrivateSuperwallEvent, Codable, Equatable {
+  struct NotificationOpen: TrackablePrivateEvent, Codable, Equatable {
     static let name = "notification_open"
 
     let sendId: String

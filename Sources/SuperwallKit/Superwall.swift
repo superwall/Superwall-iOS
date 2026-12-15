@@ -94,6 +94,9 @@ public final class Superwall: NSObject, ObservableObject {
 
       Task {
         await dependencyContainer.placementsQueue.setTrackingBehavior(newValue)
+        if oldValue == .none && newValue != .none {
+          dependencyContainer.appSessionManager.eventTrackingWasTurnedOn()
+        }
         // Re-send the device attributes once the queue has the new behavior. Leaving
         // `.none`, nothing was sent while opted out, such as an ad consent assignment
         // or an ATT answer. Any behavior other than `.all` also discards the queued
@@ -309,79 +312,23 @@ public final class Superwall: NSObject, ObservableObject {
   /// ``subscriptionStatus`` is always derived from this, never the reverse,
   /// so clearing granted entitlements can recompute it.
   ///
-  /// Read and written under `subscriptionStatusLock`, like ``subscriptionStatus``.
+  /// Both live in the entitlements store, so they're read and changed together.
   var assignedSubscriptionStatus: SubscriptionStatus {
-    get {
-      subscriptionStatusLock.lock()
-      defer {
-        subscriptionStatusLock.unlock()
-      }
-      return lockedAssignedSubscriptionStatus
-    }
-    set {
-      subscriptionStatusLock.lock()
-      lockedAssignedSubscriptionStatus = newValue
-      subscriptionStatusLock.unlock()
-    }
-  }
-  private var lockedAssignedSubscriptionStatus: SubscriptionStatus = .unknown
-
-  /// Serializes every read and write of the status across threads. Recursive so
-  /// a subscriber that assigns the status from within an emission re-enters
-  /// the pipeline instead of deadlocking.
-  let subscriptionStatusLock = NSRecursiveLock()
-
-  /// Merged statuses that have been stored but not yet emitted, oldest first.
-  /// Guarded by `subscriptionStatusLock`.
-  private var pendingSubscriptionStatusEmissions: [SubscriptionStatus] = []
-
-  /// Whether a thread is currently emitting the pending statuses. Guarded by
-  /// `subscriptionStatusLock`.
-  private var isEmittingSubscriptionStatus = false
-
-  /// Whether the one-time warning about granted entitlements overriding an
-  /// `.inactive` assignment has been logged.
-  var hasLoggedGrantedEntitlementsWarning = false
-
-  /// Stores the merged status and queues it for emission. Only
-  /// `publishSubscriptionStatus` calls this, with `subscriptionStatusLock`
-  /// held; `emitSubscriptionStatus()` sends it once the lock is released.
-  func storeMergedSubscriptionStatus(_ merged: SubscriptionStatus) {
-    _subscriptionStatus.store(merged)
-    pendingSubscriptionStatusEmissions.append(merged)
+    return entitlements.assignedStatus
   }
 
-  /// Emits every stored status to `$subscriptionStatus` subscribers in the
-  /// order it was stored, with the lock released while subscribers run.
-  ///
-  /// One thread drains the queue at a time. A writer that stores while a
-  /// drain is in progress returns straight away and the draining thread
-  /// sends its value next, so each value is emitted once, none is emitted
-  /// behind a newer one, and no writer ever waits on a subscriber. That last
-  /// point is what stops a subscriber that blocks on another thread from
-  /// deadlocking a writer on that thread.
-  func emitSubscriptionStatus() {
-    subscriptionStatusLock.lock()
-    if isEmittingSubscriptionStatus {
-      subscriptionStatusLock.unlock()
-      return
-    }
-    isEmittingSubscriptionStatus = true
-    subscriptionStatusLock.unlock()
+  /// Each published status with the granted entitlements it was published
+  /// with, so listeners never pair a status with a later grant set.
+  let statusWithGrants = CurrentValueSubject<StatusWithGrants, Never>(
+    StatusWithGrants(status: .unknown, granted: [])
+  )
 
-    while true {
-      subscriptionStatusLock.lock()
-      if pendingSubscriptionStatusEmissions.isEmpty {
-        isEmittingSubscriptionStatus = false
-        subscriptionStatusLock.unlock()
-        return
-      }
-      let next = pendingSubscriptionStatusEmissions.removeFirst()
-      subscriptionStatusLock.unlock()
-
-      objectWillChange.send()
-      _subscriptionStatus.emit(next)
-    }
+  /// Sends a newly published status to `$subscriptionStatus` and
+  /// `statusWithGrants` subscribers.
+  func emitSubscriptionStatus(_ status: SubscriptionStatus, granted: Set<Entitlement>) {
+    objectWillChange.send()
+    _subscriptionStatus.subject.send(status)
+    statusWithGrants.send(StatusWithGrants(status: status, granted: granted))
   }
 
   /// Contains the latest information about all of the customer's purchase and subscription data.
@@ -568,9 +515,8 @@ public final class Superwall: NSObject, ObservableObject {
   private func resolvedCustomerInfo(
     _ info: CustomerInfo
   ) -> CustomerInfo {
-    if let testModeManager = dependencyContainer.testModeManager,
-      testModeManager.isTestMode,
-      let override = testModeManager.overriddenCustomerInfo {
+    // Read once: it's `nil` whenever test mode is off.
+    if let override = dependencyContainer.testModeManager?.overriddenCustomerInfo {
       return override
     }
     return info
@@ -581,6 +527,11 @@ public final class Superwall: NSObject, ObservableObject {
     self.dependencyContainer = dependencyContainer
     super.init()
     dependencyContainer.identityManager.resetHandler = self
+
+    // Status changes are handed over once the entitlements store is unlocked,
+    // in the order they were applied, so a subscriber that blocks on another
+    // thread can't deadlock a writer.
+    dependencyContainer.entitlementsInfo.publisher = self
   }
 
   private convenience init(
@@ -599,7 +550,6 @@ public final class Superwall: NSObject, ObservableObject {
     customerInfo = dependencyContainer.storage.get(LatestCustomerInfo.self) ?? .blank()
 
     setSubscriptionStatus(assigned: dependencyContainer.storage.get(SubscriptionStatusKey.self) ?? .unknown)
-    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(subscriptionStatus)
 
     addListeners()
 
@@ -632,6 +582,9 @@ public final class Superwall: NSObject, ObservableObject {
       if shouldMatchInstall {
         dependencyContainer.mmpAttributionManager.markMatchPending()
       }
+
+      // Before the config fetch, so its enrichment request carries the link.
+      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLinkReceivedBeforeConfigure()
 
       async let fetchConfig: () = await dependencyContainer.configManager.fetchConfiguration()
       async let configureIdentity: () = await dependencyContainer.identityManager.configure()
@@ -882,9 +835,7 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// - Returns: An array of ``Assignment`` objects.
   public func confirmAllAssignments() async -> [Assignment] {
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
 
     let confirmAllAssignments = InternalSuperwallEvent.ConfirmAllAssignments()
     await track(confirmAllAssignments)
@@ -989,9 +940,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Returns: A `Set` of ``StoreProduct``s.
   public func products(for identifiers: Set<String>) async -> Set<StoreProduct> {
     // Await config because we must have entitlements before fetching products.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
 
     let products = try? await dependencyContainer.productsManager.products(identifiers: identifiers)
     return products ?? []
@@ -1021,9 +970,7 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// Note: This will not reload any paywalls you've already preloaded via ``preloadPaywalls(forPlacements:)``.
   public func preloadAllPaywalls() {
-    Task { [weak self] in
-      await self?.dependencyContainer.configManager.preloadAllPaywalls()
-    }
+    dependencyContainer.configManager.preloadAllPaywalls()
   }
 
   /// Preloads paywalls for specific placements.
@@ -1034,9 +981,41 @@ public final class Superwall: NSObject, ObservableObject {
   /// Note: This will not reload any paywalls you've already preloaded.
   /// - Parameter placements: A set of placement names whose paywalls you want to preload.
   public func preloadPaywalls(forPlacements placements: Set<String>) {
-    Task { [weak self] in
-      await self?.dependencyContainer.configManager.preloadPaywalls(for: placements)
-    }
+    dependencyContainer.configManager.preloadPaywalls(for: placements)
+  }
+
+  /// Unloads the paywalls for specific placements, freeing the memory they use.
+  ///
+  /// Use this when you've preloaded paywalls with ``preloadPaywalls(forPlacements:)`` that the user no longer
+  /// needs, for example after they switch to a part of your app that shows different paywalls. An unloaded
+  /// paywall loads again the next time it's preloaded or presented.
+  ///
+  /// Preloading and unloading happen in the order you call them, so an unload waits for any preloading you
+  /// started before it. A paywall is unloaded even if another placement also shows it, so to swap one set of
+  /// paywalls for another, unload the old placements and then preload the new ones.
+  ///
+  /// A paywall that's on screen stays loaded, as does one you got from
+  /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.
+  ///
+  /// Note: While ``PaywallOptions/shouldPreload`` is `true`, the SDK loads them again the next time it preloads
+  /// by itself, such as when the config refreshes or after ``reset()``.
+  /// - Parameter placements: A set of placement names whose paywalls you want to unload.
+  public func unloadPaywalls(forPlacements placements: Set<String>) {
+    dependencyContainer.configManager.unloadPaywalls(for: placements)
+  }
+
+  /// Unloads all paywalls, freeing the memory they use.
+  ///
+  /// An unloaded paywall loads again the next time it's preloaded or presented. Preloading and unloading happen
+  /// in the order you call them, so an unload waits for any preloading that started before it.
+  ///
+  /// A paywall that's on screen stays loaded, as does one you got from
+  /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.
+  ///
+  /// Note: While ``PaywallOptions/shouldPreload`` is `true`, the SDK loads them again the next time it preloads
+  /// by itself, such as when the config refreshes or after ``reset()``.
+  public func unloadAllPaywalls() {
+    dependencyContainer.configManager.unloadAllPaywalls()
   }
 
   /// Refreshes the configuration from the Superwall dashboard.
@@ -1143,12 +1122,24 @@ public final class Superwall: NSObject, ObservableObject {
   /// Sets the user interface style, which overrides the system setting. Set to `nil` to revert
   /// back to using the system setting.
   public func setInterfaceStyle(to interfaceStyle: InterfaceStyle?) {
+    updateInterfaceStyle(to: interfaceStyle)
+  }
+
+  /// Does the work of ``setInterfaceStyle(to:)``. Returns the device attributes
+  /// send it starts, which tests wait on so it can't outlive them.
+  @discardableResult
+  func updateInterfaceStyle(to interfaceStyle: InterfaceStyle?) -> Task<Void, Never> {
     dependencyContainer.deviceHelper.interfaceStyleOverride = interfaceStyle
-    Task {
+    #if canImport(WebKit)
+    // A paywall on screen switches its background and status bar now, not the
+    // next time it appears.
+    Task { @MainActor [weak self] in
+      self?.paywallViewController?.applyInterfaceStyle()
+    }
+    #endif
+    return Task {
       let deviceAttributes = await dependencyContainer.makeSessionDeviceAttributes()
-      await Superwall.shared.track(
-        InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes)
-      )
+      await track(InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes))
     }
   }
 
@@ -1267,7 +1258,10 @@ public final class Superwall: NSObject, ObservableObject {
       if Superwall.shared.configurationStatus == .configured {
         return dependencyContainer.deepLinkRouter.route(url: url)
       }
-      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLink(beforeRouting: url)
+      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLink(
+        beforeRouting: url,
+        after: DeepLinkRouter.earliestDeepLink
+      )
     }
     return DeepLinkRouter.storeDeepLink(url)
   }
@@ -1512,9 +1506,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Returns: A ``RestorationResult`` object that defines if the restoration was successful or not.
   func restorePurchases(presentsFailureAlert: Bool) async -> RestorationResult {
     // Await config because we must have entitlements before restoring.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
     let result = await dependencyContainer.transactionManager.tryToRestore(
       .external,
       presentsFailureAlert: presentsFailureAlert
@@ -1575,8 +1567,9 @@ public final class Superwall: NSObject, ObservableObject {
 
     // The device's customer info loads once config is retrieved, so it never
     // arrives if config fails.
-    let configFailed = dependencyContainer.configManager.configState
-      .ignoreOutput()
+    let configManager: ConfigManager = dependencyContainer.configManager
+    let configFailed = configManager.configState
+      .first { configManager.isCurrentFailure($0) }
       .map { _ -> CustomerInfo? in nil }
       .catch { _ in Just(nil) }
     let loaded = $customerInfo
@@ -1620,9 +1613,7 @@ public final class Superwall: NSObject, ObservableObject {
   @discardableResult
   public func refreshCustomerInfo() async -> CustomerInfo {
     // Await config because it decides whether test mode is on.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
     if dependencyContainer.testModeManager?.isTestMode != true {
       await dependencyContainer.webEntitlementRedeemer.refreshWebEntitlements()
     }

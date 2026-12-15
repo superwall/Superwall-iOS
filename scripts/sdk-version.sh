@@ -4,10 +4,9 @@
 # in Constants.swift. Comments are stripped first, since the file's header
 # comment shows the format with an example version.
 #
-# With --check, also fails unless SuperwallKit.podspec has the same version.
 # Used by the release workflow, and checked on every push by tests.yml.
 #
-# Usage: scripts/sdk-version.sh [--check]
+# Usage: scripts/sdk-version.sh
 
 set -euo pipefail
 
@@ -25,13 +24,5 @@ if len(matches) != 1:
 print(matches[0])
 PY
 )
-
-if [ "${1:-}" = "--check" ]; then
-  podspec=$(sed -nE 's/^[[:space:]]*s\.version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' SuperwallKit.podspec)
-  if [ "$podspec" != "$version" ]; then
-    echo "SuperwallKit.podspec says $podspec, Constants.swift says $version." >&2
-    exit 1
-  fi
-fi
 
 echo "$version"

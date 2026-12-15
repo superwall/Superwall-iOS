@@ -10,7 +10,7 @@ import Foundation
 import Testing
 @testable import SuperwallKit
 
-private typealias Open = PrivateSuperwallEvents.NotificationOpen
+private typealias Open = PrivateSuperwallEvent.NotificationOpen
 private typealias QueuedEvent = NotificationTokenAction.QueuedEvent
 
 private let now = Date(timeIntervalSince1970: 1_800_000_000)

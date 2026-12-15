@@ -49,6 +49,16 @@ enum Seed: Storable {
   typealias Value = Int
 }
 
+/// Whether the identified user's seed is still waiting on the config to say
+/// if it's derived from their id.
+enum SeedAwaitsConfig: Storable {
+  static var key: String {
+    "store.seedAwaitsConfig"
+  }
+  static var directory: SearchPathDirectory = .userSpecificDocuments
+  typealias Value = Bool
+}
+
 enum DidTrackAppInstall: Storable {
   static var key: String {
     "store.didTrackAppInstall"
@@ -190,6 +200,17 @@ enum Assignments: Storable {
 enum SdkVersion: Storable {
   static var key: String {
     "store.sdkVersion"
+  }
+  static var directory: SearchPathDirectory = .appSpecificDocuments
+  typealias Value = String
+}
+
+/// The hash of the SDKs the app was last sent with, so the list goes up only when
+/// it changes. One per install, not per app version, and app-specific so it
+/// survives `reset()`.
+enum SDKEnvironmentHash: Storable {
+  static var key: String {
+    "store.sdkEnvironmentHash"
   }
   static var directory: SearchPathDirectory = .appSpecificDocuments
   typealias Value = String
@@ -346,6 +367,14 @@ enum PendingStripeCheckoutPollStorage: Storable {
   }
   static var directory: SearchPathDirectory = .userSpecificDocuments
   typealias Value = PendingStripeCheckoutPollState
+}
+
+enum PendingTeleportStorage: Storable {
+  static var key: String {
+    "store.PendingTeleportStorage"
+  }
+  static var directory: SearchPathDirectory = .userSpecificDocuments
+  typealias Value = PendingTeleportState
 }
 
 enum LatestCustomerInfo: Storable {

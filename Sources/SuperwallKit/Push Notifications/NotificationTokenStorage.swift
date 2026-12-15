@@ -39,5 +39,5 @@ enum NotificationHeldOpensStorage: Storable {
     "store.notificationHeldOpens"
   }
   static var directory: SearchPathDirectory = .appSpecificDocuments
-  typealias Value = [PrivateSuperwallEvents.NotificationOpen]
+  typealias Value = [PrivateSuperwallEvent.NotificationOpen]
 }

@@ -26,7 +26,8 @@ final class TemplateLogicTests: XCTestCase {
     func makeJsonVariables(
       products productVariables: [ProductVariable]?,
       computedPropertyRequests: [ComputedPropertyRequest],
-      placement: PlacementData?
+      placement: PlacementData?,
+      interfaceStyle: String?
     ) async -> JSON {
       return Variables(
         products: productVariables,

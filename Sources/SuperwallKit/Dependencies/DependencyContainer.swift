@@ -197,7 +197,7 @@ final class DependencyContainer {
     identityManager = IdentityManager(
       deviceHelper: deviceHelper,
       storage: storage,
-      configManager: configManager,
+      sdkContext: AppSdkContext(configManager: configManager),
       webEntitlementRedeemer: webEntitlementRedeemer
     ) { [weak self] newAttributes in
       Task { @MainActor in
@@ -217,42 +217,20 @@ final class DependencyContainer {
     testModeManager = TestModeManager(
       identityManager: identityManager,
       deviceHelper: deviceHelper,
-      storage: storage
+      storage: storage,
+      statusSink: SuperwallTestModeStatusSink(
+        hasExternalPurchaseController: { [unowned self] in
+          self.makeHasExternalPurchaseController()
+        },
+        grantedEntitlements: { [unowned self] in
+          self.entitlementsInfo.granted
+        }
+      )
     )
 
     deviceHelper.testModeManager = testModeManager
 
-    notificationTokenManager = NotificationTokenManager(
-      storage: storage,
-      notificationSettings: {
-        let settings: UNNotificationSettings = await UNUserNotificationCenter.current().notificationSettings()
-        return NotificationSettingsSnapshot(settings)
-      },
-      hasConfig: { [weak configManager] in
-        configManager?.config != nil
-      },
-      isFeatureEnabled: { [weak configManager] in
-        configManager?.config?.featureFlags.userNotifications == true
-      },
-      isTrackingAllowed: { [weak configManager] in
-        guard let configManager = configManager else {
-          return false
-        }
-        return configManager.options.eventTrackingBehavior != .none
-      },
-      identity: { [weak identityManager] in
-        NotificationTokenManager.Identity(
-          aliasId: identityManager?.aliasId ?? "",
-          appUserId: identityManager?.appUserId
-        )
-      },
-      deviceId: { [weak deviceHelper] in deviceHelper?.vendorId ?? "" },
-      track: { event, onDelivery in
-        await Superwall.shared.track(event, onDelivery: onDelivery).isQueuedForSending
-      },
-      appVersion: deviceHelper.appVersion,
-      sdkVersion: sdkVersion
-    )
+    notificationTokenManager = makeNotificationTokenManager()
 
     appSessionManager = AppSessionManager(
       configManager: configManager,
@@ -309,6 +287,43 @@ final class DependencyContainer {
       factory: self
     )
     #endif
+  }
+}
+
+// MARK: - Notifications
+extension DependencyContainer {
+  private func makeNotificationTokenManager() -> NotificationTokenManager {
+    return NotificationTokenManager(
+      storage: storage,
+      notificationSettings: {
+        let settings: UNNotificationSettings = await UNUserNotificationCenter.current().notificationSettings()
+        return NotificationSettingsSnapshot(settings)
+      },
+      hasConfig: { [weak configManager] in
+        configManager?.config != nil
+      },
+      isFeatureEnabled: { [weak configManager] in
+        configManager?.config?.featureFlags.userNotifications == true
+      },
+      isTrackingAllowed: { [weak configManager] in
+        guard let configManager = configManager else {
+          return false
+        }
+        return configManager.options.eventTrackingBehavior != .none
+      },
+      identity: { [weak identityManager] in
+        NotificationTokenManager.Identity(
+          aliasId: identityManager?.aliasId ?? "",
+          appUserId: identityManager?.appUserId
+        )
+      },
+      deviceId: { [weak deviceHelper] in deviceHelper?.vendorId ?? "" },
+      track: { event, onDelivery in
+        await Superwall.shared.track(event, onDelivery: onDelivery).isQueuedForSending
+      },
+      appVersion: deviceHelper.appVersion,
+      sdkVersion: sdkVersion
+    )
   }
 }
 
@@ -457,12 +472,16 @@ extension DependencyContainer: VariablesFactory {
   func makeJsonVariables(
     products: [ProductVariable]?,
     computedPropertyRequests: [ComputedPropertyRequest],
-    placement: PlacementData?
+    placement: PlacementData?,
+    interfaceStyle: String?
   ) async -> JSON {
-    let templateDeviceDict = await deviceHelper.getDeviceAttributes(
+    var templateDeviceDict = await deviceHelper.getDeviceAttributes(
       since: placement,
       computedPropertyRequests: computedPropertyRequests
     )
+    if let interfaceStyle = interfaceStyle {
+      templateDeviceDict["interfaceStyle"] = interfaceStyle
+    }
 
     return Variables(
       products: products,
@@ -743,16 +762,14 @@ extension DependencyContainer: ReceiptFactory {
   }
 
   func isFreeTrialAvailable(for product: StoreProduct) async -> Bool {
-    // Check test mode override first
-    if testModeManager.isTestMode {
-      switch testModeManager.freeTrialOverride {
-      case .useDefault:
-        break
-      case .forceAvailable:
-        return true
-      case .forceUnavailable:
-        return false
-      }
+    // Check test mode override first. It's `.useDefault` while test mode is off.
+    switch testModeManager.freeTrialOverride {
+    case .useDefault:
+      break
+    case .forceAvailable:
+      return true
+    case .forceUnavailable:
+      return false
     }
     // Config can be published before the first purchases load finishes (see
     // `ConfigManager.fetchConfiguration`). Only the upgrade check inside reads
@@ -826,8 +843,8 @@ extension DependencyContainer: RestoreAccessFactory {
 
 // MARK: - ConfigStateFactory
 extension DependencyContainer: ConfigStateFactory {
-  func makeConfigState() -> CurrentValueSubject<ConfigState, any Error> {
-    return configManager.configState
+  func waitForConfig() async throws -> Config {
+    return try await configManager.configOrThrow()
   }
 
   func currentConfig() -> Config? {

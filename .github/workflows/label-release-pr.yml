@@ -1,0 +1,31 @@
+# Adds the `uitests-required` label to a pull request into master when it's
+# opened, so a release runs the UI tests unless someone takes the label off
+# (release.yml reads it once the pull request is merged).
+#
+# It only runs when the pull request is opened, so a label that was taken off
+# stays off.
+
+name: Label release pull requests
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [master]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  label:
+    # A fork's token can't add labels.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add the uitests-required label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --silent --method POST \
+            "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" \
+            -f "labels[]=uitests-required"

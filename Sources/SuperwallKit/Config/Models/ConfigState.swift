@@ -5,6 +5,7 @@
 //  Created by Yusuf Tör on 03/06/2023.
 //
 
+import Combine
 import Foundation
 
 enum ConfigState: Equatable {
@@ -24,8 +25,8 @@ enum ConfigState: Equatable {
   case retrieving
   case retrying
   case retrieved(Config)
-  /// The config couldn't be fetched. `configState` sends this, then completes
-  /// with the error.
+  /// The config couldn't be fetched. `configState` stays here until the
+  /// config is fetched again: see `ConfigManager.fetchConfigurationIfFailed()`.
   case failed(Error)
 
   /// Why the config couldn't be fetched, if it couldn't.
@@ -43,5 +44,29 @@ enum ConfigState: Equatable {
     default:
       return nil
     }
+  }
+}
+
+extension Publisher where Output == ConfigState, Failure == Error {
+  /// Waits for a config, and throws the fetch's error if the fetch fails or has
+  /// already failed, rather than waiting for a later fetch.
+  ///
+  /// - Parameter currentState: Reads the state the config store holds now.
+  ///   Publications are delivered one at a time, so a failure can still be on
+  ///   its way to subscribers after `ConfigManager.fetchConfigurationIfFailed()`
+  ///   has started another fetch, with that fetch's `.retrieving` queued behind
+  ///   it. A failure only ends the wait while the store still holds one;
+  ///   otherwise it's from an earlier fetch, and the newer state follows it.
+  func configOrThrow(currentState: @escaping () -> ConfigState) async throws -> Config {
+    try await tryCompactMap { state -> Config? in
+      if let error = state.failure {
+        guard currentState().failure != nil else {
+          return nil
+        }
+        throw error
+      }
+      return state.getConfig()
+    }
+    .throwableAsync()
   }
 }

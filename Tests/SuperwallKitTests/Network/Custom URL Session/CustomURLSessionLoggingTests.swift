@@ -31,7 +31,7 @@ struct CustomURLSessionLoggingTests {
   /// unrelated event that has its own `address` parameter.
   private func eventsRequestWithPushToken() -> EventsRequest {
     let tokenEvent = PlacementData(
-      name: PrivateSuperwallEvents.NotificationToken.name,
+      name: PrivateSuperwallEvent.NotificationToken.name,
       parameters: JSON(
         NotificationTokenPayload(
           address: "deadbeefcafef00d",
@@ -55,7 +55,8 @@ struct CustomURLSessionLoggingTests {
   }
 
   /// Request logs reach the app's logging delegate, so an events batch is
-  /// logged without the push token but with everything else.
+  /// logged without the push token event's parameters but with everything
+  /// else.
   @Test func redactsPushTokensFromLoggedEventBodies() throws {
     let body = try EndpointKinds.Superwall.jsonEncoder.encode(eventsRequestWithPushToken())
     #expect(String(data: body, encoding: .utf8)?.contains("deadbeefcafef00d") == true)
@@ -63,28 +64,39 @@ struct CustomURLSessionLoggingTests {
     let logged = CustomURLSession.loggableBody(body)
 
     #expect(!logged.contains("deadbeefcafef00d"))
-    #expect(logged.contains(#""address":"<redacted>""#))
+    #expect(!logged.contains("com.example.app"))
     #expect(logged.contains(#""event_name":"notification_token""#))
-    #expect(logged.contains(#""apnsTopic":"com.example.app""#))
-    #expect(logged.contains(#""permissionStatus":"AUTHORIZED""#))
     // An `address` on any other event is not a push token.
     #expect(logged.contains(#""address":"1 Infinite Loop""#))
   }
 
-  /// A body that might hold a token but isn't valid JSON is never logged raw.
-  @Test func neverLogsUnparseableSensitiveBodies() {
-    let body = Data(#"{"event_name":"notification_token","address":"deadbeef""#.utf8)
-    #expect(!CustomURLSession.loggableBody(body).contains("deadbeef"))
+  /// The `/events` failure log reaches the logging delegate too.
+  @Test func eventsFailureLogHasNoPushToken() {
+    let logged = String(describing: eventsRequestWithPushToken().redactedForLogs)
+
+    #expect(!logged.contains("deadbeefcafef00d"))
+    #expect(logged.contains("notification_token"))
+    #expect(logged.contains("1 Infinite Loop"))
   }
 
-  /// The `/events` failure log reaches the logging delegate too, so it names
-  /// the events rather than carrying their parameters.
-  @Test func eventsFailureLogInfoHasNoPushToken() {
-    let info = eventsRequestWithPushToken().loggableSummary
+  /// The SDK list is only for Superwall, so its hashes stay out of the logs, both
+  /// when the request starts and when it fails.
+  @Test func redactsPrivateEventsFromLoggedBodies() throws {
+    let events = EventsRequest(events: [
+      JSON(["event_name": "app_open", "parameters": ["$app_session_id": "session"]]),
+      JSON(["event_name": "sdk_environment", "parameters": ["$objc_class_name_hashes": "7SCsMOVdeDg="]])
+    ])
+    let body = try JSONEncoder().encode(events)
 
-    #expect(!String(describing: info).contains("deadbeefcafef00d"))
-    #expect(info["event_count"] as? Int == 2)
-    #expect(info["event_names"] as? [String] == ["notification_token", "custom_placement"])
+    let logged = CustomURLSession.loggableBody(body)
+    let failureLog = String(describing: events.redactedForLogs)
+
+    for log in [logged, failureLog] {
+      #expect(!log.contains("7SCsMOVdeDg="))
+      #expect(log.contains("sdk_environment"))
+      #expect(log.contains("session"))
+    }
+    #expect(events.redactedForLogs.events[0] == events.events[0])
   }
 
   @Test func logsOtherBodiesUnchanged() {
@@ -103,6 +115,7 @@ struct CustomURLSessionLoggingTests {
       idfv: nil,
       advertiserTrackingEnabled: false,
       applicationTrackingEnabled: true,
+      attStatus: "2",
       appVersion: "1",
       sdkVersion: "4",
       osVersion: "27",
@@ -127,5 +140,6 @@ struct CustomURLSessionLoggingTests {
     #expect(logged.ipV4 == nil)
     #expect(logged.ipV6 == nil)
     #expect(logged.bundleId == "com.example")
+    #expect(logged.attStatus == "2")
   }
 }

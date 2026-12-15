@@ -14,14 +14,6 @@ import UIKit
 #endif
 
 class ConfigManager {
-  /// A publisher that emits just once only when `config` is non-`nil`.
-  var hasConfig: AnyPublisher<Config, Error> {
-    configState
-      .compactMap { $0.getConfig() }
-      .first()
-      .eraseToAnyPublisher()
-  }
-
   /// Holds the config state.
   let store = ConfigStore(initial: ConfigManagerState())
 
@@ -71,9 +63,10 @@ class ConfigManager {
   private unowned let webEntitlementRedeemer: WebEntitlementRedeemer
   let expressionEvaluator: CELEvaluator
 
-  /// Runs preloads one at a time so concurrent callers can't race on the task
-  /// reference. See ``preloadAllPaywalls()``.
-  private let preloadingCoordinator = SerialTaskCoordinator()
+  /// Runs preloads and unloads one at a time, in the order they were asked
+  /// for, so an unload never runs in the middle of an earlier preload and
+  /// leaves its paywalls loaded.
+  let preloadingCoordinator = SerialTaskCoordinator()
 
   typealias Factory = RequestFactory
     & AudienceFilterAttributesFactory
@@ -109,15 +102,12 @@ class ConfigManager {
     )
 
     // Subscribers can take other locks, so they're sent changes once the
-    // store is unlocked, in the order the changes were applied.
+    // store is unlocked, in the order the changes were applied. A failure is
+    // sent as a value and doesn't complete `configState`, so subscribers hear
+    // about the config when it's fetched again. Code that waits for a config
+    // uses `configOrThrow()`, which throws on a failure.
     let publications = OrderedDelivery<ConfigState> { [weak self] state in
       self?.configState.send(state)
-      // A failure is sent as a value too, so `configurationStatus` sees it,
-      // then completes `configState`. Once completed it sends nothing more,
-      // though the store can still change.
-      if let error = state.failure {
-        self?.configState.send(completion: .failure(error))
-      }
     }
     store.observe { [weak store] before, after in
       guard after.publications != before.publications else {
@@ -211,6 +201,60 @@ class ConfigManager {
     }
   }
 
+  /// Waits for a config, and throws the error of the fetch if it fails or has
+  /// already failed. A failure published by a fetch that a newer one has
+  /// replaced is ignored, so a caller that starts a fetch with
+  /// ``fetchConfigurationIfFailed()`` waits for that fetch.
+  func configOrThrow() async throws -> Config {
+    try await configState.configOrThrow { [store] in
+      store.state.configState
+    }
+  }
+
+  /// Whether `state`, received from `configState`, is a failure that still
+  /// stands. A failure can still be on its way to subscribers after
+  /// ``fetchConfigurationIfFailed()`` has started another fetch, and then it
+  /// says nothing about that fetch.
+  func isCurrentFailure(_ state: ConfigState) -> Bool {
+    state.failure != nil && store.state.configState.failure != nil
+  }
+
+  /// The failure that the fetch started by ``fetchConfigurationIfFailed()``
+  /// is recovering from, until that fetch finishes.
+  var failureBeingRetried: Error? {
+    store.read { $0.failureBeingRetried }
+  }
+
+  /// Fetches the config again if the last fetch failed.
+  ///
+  /// Called when the app becomes active and when `register` needs the config,
+  /// so a temporary outage at launch doesn't leave the SDK without a config
+  /// until the app restarts. The state is `.retrieving` again before this
+  /// returns, so a caller can wait on the fetch straight away. The fetch is
+  /// queued rather than awaited, so this can be called from anywhere, including
+  /// work running on `configTaskCoordinator`.
+  ///
+  /// - Returns: Whether it started a fetch.
+  @discardableResult
+  func fetchConfigurationIfFailed() -> Bool {
+    let didClaimFetch = store.read { state -> Bool in
+      guard state.configState.failure != nil else {
+        return false
+      }
+      store.update(ConfigUpdate.retrievingAfterFailure)
+      return true
+    }
+    guard didClaimFetch else {
+      return false
+    }
+    // One attempt, without the retries of the launch fetch: `register` waits
+    // for this fetch, and each later call can start another.
+    configTaskCoordinator.enqueue { [weak self] in
+      await self?.performFetchConfiguration(maxRetry: 0)
+    }
+    return true
+  }
+
   /// Fetches the config and applies it. Waits for any fetch or refresh
   /// already running to finish first.
   func fetchConfiguration() async {
@@ -220,7 +264,10 @@ class ConfigManager {
   }
 
   /// Runs on `configTaskCoordinator`. See ``fetchConfiguration()``.
-  private func performFetchConfiguration() async {
+  ///
+  /// - Parameter maxRetry: How many times a failed request is retried, or `nil`
+  ///   for `SuperwallOptions.maxConfigRetryCount`.
+  private func performFetchConfiguration(maxRetry: Int? = nil) async {
     do {
       let startAt = Date()
 
@@ -234,6 +281,7 @@ class ConfigManager {
       let fetchResult = try await fetchConfig(
         cachedConfig: cachedConfig,
         shouldFetchAsync: shouldFetchAsync,
+        maxRetry: maxRetry,
         startAt: startAt
       )
       let config = fetchResult.config
@@ -346,6 +394,7 @@ class ConfigManager {
   private func fetchConfig(
     cachedConfig: Config?,
     shouldFetchAsync: Bool,
+    maxRetry: Int?,
     startAt: Date
   ) async throws -> ConfigFetchResult {
     if shouldFetchAsync {
@@ -386,7 +435,7 @@ class ConfigManager {
           )
         }
       } else {
-        let config = try await network.getConfig { [weak self] attempt in
+        let config = try await network.getConfig(maxRetry: maxRetry) { [weak self] attempt in
           self?.store.update(ConfigUpdate.retrying(attempt: attempt))
         }
         return ConfigFetchResult(
@@ -563,38 +612,24 @@ class ConfigManager {
     let testModeManager = factory.makeTestModeManager()
 
     // Evaluate test mode before loading products
-    let wasTestMode = testModeManager.isTestMode
-    let testModeReason = testModeManager.evaluateTestMode(config: config, options: options)
+    let testMode = testModeManager.evaluateTestMode(config: config, options: options)
+    let isTestMode = testMode.after.isActive
     storeAndApply(
       config,
-      keepingForNextLaunch: testModeReason?.comesFromConfig != true
+      keepingForNextLaunch: testMode.after.reason?.comesFromConfig != true
     )
-    let testModeJustActivated = !wasTestMode && testModeManager.isTestMode
-    let testModeJustDeactivated = wasTestMode && !testModeManager.isTestMode
+    // Turning test mode off hands the status back to the SDK. That has to
+    // land before the purchases below set the real one.
+    await testModeManager.finishPublishing()
 
     var hasPublishedConfig = false
-    if testModeManager.isTestMode {
+    if isTestMode {
       // In test mode, fetch products from API instead of StoreKit
       await fetchTestModeProducts(testModeManager: testModeManager)
     } else {
-      // If test mode was just turned off, reset subscription status
-      // so stale test entitlements don't persist. Skip when using an
-      // external purchase controller — it owns the status and
-      // loadPurchasedProducts / the controller itself will restore it.
-      if testModeJustDeactivated,
-        !factory.makeHasExternalPurchaseController() {
-        Superwall.shared.setSubscriptionStatus(assigned: .inactive)
-        // Granted entitlements survive test mode, so the customer info has
-        // to keep carrying them while the status does.
-        Superwall.shared.customerInfo = CustomerInfo(
-          subscriptions: [],
-          nonSubscriptions: [],
-          entitlements: []
-        ).merging(with: .blank(), granting: entitlementsInfo.granted)
-      }
       // The saved copy from a test-mode launch can still hold test
       // entitlements, so it isn't restored when test mode just turned off.
-      if let savedCustomerInfo = savedCustomerInfo, !testModeJustDeactivated {
+      if let savedCustomerInfo = savedCustomerInfo, !testMode.justDeactivated {
         await factory.restorePurchases(
           from: savedCustomerInfo,
           grantedEntitlements: entitlementsInfo.granted,
@@ -614,7 +649,7 @@ class ConfigManager {
       }
     }
 
-    if !testModeManager.isTestMode {
+    if !isTestMode {
       Task {
         await webEntitlementRedeemer.pollWebEntitlements(config: config, isFirstTime: isFirstTime)
       }
@@ -624,9 +659,8 @@ class ConfigManager {
     }
 
     // Show test mode alert if it's the first time OR if test mode just became active
-    if isFirstTime || testModeJustActivated,
-      testModeManager.isTestMode,
-      let reason = testModeManager.testModeReason {
+    if isFirstTime || testMode.justActivated,
+      let reason = testMode.after.reason {
       if DevMode.isActive(options) {
         await applyDefaultTestModeState(testModeManager: testModeManager)
       } else {
@@ -644,9 +678,7 @@ class ConfigManager {
   /// Reassigns variants and preloads paywalls again.
   func reset() async {
     do {
-      let config = try await self.configState
-        .compactMap { $0.getConfig() }
-        .throwableAsync()
+      let config = try await self.configOrThrow()
 
       choosePaywallVariants(from: config.triggers)
 
@@ -690,9 +722,7 @@ class ConfigManager {
   /// Gets the assignments from the server and saves them to disk, overwriting any that already exist on disk/in memory.
   func getAssignments() async throws {
     let config =
-      try await configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+      try await configOrThrow()
 
     let triggers = config.triggers
 
@@ -764,13 +794,13 @@ class ConfigManager {
     else {
       return
     }
-    await preloadAllPaywalls()
+    preloadAllPaywalls()
   }
 
   /// Preloads paywalls referenced by triggers.
   ///
   /// watchOS and tvOS can't show paywalls, so they preload nothing.
-  func preloadAllPaywalls() async {
+  func preloadAllPaywalls() {
     #if canImport(WebKit)
     // Queue the preload behind any that's already in flight and return. It's
     // kicked off from several places (config refresh, retry, reset, public
@@ -780,9 +810,7 @@ class ConfigManager {
         return
       }
       guard
-        let config = try? await self.configState
-          .compactMap({ $0.getConfig() })
-          .throwableAsync()
+        let config = try? await self.configOrThrow()
       else {
         return
       }
@@ -820,23 +848,61 @@ class ConfigManager {
   /// Preloads paywalls referenced by the provided triggers.
   ///
   /// watchOS and tvOS can't show paywalls, so they preload nothing.
-  func preloadPaywalls(for placementNames: Set<String>) async {
+  func preloadPaywalls(for placementNames: Set<String>) {
     #if canImport(WebKit)
-    guard
-      let config =
-        try? await configState
-        .compactMap({ $0.getConfig() })
-        .throwableAsync()
-    else {
-      return
+    preloadingCoordinator.enqueue { [weak self] in
+      guard let self = self else {
+        return
+      }
+      guard let config = try? await self.configOrThrow() else {
+        return
+      }
+      let triggersToPreload = config.triggers.filter { placementNames.contains($0.placementName) }
+      var paywallIds = await self.getTreatmentPaywallIds(from: triggersToPreload)
+      // Do not preload the presented paywall.
+      if let presentedPaywallId = await self.paywallManager.presentedViewController?.paywall.identifier {
+        paywallIds.remove(presentedPaywallId)
+      }
+      await self.preloadPaywalls(withIdentifiers: paywallIds)
     }
-    let triggersToPreload = config.triggers.filter { placementNames.contains($0.placementName) }
-    var paywallIds = await getTreatmentPaywallIds(from: triggersToPreload)
-    // Do not preload the presented paywall.
-    if let presentedPaywallId = await self.paywallManager.presentedViewController?.paywall.identifier {
-      paywallIds.remove(presentedPaywallId)
+    #endif
+  }
+
+  // MARK: - Unloading Paywalls
+
+  /// Unloads the paywalls the user is assigned to for the given placements,
+  /// apart from any that's on screen.
+  ///
+  /// watchOS and tvOS load no paywalls, so there's nothing to unload.
+  func unloadPaywalls(for placementNames: Set<String>) {
+    #if canImport(WebKit)
+    preloadingCoordinator.enqueue { [weak self] in
+      guard let self = self else {
+        return
+      }
+      // Any preload queued before this has finished, so with no config
+      // nothing is loaded.
+      guard let config = self.config else {
+        return
+      }
+      let triggers = config.triggers.filter { placementNames.contains($0.placementName) }
+      let paywallIds = ConfigLogic.getAssignedPaywallIds(
+        fromTriggers: triggers,
+        assignments: self.storage.getAssignments()
+      )
+      await self.paywallManager.unloadViewControllers(forPaywallIds: paywallIds)
     }
-    await preloadPaywalls(withIdentifiers: paywallIds)
+    #endif
+  }
+
+  /// Unloads every paywall, apart from any that's on screen.
+  ///
+  /// watchOS and tvOS load no paywalls, so there's nothing to unload.
+  func unloadAllPaywalls() {
+    #if canImport(WebKit)
+    preloadingCoordinator.enqueue { [weak self] in
+      await self?.paywallManager.unloadViewControllers(forPaywallIds: nil)
+    }
     #endif
   }
 
@@ -892,7 +958,7 @@ class ConfigManager {
   private func fetchTestModeProducts(testModeManager: TestModeManager) async {
     do {
       let response = try await network.getSuperwallProducts()
-      testModeManager.setProducts(response.data)
+      testModeManager.dispatch(.productsLoaded(response.data))
 
       // Also populate storeKitManager.productsById with test products
       for superwallProduct in response.data {
@@ -921,17 +987,8 @@ class ConfigManager {
   /// starts inactive so paywalls present, and purchases flip them for real.
   @MainActor
   private func applyDefaultTestModeState(testModeManager: TestModeManager) async {
-    testModeManager.setEntitlements([])
-    let testModeCustomerInfo = CustomerInfo(
-      subscriptions: [],
-      nonSubscriptions: [],
-      entitlements: []
-    )
-    testModeManager.overriddenCustomerInfo = testModeCustomerInfo
-    Superwall.shared.customerInfo = testModeCustomerInfo
-    testModeManager.overriddenSubscriptionStatus = .inactive
-    Superwall.shared.setSubscriptionStatus(assigned: .inactive)
-    storage.save(false, forType: IsTestModeActiveSubscription.self)
+    testModeManager.dispatch(.defaultsApplied)
+    await testModeManager.finishPublishing()
   }
 
   /// Test mode never turns on where the SDK has no screens to show, so this
@@ -939,23 +996,31 @@ class ConfigManager {
   @MainActor
   private func presentTestModeModal(reason: TestModeReason, config: Config) async {
     #if canImport(WebKit)
+    let testModeManager = factory.makeTestModeManager()
+    let allEntitlementIds = config.products.flatMap { $0.entitlements.map { $0.id } }
+    let availableEntitlements = Array(Set(allEntitlementIds)).sorted()
     #if os(macOS)
     // Without a window to attach to, as in a menu bar app, the modal opens a window of its own.
     let rootVC = PlatformApplication.sharedApplication?.activeWindow?.rootViewController
     #else
     guard let rootVC = PlatformApplication.sharedApplication?.activeWindow?.rootViewController else {
+      Logger.debug(
+        logLevel: .warn,
+        scope: .superwallCore,
+        message: "There's no window to show the test mode sheet on, so using the saved test mode settings."
+      )
+      await applySavedTestModeSettings(
+        testModeManager: testModeManager,
+        availableEntitlements: availableEntitlements
+      )
       return
     }
     #endif
 
-    let testModeManager = factory.makeTestModeManager()
     let identityManager = testModeManager.identityManager
     let userId = identityManager.userId
     let isIdentified = identityManager.isLoggedIn
     let hasPurchaseController = factory.makeHasExternalPurchaseController()
-
-    let allEntitlementIds = config.products.flatMap { $0.entitlements.map { $0.id } }
-    let availableEntitlements = Array(Set(allEntitlementIds)).sorted()
 
     await Superwall.shared.track(InternalSuperwallEvent.TestModeModalOpen())
 
@@ -968,6 +1033,7 @@ class ConfigManager {
       initialFreeTrialOverride: testModeManager.freeTrialOverride,
       apiKey: storage.apiKey,
       networkEnvironment: options.networkEnvironment,
+      defaults: testModeManager.defaults,
       from: rootVC
     )
 
@@ -976,35 +1042,34 @@ class ConfigManager {
       freeTrialOverride: result.freeTrialOverride.rawValue
     ))
 
-    // Set the selected entitlements on the test mode manager
-    let entitlementIds = Set(result.entitlements.map { $0.id })
-    testModeManager.setEntitlements(entitlementIds)
-
-    // Apply the free trial override
-    testModeManager.freeTrialOverride = result.freeTrialOverride
-
-    // Create test mode CustomerInfo with selected entitlements
-    // This is separate from real device purchases
-    let testModeCustomerInfo = CustomerInfo(
-      subscriptions: [],
-      nonSubscriptions: [],
-      entitlements: Array(result.entitlements)
-    )
-    testModeManager.overriddenCustomerInfo = testModeCustomerInfo
-    Superwall.shared.customerInfo = testModeCustomerInfo
-
-    // Update subscription status based on whether any entitlements are active
-    let hasActiveEntitlements = result.entitlements.contains { $0.isActive }
-    if hasActiveEntitlements {
-      let status = SubscriptionStatus.active(result.entitlements)
-      testModeManager.overriddenSubscriptionStatus = status
-      Superwall.shared.setSubscriptionStatus(assigned: status)
-      storage.save(true, forType: IsTestModeActiveSubscription.self)
-    } else {
-      testModeManager.overriddenSubscriptionStatus = .inactive
-      Superwall.shared.setSubscriptionStatus(assigned: .inactive)
-      storage.save(false, forType: IsTestModeActiveSubscription.self)
-    }
+    testModeManager.dispatch(.modalClosed(
+      entitlements: result.entitlements,
+      freeTrialOverride: result.freeTrialOverride
+    ))
+    await testModeManager.finishPublishing()
     #endif
   }
+
+  #if canImport(WebKit) && !os(macOS)
+  /// Applies what the tester chose the last time the test mode modal closed,
+  /// for a launch with no window to show it on, such as one in the
+  /// background. Test mode loads no real purchases, so without this nothing
+  /// would set the subscription status and paywalls would wait on it.
+  @MainActor
+  func applySavedTestModeSettings(
+    testModeManager: TestModeManager,
+    availableEntitlements: [String]
+  ) async {
+    let saved = TestModeModalResult.saved(
+      in: testModeManager.defaults,
+      availableEntitlements: availableEntitlements,
+      initialFreeTrialOverride: testModeManager.freeTrialOverride
+    )
+    testModeManager.dispatch(.modalClosed(
+      entitlements: saved.entitlements,
+      freeTrialOverride: saved.freeTrialOverride
+    ))
+    await testModeManager.finishPublishing()
+  }
+  #endif
 }

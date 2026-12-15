@@ -8,9 +8,13 @@
 import Foundation
 
 extension PaywallRequestManager {
+  /// - Parameter isReload: Whether the paywall's products failed to load
+  ///   before. They're then asked for once, without the retries a first load
+  ///   makes, so a store that keeps failing doesn't hold up every request.
   func addProducts(
     to paywall: Paywall,
-    request: PaywallRequest
+    request: PaywallRequest,
+    isReload: Bool
   ) async throws -> Paywall {
     var paywall = paywall
 
@@ -20,7 +24,8 @@ extension PaywallRequestManager {
     )
     paywall = try await getProducts(
       for: paywall,
-      request: request
+      request: request,
+      retriesOnError: !isReload
     )
     paywall = await trackProductsLoadFinish(
       paywall: paywall,
@@ -30,7 +35,11 @@ extension PaywallRequestManager {
     return paywall
   }
 
-  private func getProducts(for paywall: Paywall, request: PaywallRequest) async throws -> Paywall {
+  private func getProducts(
+    for paywall: Paywall,
+    request: PaywallRequest,
+    retriesOnError: Bool
+  ) async throws -> Paywall {
     var paywall = paywall
 
     // Pre-populate custom products from the Superwall API before fetching
@@ -45,7 +54,8 @@ extension PaywallRequestManager {
         forPaywall: paywall,
         placement: request.placementData,
         substituting: request.overrides.products,
-        isTestMode: factory.isTestMode
+        isTestMode: factory.isTestMode,
+        retriesOnError: retriesOnError
       )
 
       paywall.products = result.productItems

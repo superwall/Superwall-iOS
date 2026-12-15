@@ -262,7 +262,7 @@ enum NotificationTokenLogic {
   static func notificationOpen(
     fromUserInfo userInfo: [AnyHashable: Any],
     openedAt: Date
-  ) -> PrivateSuperwallEvents.NotificationOpen? {
+  ) -> PrivateSuperwallEvent.NotificationOpen? {
     guard
       let superwall = userInfo["sw"] as? [String: Any],
       let sendId = superwall["sendId"] as? String,
@@ -270,7 +270,7 @@ enum NotificationTokenLogic {
     else {
       return nil
     }
-    return PrivateSuperwallEvents.NotificationOpen(
+    return PrivateSuperwallEvent.NotificationOpen(
       sendId: sendId,
       contactPointId: superwall["cpId"] as? String,
       openedAt: openedAt

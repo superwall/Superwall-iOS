@@ -265,103 +265,22 @@ struct SK2StoreProduct: StoreProductType {
     )
   }
 
+  // The template values describe the normalized period, as the computed prices do, so a
+  // 12-month product reads as "year" with 365 days rather than "month" with 360.
   var localizedSubscriptionPeriod: String {
-    guard let subscriptionPeriod = selectedSubscriptionPeriod else {
-      return ""
-    }
-
-    let dateComponents: DateComponents
-
-    switch subscriptionPeriod.unit {
-    case .day: dateComponents = DateComponents(day: subscriptionPeriod.value)
-    case .week: dateComponents = DateComponents(weekOfMonth: subscriptionPeriod.value)
-    case .month: dateComponents = DateComponents(month: subscriptionPeriod.value)
-    case .year: dateComponents = DateComponents(year: subscriptionPeriod.value)
-    @unknown default:
-      dateComponents = DateComponents(month: subscriptionPeriod.value)
-    }
-
-    return DateComponentsFormatter.localizedString(from: dateComponents, unitsStyle: .short) ?? ""
+    subscriptionPeriod?.localizedDescription ?? ""
   }
 
   var period: String {
-    guard let subscriptionPeriod = selectedSubscriptionPeriod else {
-      return ""
-    }
-
-    if subscriptionPeriod.unit == .day {
-      if subscriptionPeriod.value == 7 {
-        return "week"
-      } else {
-        return "day"
-      }
-    }
-
-    if subscriptionPeriod.unit == .month {
-      switch subscriptionPeriod.value {
-      case 2:
-        return "2 months"
-      case 3:
-        return "quarter"
-      case 6:
-        return "6 months"
-      default:
-        return "month"
-      }
-    }
-
-    if subscriptionPeriod.unit == .week {
-      return "week"
-    }
-
-    if subscriptionPeriod.unit == .year {
-      return "year"
-    }
-
-    return ""
+    subscriptionPeriod?.periodName ?? ""
   }
 
   var periodly: String {
-    guard let subscriptionPeriod = selectedSubscriptionPeriod else {
-      return ""
-    }
-
-    if subscriptionPeriod.unit == .month {
-      switch subscriptionPeriod.value {
-      case 2, 6:
-        return "every \(period)"
-      default:
-        break
-      }
-    }
-
-    return "\(period)ly"
+    subscriptionPeriod?.periodlyName ?? ""
   }
 
   var periodWeeks: Int {
-    guard let subscriptionPeriod = selectedSubscriptionPeriod else {
-      return 0
-    }
-
-    let numberOfUnits = subscriptionPeriod.value
-
-    if subscriptionPeriod.unit == .day {
-      return (1 * numberOfUnits) / 7
-    }
-
-    if subscriptionPeriod.unit == .week {
-      return numberOfUnits
-    }
-
-    if subscriptionPeriod.unit == .month {
-      return 4 * numberOfUnits
-    }
-
-    if subscriptionPeriod.unit == .year {
-      return 52 * numberOfUnits
-    }
-
-    return 0
+    subscriptionPeriod?.periodWeeks ?? 0
   }
 
   var periodWeeksString: String {
@@ -369,28 +288,7 @@ struct SK2StoreProduct: StoreProductType {
   }
 
   var periodMonths: Int {
-    guard let subscriptionPeriod = selectedSubscriptionPeriod else {
-      return 0
-    }
-    let numberOfUnits = subscriptionPeriod.value
-
-    if subscriptionPeriod.unit == .day {
-      return (1 * numberOfUnits) / 30
-    }
-
-    if subscriptionPeriod.unit == .week {
-      return numberOfUnits / 4
-    }
-
-    if subscriptionPeriod.unit == .month {
-      return numberOfUnits
-    }
-
-    if subscriptionPeriod.unit == .year {
-      return 12 * numberOfUnits
-    }
-
-    return 0
+    subscriptionPeriod?.periodMonths ?? 0
   }
 
   var periodMonthsString: String {
@@ -398,28 +296,7 @@ struct SK2StoreProduct: StoreProductType {
   }
 
   var periodYears: Int {
-    guard let subscriptionPeriod = selectedSubscriptionPeriod else {
-      return 0
-    }
-    let numberOfUnits = subscriptionPeriod.value
-
-    if subscriptionPeriod.unit == .day {
-      return numberOfUnits / 365
-    }
-
-    if subscriptionPeriod.unit == .week {
-      return numberOfUnits / 52
-    }
-
-    if subscriptionPeriod.unit == .month {
-      return numberOfUnits / 12
-    }
-
-    if subscriptionPeriod.unit == .year {
-      return numberOfUnits
-    }
-
-    return 0
+    subscriptionPeriod?.periodYears ?? 0
   }
 
   var periodYearsString: String {
@@ -427,28 +304,7 @@ struct SK2StoreProduct: StoreProductType {
   }
 
   var periodDays: Int {
-    guard let subscriptionPeriod = selectedSubscriptionPeriod else {
-      return 0
-    }
-    let numberOfUnits = subscriptionPeriod.value
-
-    if subscriptionPeriod.unit == .day {
-      return numberOfUnits
-    }
-
-    if subscriptionPeriod.unit == .week {
-      return 7 * numberOfUnits
-    }
-
-    if subscriptionPeriod.unit == .month {
-      return 30 * numberOfUnits
-    }
-
-    if subscriptionPeriod.unit == .year {
-      return 365 * numberOfUnits
-    }
-
-    return 0
+    subscriptionPeriod?.periodDays ?? 0
   }
 
   var periodDaysString: String {

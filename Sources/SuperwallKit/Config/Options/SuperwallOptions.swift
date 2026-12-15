@@ -256,7 +256,8 @@ public final class SuperwallOptions: NSObject, Encodable {
       case .local:
         return "localhost:3000"
       case .custom:
-        return "collector.superwall.dev"
+        // Its scheme and port apply to every host, so events go to the custom domain too.
+        return hostDomain
       default:
         return "collector.\(hostDomain)"
       }
@@ -268,6 +269,8 @@ public final class SuperwallOptions: NSObject, Encodable {
         return "enrichment-api.superwall.dev"
       case .local:
         return "localhost:5999"
+      case .custom:
+        return hostDomain
       default:
         return "enrichment-api.superwall.com"
       }
@@ -428,6 +431,16 @@ public final class SuperwallOptions: NSObject, Encodable {
   /// Enables experimental device variables. These are subject to change. Defaults to `false`.
   public var enableExperimentalDeviceVariables = false
 
+  /// Derives `user.seed` from the ID passed to `identify(userId:)`. Defaults to `false`.
+  ///
+  /// When `false`, the seed is only derived from the user ID if Superwall has turned this on
+  /// for your app. Set this before configuring the SDK.
+  ///
+  /// ID-derived seeds are numbers from 0 to 99, and the same ID always gets the same seed.
+  /// Anonymous users keep their random seed until identified. Identifying the user who is
+  /// already identified doesn't change their seed.
+  public var enableUserIdSeed = false
+
   /// Disables the app transaction check on SDK launch. Defaults to `false`.
   public var shouldBypassAppTransactionCheck = false
 
@@ -533,7 +546,7 @@ public final class SuperwallOptions: NSObject, Encodable {
   @objcMembers
   public final class Logging: NSObject, Encodable {
     /// Defines the minimum log level to print to the console. Defaults to `warn`.
-    public var level: LogLevel = .info
+    public var level: LogLevel = .warn
 
     /// Defines the scope of logs to print to the console. Defaults to .all.
     public var scopes: Set<LogScope> = [.all]
@@ -561,6 +574,7 @@ public final class SuperwallOptions: NSObject, Encodable {
     case maxConfigRetryCount
     case shouldObservePurchases
     case enableExperimentalDeviceVariables
+    case enableUserIdSeed
     case testModeBehavior
     case adUserDataConsent
     case adPersonalizationConsent
@@ -599,6 +613,7 @@ public final class SuperwallOptions: NSObject, Encodable {
     try container.encode(maxConfigRetryCount, forKey: .maxConfigRetryCount)
     try container.encode(shouldObservePurchases, forKey: .shouldObservePurchases)
     try container.encode(enableExperimentalDeviceVariables, forKey: .enableExperimentalDeviceVariables)
+    try container.encode(enableUserIdSeed, forKey: .enableUserIdSeed)
     try container.encode(testModeBehavior.description, forKey: .testModeBehavior)
     try container.encode(adConsent.adUserData.description, forKey: .adUserDataConsent)
     try container.encode(adConsent.adPersonalization.description, forKey: .adPersonalizationConsent)

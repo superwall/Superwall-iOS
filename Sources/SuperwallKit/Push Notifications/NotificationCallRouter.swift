@@ -20,7 +20,7 @@ final class NotificationCallRouter: @unchecked Sendable {
   private weak var manager: NotificationTokenManager?
   private var heldToken: Data?
   private var heldIsEnabled: Bool?
-  private var heldOpens: [PrivateSuperwallEvents.NotificationOpen] = []
+  private var heldOpens: [PrivateSuperwallEvent.NotificationOpen] = []
 
   func setPushToken(_ deviceToken: Data) {
     lock.withLock {
@@ -42,7 +42,7 @@ final class NotificationCallRouter: @unchecked Sendable {
     }
   }
 
-  func trackOpen(_ open: PrivateSuperwallEvents.NotificationOpen) {
+  func trackOpen(_ open: PrivateSuperwallEvent.NotificationOpen) {
     lock.withLock {
       guard let manager = manager else {
         // The newest are kept, as the manager does once it has them.

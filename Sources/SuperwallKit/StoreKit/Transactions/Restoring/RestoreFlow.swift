@@ -86,7 +86,7 @@ final class RestoreFlow {
     }
 
     #if canImport(WebKit)
-    typealias RestoringPaywall = PaywallViewController
+    typealias RestoringPaywall = PurchasingPaywall
     #else
     typealias RestoringPaywall = Never
     #endif
@@ -102,17 +102,22 @@ final class RestoreFlow {
       let activeEntitlementIds = context.activeEntitlementIds
 
       #if canImport(WebKit)
-      // If web products available, treat restore differently.
-      if let restoreUrl = context.restoreAccessURL,
-        paywallOptions.shouldShowWebRestorationAlert,
-        hasRestored,
-        let paywallViewController = paywallViewController {
-        // Get entitlement IDs of products from paywall.
-        var paywallEntitlementIds: Set<String> = []
+      // Entitlement IDs of the paywall's products, when there's a paywall.
+      var paywallEntitlementIds: Set<String> = []
+      if let paywallViewController = paywallViewController {
         for id in paywallViewController.info.productIds {
           paywallEntitlementIds.formUnion(context.entitlementIds(forProductId: id))
         }
+      }
 
+      // If web products available, treat restore differently. A paywall that offers no
+      // entitlements can't be covered by a restore, so it gets the plain check below:
+      // a restore that leaves nothing active fails.
+      if let restoreUrl = context.restoreAccessURL,
+        paywallOptions.shouldShowWebRestorationAlert,
+        hasRestored,
+        !paywallEntitlementIds.isEmpty,
+        let paywallViewController = paywallViewController {
         // If the restored entitlements cover the paywall entitlements,
         // track successful restore.
         if paywallEntitlementIds.subtracting(activeEntitlementIds).isEmpty {
@@ -150,8 +155,7 @@ final class RestoreFlow {
           )
 
           let context = context
-          context.presentAlert(
-            on: paywallViewController,
+          paywallViewController.showAlert(
             title: title,
             message: message,
             actionTitle: actionTitle,
@@ -194,7 +198,7 @@ final class RestoreFlow {
         )
         #if canImport(WebKit)
         if let paywallViewController = paywallViewController {
-          context.notify(paywallViewController, of: .restoreFail(message))
+          paywallViewController.notify(of: .restoreFail(message))
         }
         #endif
         return .failure
@@ -211,8 +215,7 @@ final class RestoreFlow {
         await didRestore(restoreSource: restoreSource)
       case .failed:
         if case .internal(let paywallViewController) = restoreSource {
-          context.presentAlert(
-            on: paywallViewController,
+          paywallViewController.showAlert(
             title: restoreFailed.title,
             message: restoreFailed.message,
             actionTitle: nil,
@@ -228,14 +231,14 @@ final class RestoreFlow {
     switch restoreSource {
     #if canImport(WebKit)
     case .internal(let paywallViewController):
-      context.showLoading(on: paywallViewController)
+      paywallViewController.updateLoading(.purchaseStarted)
 
       await logAndTrack(
         state: .start,
         message: "Attempting Restore",
         paywallInfo: paywallViewController.info
       )
-      context.notify(paywallViewController, of: .restoreStart)
+      paywallViewController.notify(of: .restoreStart)
 
       let restorationResult = await context.restoreWithPurchaseController()
 
@@ -247,10 +250,9 @@ final class RestoreFlow {
 
       switch outcome {
       case .success:
-        context.notify(paywallViewController, of: .restoreComplete)
+        paywallViewController.notify(of: .restoreComplete)
       case .failure:
-        context.presentAlert(
-          on: paywallViewController,
+        paywallViewController.showAlert(
           title: restoreFailed.title,
           message: restoreFailed.message,
           actionTitle: nil,
@@ -349,8 +351,10 @@ final class RestoreFlow {
         storeKitVersion: storeKitVersion
       )
       await context.track(transactionRestore)
-      await context.notify(paywallViewController, of: .transactionRestore)
+      await paywallViewController.notify(of: .transactionRestore)
 
+      // A paywall the options keep open stays on its spinner until the app
+      // dismisses it or hides the spinner itself.
       if context.paywallOptions.automaticallyDismiss {
         await context.dismiss(paywallViewController, result: .restored)
       }

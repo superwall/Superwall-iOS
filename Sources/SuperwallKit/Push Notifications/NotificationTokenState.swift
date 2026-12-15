@@ -81,7 +81,7 @@ struct NotificationReportingState: Equatable {
   private(set) var lastUploadedOptInNumber = 0
   /// Opens waiting for config to say whether notifications are on, oldest
   /// first. Saved to storage.
-  private(set) var heldOpens: [PrivateSuperwallEvents.NotificationOpen] = []
+  private(set) var heldOpens: [PrivateSuperwallEvent.NotificationOpen] = []
 }
 
 /// The ways ``NotificationReportingState`` can change.
@@ -92,7 +92,7 @@ enum NotificationReportingUpdate: Reducer {
   case loaded(
     registration: NotificationTokenState?,
     lastSent: NotificationTokenLastSent?,
-    heldOpens: [PrivateSuperwallEvents.NotificationOpen],
+    heldOpens: [PrivateSuperwallEvent.NotificationOpen],
     deviceId: String?
   )
   /// The app passed in the device's token. `deviceId` is the device's vendor
@@ -121,7 +121,7 @@ enum NotificationReportingUpdate: Reducer {
     date: Date
   )
   /// A notification was opened before config arrived.
-  case openHeld(PrivateSuperwallEvents.NotificationOpen)
+  case openHeld(PrivateSuperwallEvent.NotificationOpen)
   /// The held opens were taken, to be sent or dropped.
   case heldOpensTaken
 

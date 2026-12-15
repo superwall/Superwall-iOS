@@ -110,6 +110,12 @@ final class TeleportReturnCover: NSObject {
     var backgroundTimeRemaining: @MainActor () -> TimeInterval = {
       UIApplication.sharedApplication?.backgroundTimeRemaining ?? 0
     }
+    var scheduleStillTimeout: @MainActor (UInt64, @escaping @MainActor () -> Void) -> Void = { delay, fire in
+      Task { @MainActor in
+        try? await Task.sleep(nanoseconds: delay)
+        fire()
+      }
+    }
     /// Where the app lifecycle and return link notifications arrive.
     var notificationCenter: NotificationCenter = .default
   }
@@ -244,8 +250,7 @@ final class TeleportReturnCover: NSObject {
     pendingOpen = nil
     pending.open()
     let still = leavingStill
-    Task { @MainActor [weak self, timing] in
-      try? await Task.sleep(nanoseconds: timing.stillTimeout)
+    environment.scheduleStillTimeout(timing.stillTimeout) { [weak self] in
       // A later leave put up its own still, which its own timeout takes down.
       guard
         let self,
