@@ -2,14 +2,13 @@
 
 The changelog for `SuperwallKit`. Also see the [releases](https://github.com/superwall/Superwall-iOS/releases) on GitHub.
 
-## Unreleased
+## 4.20.1
 
 ### Enhancements
 
-- Paywalls now fade in over 100 ms without a vertical slide or the previous 250 ms pause. Paywalls that request early prices can read localized display strings when loaded directly from a configured HTTPS URL. Local archives and unlisted redirects keep the usual price delivery.
-- Compatible CLI paywalls can reserve space for the iPhone cutout before their first frame.
-
-## 4.20.1
+- Fades paywalls in over 100 ms once they've loaded, without the slide or the pause before it.
+- Lets paywalls that ask for them show localized prices sooner, when loaded from their configured URL.
+- Lets CLI paywalls leave room for the iPhone cutout from their first frame.
 
 ### Fixes
 
