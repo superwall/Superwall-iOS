@@ -1543,6 +1543,7 @@ struct PaywallViewControllerStoreTests {
       contentWorld: .defaultClient
     )
     #expect(controller.webView.alpha == 0)
+    controller.scheduleRevealFallback = { _ in }
     controller.webContentDidLoad()
     #expect(controller.webView.alpha == 0)
     #expect(controller.shimmerView != nil)
@@ -1554,7 +1555,7 @@ struct PaywallViewControllerStoreTests {
     #expect(pending as? Int == 1)
     #expect(web.alpha == 0)
     _ = try await web.callAsyncJavaScript("testFrames.shift()()", contentWorld: .defaultClient)
-    for _ in 0..<50 {
+    for _ in 0..<500 {
       if controller.shimmerView == nil { break }
       #expect(web.transform.isIdentity)
       try await Task.sleep(nanoseconds: 10_000_000)
@@ -1578,10 +1579,19 @@ struct PaywallViewControllerStoreTests {
       "window.requestAnimationFrame = callback => { window.suspended = callback }",
       contentWorld: .defaultClient
     )
+    var fallback: (@MainActor () -> Void)?
+    controller.scheduleRevealFallback = { fallback = $0 }
     controller.webContentDidLoad()
     if restart { controller.webViewPageDidRestart() }
 
-    try await Task.sleep(nanoseconds: 500_000_000)
+    let fire = try #require(fallback)
+    fire()
+    if !restart {
+      for _ in 0..<500 {
+        if controller.shimmerView == nil { break }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+    }
     #expect(controller.loadingState == (restart ? .loadingURL : .ready))
     #expect(controller.webView.alpha == (restart ? 0 : 1))
     #expect((controller.shimmerView != nil) == restart)

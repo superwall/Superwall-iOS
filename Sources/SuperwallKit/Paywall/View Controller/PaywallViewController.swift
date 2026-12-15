@@ -842,6 +842,12 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
 
   private var pendingReveal: UUID?
 
+  // Only for stalled WebKit frames. A busy visible page needs time to paint,
+  // but a suspended page must not leave the shimmer up indefinitely.
+  var scheduleRevealFallback: (@escaping @MainActor () -> Void) -> Void = { fire in
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { fire() }
+  }
+
   func webContentDidLoad() {
     // Offscreen preloads have no visible frame to protect and WebKit may
     // suspend animation callbacks until the web view enters a window.
@@ -864,11 +870,11 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
       """,
       in: nil,
       in: .defaultClient
-    ) { [weak self] _ in
+    ) { [weak self] result in
+      guard case .success = result else { return }
       self?.finishPendingReveal(id)
     }
-    // A view moved offscreen while waiting may stop receiving frames.
-    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
+    scheduleRevealFallback { [weak self] in
       self?.finishPendingReveal(id)
     }
   }
