@@ -35,6 +35,30 @@ struct SuperwallRequestData {
   let factory: ApiFactory
   var requestId = UUID().uuidString
   var isForDebugging = false
+  /// The user the request's events were tracked for, when they wait in a queue
+  /// before they're sent.
+  var eventIdentity: EventIdentity?
+}
+
+/// The user an event was tracked for.
+struct EventIdentity: Equatable {
+  let appUserId: String?
+  let aliasId: String
+
+  /// Makes `headers` name this user, if they name a different one.
+  ///
+  /// An alias stays with its user until they're replaced, so headers with the
+  /// same alias are left alone: they have the user's latest app user ID, which
+  /// may have been set after the event was tracked.
+  func applied(to headers: [String: String]) -> [String: String] {
+    if headers["X-Alias-ID"] == aliasId {
+      return headers
+    }
+    var headers = headers
+    headers["X-App-User-ID"] = appUserId ?? ""
+    headers["X-Alias-ID"] = aliasId
+    return headers
+  }
 }
 
 enum EndpointKinds {
@@ -46,11 +70,14 @@ enum EndpointKinds {
       _ request: inout URLRequest,
       with data: SuperwallRequestData
     ) async {
-      let headers = await data.factory.makeHeaders(
+      var headers = await data.factory.makeHeaders(
         fromRequest: request,
         isForDebugging: data.isForDebugging,
         requestId: data.requestId
       )
+      if let eventIdentity = data.eventIdentity {
+        headers = eventIdentity.applied(to: headers)
+      }
 
       for header in headers {
         request.setValue(

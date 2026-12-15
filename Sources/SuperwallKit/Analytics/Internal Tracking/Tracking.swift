@@ -31,6 +31,8 @@ extension Superwall {
   ) async -> TrackingResult {
     // Get parameters to be sent to the delegate and stored in an event.
     let eventCreatedAt = (event as? TrackablePrivateEvent)?.occurredAt ?? Date()
+    // Read before anything waits, so it's the user the event happened for.
+    let eventIdentity = dependencyContainer.identityManager.eventIdentity
     let parameters = await TrackingLogic.processParameters(
       fromTrackableEvent: event,
       appSessionId: dependencyContainer.appSessionManager.appSession.id
@@ -75,6 +77,7 @@ extension Superwall {
       isQueuedForSending = await dependencyContainer.placementsQueue.enqueue(
         data: eventData.jsonData,
         from: event,
+        identity: eventIdentity,
         onDelivery: onDelivery
       )
     }
@@ -104,8 +107,7 @@ extension Superwall {
       }
 		}
 
-    let result = TrackingResult(data: eventData, parameters: parameters, isQueuedForSending: isQueuedForSending)
-		return result
+    return TrackingResult(data: eventData, parameters: parameters, isQueuedForSending: isQueuedForSending)
   }
 
   /// Attemps to implicitly trigger a paywall for a given analytical placement.

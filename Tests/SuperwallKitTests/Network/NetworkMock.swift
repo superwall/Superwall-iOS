@@ -74,8 +74,18 @@ final class NetworkMock: Network {
 
   var sendEventsResult: EventsDelivery = .delivered(rejectedIndexes: [])
 
-  override func sendEvents(events: EventsRequest) async -> EventsDelivery {
-    sentEvents.append(events)
+  var sentEventIdentities: [EventIdentity?] = []
+  /// Requests for different users are sent at the same time.
+  private let sentEventsLock = NSLock()
+
+  override func sendEvents(
+    events: EventsRequest,
+    identity: EventIdentity? = nil
+  ) async -> EventsDelivery {
+    sentEventsLock.withLock {
+      sentEvents.append(events)
+      sentEventIdentities.append(identity)
+    }
     return sendEventsResult
   }
 

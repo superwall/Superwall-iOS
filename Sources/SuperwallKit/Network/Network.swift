@@ -78,14 +78,21 @@ class Network {
 
   /// Returns which of the events reached Superwall.
   @discardableResult
-  func sendEvents(events: EventsRequest) async -> EventsDelivery {
+  /// Sends `events` to the collector.
+  ///
+  /// - Parameter identity: The user the events were tracked for. When that
+  ///   user has since been replaced, the events are still sent as theirs.
+  func sendEvents(
+    events: EventsRequest,
+    identity: EventIdentity? = nil
+  ) async -> EventsDelivery {
     guard let endpoint = Endpoint<EndpointKinds.Superwall, EventsResponse>.events(eventsRequest: events) else {
       return .failed
     }
     do {
       let result = try await urlSession.request(
         endpoint,
-        data: SuperwallRequestData(factory: factory)
+        data: SuperwallRequestData(factory: factory, eventIdentity: identity)
       )
       switch result.status {
       case .ok:

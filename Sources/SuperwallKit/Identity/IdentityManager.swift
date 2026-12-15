@@ -76,6 +76,12 @@ class IdentityManager: IdentityContext {
     store.state.aliasId
   }
 
+  /// The user that events tracked now belong to.
+  var eventIdentity: EventIdentity {
+    let state = store.state
+    return EventIdentity(appUserId: state.appUserId, aliasId: state.aliasId)
+  }
+
   /// The randomly generated seed used to put users into cohorts.
   var seed: Int {
     store.state.seed

@@ -19,6 +19,8 @@ actor PlacementsQueue {
 
   private struct QueuedEvent {
     let data: JSON
+    /// The user it was tracked for.
+    let identity: EventIdentity?
     let onDelivery: DeliveryHandler?
     /// Whether it's still sent while the tracking behavior is `.none`.
     let isSentWhenTrackingIsOff: Bool
@@ -88,10 +90,14 @@ actor PlacementsQueue {
   /// Queues `data` for sending, or sends it now if the placement goes in a request
   /// of its own. Returns whether the tracking behavior allowed it.
   /// `onDelivery` is only called for events it allowed.
+  ///
+  /// - Parameter identity: The user the event was tracked for. It's sent as
+  ///   theirs even if another user has replaced them by the time it's sent.
   @discardableResult
   func enqueue(
     data: JSON,
     from placement: Trackable,
+    identity: EventIdentity? = nil,
     onDelivery: DeliveryHandler? = nil
   ) -> Bool {
     let isSentWhenTrackingIsOff = (placement as? TrackablePrivateEvent)?.isSentWhenTrackingIsOff == true
@@ -105,7 +111,7 @@ actor PlacementsQueue {
       // Holds the network until the request is done: nothing is left in the queue
       // to say there's still something to send.
       Task { [network] in
-        let delivery = await network.sendEvents(events: events)
+        let delivery = await network.sendEvents(events: events, identity: identity)
         onDelivery?(.finished(delivery.result(at: 0)))
       }
       return true
@@ -113,6 +119,7 @@ actor PlacementsQueue {
     elements.append(
       QueuedEvent(
         data: data,
+        identity: identity,
         onDelivery: onDelivery,
         isSentWhenTrackingIsOff: isSentWhenTrackingIsOff
       )
@@ -165,21 +172,26 @@ actor PlacementsQueue {
 
     var eventsToSend: [QueuedEvent] = []
 
-    var i = 0
-    while i < maxEventCount && !elements.isEmpty {
+    // A request names one user, so it stops at the first event that was
+    // tracked for a different one. The rest go in the next request.
+    let aliasId = elements.first?.identity?.aliasId
+    while eventsToSend.count < maxEventCount,
+      let next = elements.first,
+      next.identity?.aliasId == aliasId {
       eventsToSend.append(elements.removeFirst())
-      i += 1
     }
 
     if !eventsToSend.isEmpty {
       // Send to network
       let events = EventsRequest(events: eventsToSend.map { $0.data })
       let handlers = eventsToSend.map { $0.onDelivery }
+      // The last event has the user's latest app user ID.
+      let identity = eventsToSend.last?.identity
       for handler in handlers {
         handler?(.started)
       }
       Task { [network] in
-        let delivery = await network.sendEvents(events: events)
+        let delivery = await network.sendEvents(events: events, identity: identity)
         for (index, handler) in handlers.enumerated() {
           handler?(.finished(delivery.result(at: index)))
         }
