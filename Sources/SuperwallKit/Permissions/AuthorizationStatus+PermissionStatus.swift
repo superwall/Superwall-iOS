@@ -5,6 +5,7 @@
 //  Created by Superwall on 2024.
 //
 
+#if canImport(WebKit)
 import AVFoundation
 import Photos
 import UserNotifications
@@ -39,7 +40,6 @@ extension PHAuthorizationStatus {
   }
 }
 
-@available(macCatalyst 14.0, *)
 extension AVAuthorizationStatus {
   var toPermissionStatus: PermissionStatus {
     switch self {
@@ -139,3 +139,4 @@ extension Int {
     }
   }
 }
+#endif

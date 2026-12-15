@@ -1,25 +1,24 @@
 {
-  "object": {
-    "pins": [
-      {
-        "package": "RevenueCat",
-        "repositoryURL": "https://github.com/RevenueCat/purchases-ios.git",
-        "state": {
-          "branch": null,
-          "revision": "4faa17c4a290954fbdbf8f8a6bf0f58e48a8256c",
-          "version": "5.90.2"
-        }
-      },
-      {
-        "package": "Superscript",
-        "repositoryURL": "https://github.com/superwall/superscript-ios-next",
-        "state": {
-          "branch": null,
-          "revision": "c3d1ee8d23ae6bf27e2d261c41a61001281166ec",
-          "version": "1.0.15"
-        }
+  "originHash" : "4dc29f578c4cde75eecfe6102d92f5786542041160f3994d78b5481fdff060cb",
+  "pins" : [
+    {
+      "identity" : "purchases-ios",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/RevenueCat/purchases-ios.git",
+      "state" : {
+        "revision" : "a835ead7b1b0439864e2450e17c08be193aec473",
+        "version" : "5.103.2"
       }
-    ]
-  },
-  "version": 1
+    },
+    {
+      "identity" : "superscript-ios-next",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/superwall/superscript-ios-next",
+      "state" : {
+        "revision" : "6388170521587bdad417485ba82bffe05d4d2a30",
+        "version" : "1.0.18"
+      }
+    }
+  ],
+  "version" : 3
 }

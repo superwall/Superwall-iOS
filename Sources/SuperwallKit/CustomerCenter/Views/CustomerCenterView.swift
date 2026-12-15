@@ -5,10 +5,10 @@
 //  Created by Jordan Morgan on 20/08/2026.
 //
 
+#if canImport(WebKit)
 import SwiftUI
 
 /// Navigation behaviour of ``CustomerCenterView``.
-@available(iOS 15.0, *)
 public struct CustomerCenterNavigationOptions {
   /// `.sheet` wraps the view in its own navigation; `.embedded` uses the navigation you place it in.
   public var style: CustomerCenterPresentationStyle
@@ -40,7 +40,6 @@ public struct CustomerCenterNavigationOptions {
 }
 
 /// A self-service screen where users can view and manage their subscriptions and purchases.
-@available(iOS 15.0, *)
 public struct CustomerCenterView: View {
   @StateObject private var viewModel: CustomerCenterViewModel
   private let navigationOptions: CustomerCenterNavigationOptions
@@ -97,7 +96,7 @@ public struct CustomerCenterView: View {
       if navigationOptions.usesExistingNavigation {
         content
       } else {
-        NavigationView { content }.navigationViewStyle(.stack)
+        CustomerCenterNavigationContainer { content }.customerCenterSheetFrame()
       }
     }
     .environment(\.customerCenterStrings, viewModel.strings)
@@ -209,7 +208,7 @@ public struct CustomerCenterView: View {
         // exposes one, and honouring it here alone would tint the cover and then fade to an
         // untinted list — a colour flip on exactly the screens that configured a background.
         // It belongs here when background theming is wired up across the screens, not before.
-        Color(uiColor: .systemGroupedBackground)
+        Color.customerCenterGroupedBackground
         ProgressView().accessibilityIdentifier("customer_center.loading")
       }
       // Edge to edge, because the `List` this becomes already runs under the navigation bar and
@@ -222,13 +221,13 @@ public struct CustomerCenterView: View {
   }
 
   private var closeButtonToolbarItem: some ToolbarContent {
-    ToolbarItem(placement: .navigationBarTrailing) {
+    ToolbarItem(placement: .customerCenterDismissal) {
       Button {
         if let onClose = navigationOptions.onClose { onClose() } else { dismiss() }
       } label: {
         Image(systemName: "xmark")
           .font(.subheadline.weight(.semibold))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(Color.customerCenterCloseIcon)
       }
       .accessibilityLabel(viewModel.strings.string("customer_center_close"))
       .accessibilityIdentifier("customer_center.close")
@@ -241,3 +240,4 @@ public struct CustomerCenterView: View {
 
   private var themeAccent: Color? { theme.accent }
 }
+#endif

@@ -5,9 +5,9 @@
 //  Created by Jordan Morgan on 20/08/2026.
 //
 
+#if canImport(WebKit)
 import SwiftUI
 
-@available(iOS 15.0, *)
 struct PathsListView: View {
   @ObservedObject var viewModel: CustomerCenterViewModel
   let purchase: PurchasePresentation?
@@ -70,3 +70,4 @@ struct PathsListView: View {
     }
   }
 }
+#endif

@@ -34,7 +34,6 @@ struct PurchaseSnapshot {
   let customerInfo: CustomerInfo
 }
 
-@available(iOS 15.0, *)
 actor SK2ReceiptManager: ReceiptManagerType {
   nonisolated let loadsSubscriptionGroupsFromProducts = false
   /// Resolves intro-offer eligibility live from StoreKit. Injectable so tests can
@@ -164,40 +163,29 @@ actor SK2ReceiptManager: ReceiptManagerType {
     var capturedWillRenew: Bool?
     var capturedOfferType: LatestSubscription.OfferType?
 
+    var lapsedProductIds: Set<String> = []
+
     entitlementsByProductId = await EntitlementProcessor.buildEntitlementsWithLiveSubscriptionData(
       from: txnsPerEntitlement,
       rawEntitlementsByProductId: entitlementsByProductId,
       productIdsByEntitlementId: productIdsByEntitlementId,
       subscriptions: &subscriptions,
       subscriptionStatusProvider: StoreKitSubscriptionStatusProvider(),
-      enableExperimentalDeviceVariables: enableExperimentalDeviceVariables
-    ) { state, willRenew, offerType in
-      capturedState = state
-      capturedWillRenew = willRenew
-      capturedOfferType = offerType
-    }
+      enableExperimentalDeviceVariables: enableExperimentalDeviceVariables,
+      onLatestSubscriptionUpdate: { state, willRenew, offerType in
+        capturedState = state
+        capturedWillRenew = willRenew
+        capturedOfferType = offerType
+      },
+      onLapsedProductIds: { lapsedProductIds = $0 }
+    )
 
-    // Correct purchase active status using subscription-level state.
-    // A refund may revoke the subscription but individual transactions in
-    // Transaction.all may still appear active (no revocationDate). The
-    // entitlement's state from subscriptionStatus is authoritative, so if
-    // all entitlements for a product are revoked/expired we mark the
-    // purchase as inactive.
-    var correctedPurchases: Set<Purchase> = []
-    for purchase in purchases {
-      let productEntitlements = entitlementsByProductId[purchase.id] ?? []
-      let allRevokedOrExpired = !productEntitlements.isEmpty && productEntitlements.allSatisfy {
-        !$0.isActive
-      }
-      if allRevokedOrExpired && purchase.isActive {
-        correctedPurchases.insert(
-          Purchase(id: purchase.id, isActive: false, purchaseDate: purchase.purchaseDate)
-        )
-      } else {
-        correctedPurchases.insert(purchase)
-      }
-    }
-    purchases = correctedPurchases
+    purchases = Self.correctPurchases(
+      purchases,
+      entitlementsByProductId: entitlementsByProductId,
+      subscriptions: subscriptions,
+      lapsedProductIds: lapsedProductIds
+    )
 
     // Update actor-isolated properties after the async call
     if enableExperimentalDeviceVariables {
@@ -224,6 +212,52 @@ actor SK2ReceiptManager: ReceiptManagerType {
     )
   }
 
+
+  /// Corrects purchase active status using subscription-level state.
+  ///
+  /// A refund may revoke the subscription but individual transactions in
+  /// Transaction.all may still appear active (no revocationDate). The
+  /// state from subscriptionStatus is authoritative for its subscription
+  /// group, so a purchase is marked inactive if its group grants nothing
+  /// (`lapsedProductIds`) or all entitlements for its product are
+  /// revoked/expired. Another group keeping the same entitlement active
+  /// doesn't make a refunded purchase active.
+  ///
+  /// The reverse holds in a billing grace period: the latest transaction
+  /// has expired, but Apple keeps the subscriber's access, so its purchase
+  /// is marked active. The subscription status is derived from purchases.
+  static func correctPurchases(
+    _ purchases: Set<Purchase>,
+    entitlementsByProductId: [String: Set<Entitlement>],
+    subscriptions: [SubscriptionTransaction],
+    lapsedProductIds: Set<String>
+  ) -> Set<Purchase> {
+    var correctedPurchases: Set<Purchase> = []
+    for purchase in purchases {
+      let productEntitlements = entitlementsByProductId[purchase.id] ?? []
+      let allRevokedOrExpired = !productEntitlements.isEmpty && productEntitlements.allSatisfy {
+        !$0.isActive
+      }
+      let isLapsed = allRevokedOrExpired || lapsedProductIds.contains(purchase.id)
+      let isInGracePeriod = subscriptions.contains {
+        $0.isInGracePeriod
+          && $0.productId == purchase.id
+          && $0.purchaseDate == purchase.purchaseDate
+      }
+      if isInGracePeriod && !purchase.isActive {
+        correctedPurchases.insert(
+          Purchase(id: purchase.id, isActive: true, purchaseDate: purchase.purchaseDate)
+        )
+      } else if isLapsed && purchase.isActive {
+        correctedPurchases.insert(
+          Purchase(id: purchase.id, isActive: false, purchaseDate: purchase.purchaseDate)
+        )
+      } else {
+        correctedPurchases.insert(purchase)
+      }
+    }
+    return correctedPurchases
+  }
 
   private func isAnyTransactionActive(_ transactions: [Transaction]) -> Bool {
     let now = Date()

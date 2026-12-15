@@ -41,6 +41,26 @@ public final class Product: NSObject, Codable, Sendable {
   /// The entitlement associated with the product.
   public let entitlements: Set<Entitlement>
 
+  /// The key the SDK caches this slot's `StoreProduct` under.
+  ///
+  /// Two slots can sell the same Apple product on different billing plans, and
+  /// both have the same `id`, so the plan has to be part of the key. This is
+  /// internal only: `id` stays the bare identifier on every public surface.
+  var cacheKey: String {
+    guard
+      case .appStore(let product) = type,
+      let plan = product.billingPlanType
+    else {
+      return id
+    }
+    switch plan {
+    case .upFront:
+      return "\(product.id):\(AppStoreProduct.BillingPlanType.StringValue.upFront.rawValue)"
+    case .monthly:
+      return "\(product.id):\(AppStoreProduct.BillingPlanType.StringValue.monthly.rawValue)"
+    }
+  }
+
   /// The objc-only type of product.
   @objc(adapter)
   public let objcAdapter: StoreProductAdapterObjc
@@ -119,7 +139,8 @@ public final class Product: NSObject, Codable, Sendable {
 
     // These will throw an error if the StoreProduct is not an AppStoreProduct/StripeProduct/PaddleProduct
     // or if the entitlement type is not `SERVICE_LEVEL`, which must be caught in a
-    // `Throwable` and ignored in the paywall object.
+    // `Throwable` and ignored in the paywall object. Missing entitlements also throw: kept with
+    // none, the product could be bought without unlocking anything.
     entitlements = try container.decode(Set<Entitlement>.self, forKey: .entitlements)
 
     do {

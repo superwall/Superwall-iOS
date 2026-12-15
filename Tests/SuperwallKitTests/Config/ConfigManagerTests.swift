@@ -6,6 +6,7 @@
 //
 // swiftlint:disable all
 
+import Foundation
 @testable import SuperwallKit
 import Testing
 
@@ -36,7 +37,7 @@ struct ConfigManagerTests {
 
     let oldConfig: Config = .stub()
       .setting(\.buildId, to: "abc")
-    configManager.configState.send(.retrieved(oldConfig))
+    configManager.store.update(ConfigUpdate.retrieved(oldConfig))
 
     await configManager.refreshConfiguration()
 
@@ -72,7 +73,6 @@ struct ConfigManagerTests {
   }
 
   @Test
-  @available(iOS 14.0, *)
   func configWithPrioritizedCampaignIdEncodedCorrectly() async {
     let dependencyContainer = DependencyContainer()
 
@@ -172,6 +172,92 @@ struct ConfigManagerTests {
     #expect(storage.getAssignments().first(where: { $0.experimentId == experimentId })?.variant == variant)
   }
 
+  /// A confirmation that answers after `reset()` concerns the previous user only.
+  @Test(arguments: [true, false])
+  func confirmAssignmentAnsweringAfterResetLeavesNewUsersAssignment(succeeds: Bool) async {
+    let experimentId = UUID().uuidString
+    let dependencyContainer = DependencyContainer()
+    let network = HeldConfirmationNetwork(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    let storage = Storage(factory: dependencyContainer)
+    let configManager = ConfigManager(
+      options: SuperwallOptions(),
+      storeKitManager: dependencyContainer.storeKitManager,
+      storage: storage,
+      network: network,
+      paywallManager: dependencyContainer.paywallManager,
+      deviceHelper: dependencyContainer.deviceHelper,
+      entitlementsInfo: dependencyContainer.entitlementsInfo,
+      webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
+      factory: dependencyContainer
+    )
+
+    let previousUsers = Assignment(
+      experimentId: experimentId,
+      variant: .init(id: "a", type: .treatment, paywallId: "pa"),
+      isSentToServer: false
+    )
+    storage.overwriteAssignments([previousUsers])
+    configManager.postbackAssignment(previousUsers)
+    await network.waitForConfirmation()
+
+    // The user changes while the confirmation is in flight. The new user's own
+    // assignment is confirmed when the previous user's answer arrives late, if it
+    // fails; when it succeeds, the new user's is still unsent.
+    storage.reset()
+    let newUsers = Assignment(
+      experimentId: experimentId,
+      variant: .init(id: "b", type: .treatment, paywallId: "pb"),
+      isSentToServer: !succeeds
+    )
+    storage.overwriteAssignments([newUsers])
+
+    await network.answer(succeeds: succeeds)
+
+    let stored = storage.getAssignments().first { $0.experimentId == experimentId }
+    #expect(stored === newUsers)
+    #expect(stored?.variant.id == "b")
+    #expect(stored?.isSentToServer == !succeeds)
+  }
+
+  @Test
+  func confirmAssignmentMarksTheUsersAssignmentAsSent() async {
+    let experimentId = UUID().uuidString
+    let dependencyContainer = DependencyContainer()
+    let network = HeldConfirmationNetwork(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    let storage = Storage(factory: dependencyContainer)
+    let configManager = ConfigManager(
+      options: SuperwallOptions(),
+      storeKitManager: dependencyContainer.storeKitManager,
+      storage: storage,
+      network: network,
+      paywallManager: dependencyContainer.paywallManager,
+      deviceHelper: dependencyContainer.deviceHelper,
+      entitlementsInfo: dependencyContainer.entitlementsInfo,
+      webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
+      factory: dependencyContainer
+    )
+    let assignment = Assignment(
+      experimentId: experimentId,
+      variant: .init(id: "a", type: .treatment, paywallId: "pa"),
+      isSentToServer: false
+    )
+    storage.overwriteAssignments([assignment])
+    configManager.postbackAssignment(assignment)
+    await network.waitForConfirmation()
+
+    await network.answer(succeeds: true)
+
+    let saved = storage.get(Assignments.self)?.first { $0.experimentId == experimentId }
+    #expect(saved?.variant.id == "a")
+    #expect(saved?.isSentToServer == true)
+  }
+
   // MARK: - Load Assignments
 
   @Test
@@ -225,7 +311,7 @@ struct ConfigManagerTests {
       webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
       factory: dependencyContainer
     )
-    configManager.configState.send(.retrieved(.stub()
+    configManager.store.update(ConfigUpdate.retrieved(.stub()
       .setting(\.triggers, to: [])))
 
     try? await configManager.getAssignments()
@@ -263,7 +349,7 @@ struct ConfigManagerTests {
 
     let variantOption: VariantOption = .stub()
       .setting(\.id, to: variantId)
-    configManager.configState.send(.retrieved(.stub()
+    configManager.store.update(ConfigUpdate.retrieved(.stub()
       .setting(\.triggers, to: [
         .stub()
         .setting(\.audiences, to: [
@@ -596,5 +682,184 @@ struct ConfigManagerTests {
 
     // Wait for background tasks to complete before test ends
     try? await Task.sleep(nanoseconds: UInt64(0.2 * 1_000_000_000))
+  }
+
+  // MARK: - Configs that turn test mode on
+
+  /// A config the dashboard would send while the app's bundle ID is set wrongly.
+  private func testModeConfig(buildId: String) -> Config {
+    return Config.stub()
+      .setting(\.buildId, to: buildId)
+      .setting(\.featureFlags, to: .stub())
+      .setting(\.testModeUserIds, to: [])
+      .setting(\.bundleIdConfig, to: "com.some.other.bundle")
+  }
+
+  private func makeConfigManager(
+    dependencyContainer: DependencyContainer,
+    storage: StorageMock,
+    network: NetworkMock
+  ) -> (ConfigManager, DeviceHelperMock) {
+    let deviceHelper = DeviceHelperMock(
+      api: dependencyContainer.api,
+      storage: storage,
+      network: network,
+      entitlementsInfo: dependencyContainer.entitlementsInfo,
+      receiptManager: dependencyContainer.receiptManager,
+      factory: dependencyContainer
+    )
+    let configManager = ConfigManager(
+      options: SuperwallOptions(),
+      storeKitManager: dependencyContainer.storeKitManager,
+      storage: storage,
+      network: network,
+      paywallManager: dependencyContainer.paywallManager,
+      deviceHelper: deviceHelper,
+      entitlementsInfo: dependencyContainer.entitlementsInfo,
+      webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
+      factory: dependencyContainer
+    )
+    return (configManager, deviceHelper)
+  }
+
+  @Test
+  func fetchConfiguration_subscriberDoesNotLaunchFromASavedConfigThatTurnsTestModeOn() async throws {
+    // Given: a subscriber whose previous launch saved a config that turns
+    // test mode on, and a dashboard that has since been corrected.
+    let storage = StorageMock()
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    storage.save(testModeConfig(buildId: "cached_123"), forType: LatestConfig.self)
+    storage.save(SubscriptionStatus.active([.stub()]), forType: SubscriptionStatusKey.self)
+
+    let newConfig: Config = .stub()
+      .setting(\.buildId, to: "fresh_456")
+    network.configReturnValue = .success(newConfig)
+
+    let (configManager, deviceHelper) = makeConfigManager(
+      dependencyContainer: dependencyContainer,
+      storage: storage,
+      network: network
+    )
+
+    // When
+    await configManager.fetchConfiguration()
+
+    // Then: the saved config is thrown away and the launch waits for a fresh one.
+    #expect(network.getConfigCalled, "Should fetch a fresh config instead of using the saved one")
+    #expect(configManager.config?.buildId == "fresh_456")
+    #expect(storage.get(LatestConfig.self)?.buildId == "fresh_456")
+    #expect(dependencyContainer.testModeManager.isTestMode == false)
+
+    _ = deviceHelper
+    try await Task.sleep(nanoseconds: UInt64(0.3 * 1_000_000_000))
+  }
+
+  @Test
+  func fetchConfiguration_doesNotSaveAConfigThatTurnsTestModeOn() async throws {
+    // Given: an ordinary saved config, and a dashboard that now sends one
+    // that turns test mode on.
+    let storage = StorageMock()
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    let cachedConfig: Config = .stub()
+      .setting(\.buildId, to: "cached_123")
+      .setting(\.featureFlags, to: .stub())
+    storage.save(cachedConfig, forType: LatestConfig.self)
+    storage.save(SubscriptionStatus.inactive, forType: SubscriptionStatusKey.self)
+    network.configReturnValue = .success(testModeConfig(buildId: "testmode_789"))
+
+    let (configManager, deviceHelper) = makeConfigManager(
+      dependencyContainer: dependencyContainer,
+      storage: storage,
+      network: network
+    )
+
+    // When
+    await configManager.fetchConfiguration()
+
+    // Then: test mode is on for this launch, and the next launch has no saved
+    // config to start from, so it fetches one.
+    #expect(dependencyContainer.testModeManager.isTestMode == true)
+    #expect(configManager.config?.buildId == "testmode_789")
+    #expect(storage.get(LatestConfig.self) == nil)
+
+    _ = deviceHelper
+    try await Task.sleep(nanoseconds: UInt64(0.3 * 1_000_000_000))
+  }
+
+  @Test
+  func fetchConfiguration_savesAnOrdinaryConfig() async throws {
+    let storage = StorageMock()
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(
+      options: SuperwallOptions(),
+      factory: dependencyContainer
+    )
+    storage.save(SubscriptionStatus.inactive, forType: SubscriptionStatusKey.self)
+    let newConfig: Config = .stub()
+      .setting(\.buildId, to: "fresh_456")
+    network.configReturnValue = .success(newConfig)
+
+    let (configManager, deviceHelper) = makeConfigManager(
+      dependencyContainer: dependencyContainer,
+      storage: storage,
+      network: network
+    )
+
+    await configManager.fetchConfiguration()
+
+    #expect(storage.get(LatestConfig.self)?.buildId == "fresh_456")
+
+    _ = deviceHelper
+    try await Task.sleep(nanoseconds: UInt64(0.3 * 1_000_000_000))
+  }
+}
+
+/// Holds each assignment confirmation until the test answers it.
+private final class HeldConfirmationNetwork: Network {
+  private let lock = NSLock()
+  private var pending: [CheckedContinuation<Bool, Never>] = []
+  private var finished = 0
+
+  override func confirmAssignment(_ assignment: Assignment) async -> Assignment {
+    let succeeds = await withCheckedContinuation { continuation in
+      lock.withLock { pending.append(continuation) }
+    }
+    if succeeds {
+      assignment.markAsSent()
+    }
+    // `postbackAssignment` saves the answer right after this returns.
+    defer { lock.withLock { finished += 1 } }
+    return assignment
+  }
+
+  func waitForConfirmation() async {
+    while lock.withLock({ pending.isEmpty }) {
+      await Task.yield()
+    }
+  }
+
+  /// Answers every confirmation waiting, then waits for their answers to be saved.
+  func answer(succeeds: Bool) async {
+    let (due, target) = lock.withLock {
+      let due = pending
+      pending = []
+      return (due, finished + due.count)
+    }
+    for continuation in due {
+      continuation.resume(returning: succeeds)
+    }
+    while lock.withLock({ finished < target }) {
+      await Task.yield()
+    }
+    // The save follows the return in the same task.
+    try? await Task.sleep(nanoseconds: 50_000_000)
   }
 }

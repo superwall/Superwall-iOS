@@ -7,14 +7,24 @@
 // swiftlint:disable type_body_length file_length
 
 import Foundation
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import Combine
 
 class Network {
   private let urlSession: CustomURLSession
   private let factory: ApiFactory
   private let options: SuperwallOptions
-  private var applicationStateSubject: CurrentValueSubject<UIApplication.State, Never> = .init(.background)
+  /// Requests wait while this is `background`. A Mac app is never suspended, so
+  /// there it starts out active rather than waiting for its first activation.
+  #if os(macOS)
+  private var applicationStateSubject: CurrentValueSubject<ApplicationState, Never> = .init(.active)
+  #else
+  private var applicationStateSubject: CurrentValueSubject<ApplicationState, Never> = .init(.background)
+  #endif
 
   init(
     urlSession: CustomURLSession? = nil,
@@ -32,30 +42,49 @@ class Network {
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(applicationStateDidChange),
-      name: UIApplication.didBecomeActiveNotification,
+      name: SystemInfo.applicationDidBecomeActiveNotification,
       object: nil
     )
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(applicationStateDidChange),
-      name: UIApplication.didEnterBackgroundNotification,
+      name: SystemInfo.applicationDidEnterBackgroundNotification,
       object: nil
     )
+  }
+
+  /// Whether a request made now would wait for the app to come to the
+  /// foreground before it's sent.
+  var isWaitingForForeground: Bool {
+    if Self.isShareExtension {
+      return false
+    }
+    return applicationStateSubject.value == .background
+  }
+
+  /// Share extensions shouldn't need to wait for the app to be in the foreground to run.
+  private static var isShareExtension: Bool {
+    Bundle.main.bundlePath.hasSuffix(".appex")
   }
 
   @objc
   @MainActor
   private func applicationStateDidChange() {
-    guard let sharedApplication = UIApplication.sharedApplication else {
+    guard let sharedApplication = PlatformApplication.sharedApplication else {
       return
     }
     applicationStateSubject.send(sharedApplication.applicationState)
   }
 
-  func sendEvents(events: EventsRequest) async {
+  /// Returns which of the events reached Superwall.
+  @discardableResult
+  func sendEvents(events: EventsRequest) async -> EventsDelivery {
+    guard let endpoint = Endpoint<EndpointKinds.Superwall, EventsResponse>.events(eventsRequest: events) else {
+      return .failed
+    }
     do {
       let result = try await urlSession.request(
-        .events(eventsRequest: events),
+        endpoint,
         data: SuperwallRequestData(factory: factory)
       )
       switch result.status {
@@ -68,15 +97,23 @@ class Network {
           message: "Request had partial success: /events",
           info: ["payload": result.invalidIndexes as Any]
         )
+      case .unknown:
+        Logger.debug(
+          logLevel: .warn,
+          scope: .network,
+          message: "Request had an unknown status: /events"
+        )
       }
+      return result.delivery
     } catch {
       Logger.debug(
         logLevel: .error,
         scope: .network,
         message: "Request Failed: /events",
-        info: ["payload": events],
+        info: ["payload": events.redactedForLogs],
         error: error
       )
+      return .failed
     }
   }
 
@@ -177,7 +214,7 @@ class Network {
   }
 
   func getConfig(
-    injectedApplicationStatePublisher: (AnyPublisher<UIApplication.State, Never>)? = nil,
+    injectedApplicationStatePublisher: (AnyPublisher<ApplicationState, Never>)? = nil,
     maxRetry: Int? = nil,
     isRetryingCallback: ((Int) -> Void)? = nil,
     timeout: Seconds? = nil
@@ -213,11 +250,9 @@ class Network {
 
   @MainActor
   private func appInForeground(
-    _ injectedApplicationStatePublisher: (AnyPublisher<UIApplication.State, Never>)? = nil
+    _ injectedApplicationStatePublisher: (AnyPublisher<ApplicationState, Never>)? = nil
   ) async throws {
-    // Share extensions shouldn't need to wait for the app to be in the foreground to run.
-    let isShareExtension = Bundle.main.bundlePath.hasSuffix(".appex")
-    if isShareExtension {
+    if Self.isShareExtension {
       return
     }
 
@@ -233,12 +268,24 @@ class Network {
 
   func getEnrichment(
     request: EnrichmentRequest,
-    injectedApplicationStatePublisher: (AnyPublisher<UIApplication.State, Never>)? = nil,
+    injectedApplicationStatePublisher: (AnyPublisher<ApplicationState, Never>)? = nil,
     maxRetry: Int?,
     timeout: Seconds?
   ) async throws -> Enrichment {
+    let configManager = factory.configManager
+    let canSend: @Sendable () -> Bool = { [weak configManager] in
+      guard let behavior = configManager?.options.eventTrackingBehavior else {
+        return false
+      }
+      return behavior != .none
+    }
     do {
       try await appInForeground(injectedApplicationStatePublisher)
+
+      // The app can opt out while waiting for the foreground.
+      if !canSend() {
+        throw NetworkError.trackingDisabled
+      }
 
       let start = InternalSuperwallEvent.EnrichmentLoad(state: .start)
       await Superwall.shared.track(start)
@@ -247,7 +294,8 @@ class Network {
         .enrichment(
           request: request,
           maxRetry: maxRetry ?? options.maxConfigRetryCount,
-          timeout: timeout
+          timeout: timeout,
+          canSend: canSend
         ),
         data: SuperwallRequestData(factory: factory)
       )
@@ -258,6 +306,14 @@ class Network {
       await Superwall.shared.track(complete)
 
       return response
+    } catch NetworkError.trackingDisabled {
+      Logger.debug(
+        logLevel: .debug,
+        scope: .network,
+        message: "Skipped: /enrich",
+        info: ["reason": "Event tracking turned off"]
+      )
+      throw NetworkError.trackingDisabled
     } catch {
       Logger.debug(
         logLevel: .error,
@@ -322,7 +378,8 @@ class Network {
       switch result.status {
       case .ok:
         break
-      case .partialSuccess:
+      case .partialSuccess,
+        .unknown:
         Logger.debug(
           logLevel: .warn,
           scope: .network,
@@ -369,6 +426,20 @@ class Network {
   func pollRedemptionResult(request: PollRedemptionResultRequest) async throws -> RedeemResponse {
     return try await urlSession.request(
       .pollRedemptionResult(request: request),
+      data: SuperwallRequestData(factory: factory)
+    )
+  }
+
+  func getTeleportStatus(teleportId: String) async throws -> TeleportStatusResponse {
+    return try await urlSession.request(
+      .teleportStatus(request: TeleportStatusRequest(teleportId: teleportId)),
+      data: SuperwallRequestData(factory: factory)
+    )
+  }
+
+  func getCheckoutStatus(checkoutId: String) async throws -> CheckoutStatusResponse {
+    return try await urlSession.request(
+      .checkoutStatus(request: CheckoutStatusRequest(checkoutId: checkoutId)),
       data: SuperwallRequestData(factory: factory)
     )
   }
@@ -423,6 +494,47 @@ class Network {
     }
   }
 
+  /// The body of the install match request, read from the device as it is now.
+  func makeMMPMatchRequest(
+    idfa: String?,
+    advertiserTrackingEnabled: Bool,
+    applicationTrackingEnabled: Bool,
+    appUserId: String?,
+    vendorId: String?,
+    deviceHelper: DeviceHelper,
+    metadata: [String: String],
+    ipAttributes: [String: String]
+  ) -> MMPMatchRequest {
+    return MMPMatchRequest(
+      platform: "ios",
+      appUserId: appUserId,
+      deviceId: factory.makeDeviceId(),
+      vendorId: vendorId,
+      idfa: idfa,
+      idfv: vendorId,
+      advertiserTrackingEnabled: advertiserTrackingEnabled,
+      applicationTrackingEnabled: applicationTrackingEnabled,
+      attStatus: deviceHelper.attStatusProvider().map { String($0) },
+      appVersion: deviceHelper.appVersion,
+      sdkVersion: sdkVersion,
+      osVersion: deviceHelper.osVersion,
+      deviceModel: deviceHelper.model,
+      deviceLocale: deviceHelper.localeIdentifier,
+      deviceLanguageCode: deviceHelper.languageCode,
+      timezoneOffsetSeconds: deviceHelper.timezoneOffsetSeconds,
+      screenWidth: deviceHelper.screenWidth,
+      screenHeight: deviceHelper.screenHeight,
+      devicePixelRatio: deviceHelper.devicePixelRatio,
+      bundleId: deviceHelper.bundleId,
+      clientTimestamp: Date().isoString,
+      metadata: metadata,
+      ipV4: ipAttributes["ipV4"],
+      ipV4ObservedAt: ipAttributes["ipV4ObservedAt"],
+      ipV6: ipAttributes["ipV6"],
+      ipV6ObservedAt: ipAttributes["ipV6ObservedAt"]
+    )
+  }
+
   /// Transport for the MMP install-attribution match. Builds and sends the
   /// request and returns the decoded response; the attribution semantics
   /// (caching, merging attributes, tracking) live in `MMPAttributionManager`.
@@ -432,6 +544,9 @@ class Network {
     advertiserTrackingEnabled: Bool,
     applicationTrackingEnabled: Bool
   ) async throws -> MMPMatchResponse {
+    guard MMPAttributionManager.isSupported else {
+      throw MMPMatchError.unsupportedPlatform
+    }
     guard
       let deviceHelper = factory.deviceHelper,
       let identityManager = factory.identityManager
@@ -466,29 +581,28 @@ class Network {
     }
 
     let vendorId = deviceHelper.vendorId
+    let ipAttributes = await deviceHelper.ipAttributesForMMPMatch()
 
-    let request = MMPMatchRequest(
-      platform: "ios",
-      appUserId: identityManager.appUserId,
-      deviceId: factory.makeDeviceId(),
-      vendorId: vendorId,
+    // The app can opt out of tracking while the IP lookup is awaited.
+    if factory.configManager.options.eventTrackingBehavior == .none {
+      Logger.debug(
+        logLevel: .debug,
+        scope: .network,
+        message: "Skipped: /api/match",
+        info: ["reason": "Event tracking turned off"]
+      )
+      throw MMPMatchError.trackingDisabled
+    }
+
+    let request = makeMMPMatchRequest(
       idfa: idfa,
-      idfv: vendorId,
       advertiserTrackingEnabled: advertiserTrackingEnabled,
       applicationTrackingEnabled: applicationTrackingEnabled,
-      appVersion: deviceHelper.appVersion,
-      sdkVersion: sdkVersion,
-      osVersion: deviceHelper.osVersion,
-      deviceModel: deviceHelper.model,
-      deviceLocale: deviceHelper.localeIdentifier,
-      deviceLanguageCode: deviceHelper.languageCode,
-      timezoneOffsetSeconds: deviceHelper.timezoneOffsetSeconds,
-      screenWidth: deviceHelper.screenWidth,
-      screenHeight: deviceHelper.screenHeight,
-      devicePixelRatio: deviceHelper.devicePixelRatio,
-      bundleId: deviceHelper.bundleId,
-      clientTimestamp: Date().isoString,
-      metadata: metadata
+      appUserId: identityManager.appUserId,
+      vendorId: vendorId,
+      deviceHelper: deviceHelper,
+      metadata: metadata,
+      ipAttributes: ipAttributes
     )
 
     do {
@@ -514,7 +628,7 @@ class Network {
         logLevel: .error,
         scope: .network,
         message: "Request Failed: /api/match",
-        info: ["payload": request],
+        info: ["payload": request.withoutIPAddresses()],
         error: error
       )
 

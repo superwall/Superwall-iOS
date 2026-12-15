@@ -5,6 +5,7 @@
 //  Created by Jordan Morgan on 26/08/2026.
 //
 
+#if canImport(WebKit)
 import Foundation
 import StoreKit
 
@@ -66,17 +67,14 @@ struct AppStoreVersionLookup: CustomerCenterAppStoreVersionProviding {
   /// Guarded rather than reading `Locale.regionCode` directly, which is deprecated at iOS 16 —
   /// `DeviceHelper.regionCode` makes the same split.
   static var deviceRegionCode: String? {
-    if #available(iOS 16, *) {
+    if #available(iOS 16, macOS 13.0, *) {
       return Locale.autoupdatingCurrent.language.region?.identifier
     }
     return Locale.autoupdatingCurrent.regionCode
   }
 
   static func currentStorefrontCountryCode() async -> String? {
-    if #available(iOS 15.0, *) {
-      return await Storefront.current?.countryCode
-    }
-    return nil
+    return await Storefront.current?.countryCode
   }
 
   /// The two-letter country to look the app up in: the App Store's, else the device region.
@@ -184,3 +182,4 @@ struct AppStoreVersionLookup: CustomerCenterAppStoreVersionProviding {
     defaults.set(region, forKey: Self.regionKey)
   }
 }
+#endif

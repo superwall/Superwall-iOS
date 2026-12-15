@@ -5,16 +5,13 @@
 //  Created by Superwall on 2024.
 //
 
+#if canImport(WebKit)
 import Photos
 
 extension PermissionHandler {
   func checkPhotosPermission() -> PermissionStatus {
     let status: PHAuthorizationStatus
-    if #available(iOS 14, *) {
-      status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-    } else {
-      status = PHPhotoLibrary.authorizationStatus()
-    }
+    status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     return status.toPermissionStatus
   }
 
@@ -30,15 +27,8 @@ extension PermissionHandler {
       return .granted
     }
 
-    if #available(iOS 14, *) {
-      let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-      return status.toPermissionStatus
-    } else {
-      return await withCheckedContinuation { continuation in
-        PHPhotoLibrary.requestAuthorization { status in
-          continuation.resume(returning: status.toPermissionStatus)
-        }
-      }
-    }
+    let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+    return status.toPermissionStatus
   }
 }
+#endif

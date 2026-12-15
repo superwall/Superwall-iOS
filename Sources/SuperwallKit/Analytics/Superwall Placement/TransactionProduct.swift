@@ -76,15 +76,15 @@ public struct TransactionProduct: Sendable {
 
   /// The subscription period of the product.
   public struct Period: Sendable {
-    /// The shortened representation of the duration of the subscription.
+    /// The duration of the subscription in words.
     ///
     /// For example, "1 year".
     public let alt: String
 
     // swiftlint:disable identifier_name
-    /// The subscription period with -ly added on the end.
+    /// How often the subscription renews, the same as the paywall's `periodly`.
     ///
-    /// For example, "weekly".
+    /// For example, "weekly" or "every 2 months".
     public let ly: String
     // swiftlint:enable identifier_name
 
@@ -158,7 +158,7 @@ public struct TransactionProduct: Sendable {
     if let subscriptionPeriod = product.subscriptionPeriod {
       period = Period(
         alt: product.localizedSubscriptionPeriod,
-        ly: "\(product.period)ly",
+        ly: product.periodly,
         unit: subscriptionPeriod.unit,
         days: product.periodDays,
         weeks: product.periodWeeks,

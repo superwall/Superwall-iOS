@@ -76,17 +76,49 @@ public final class Superwall: NSObject, ObservableObject {
       return options.eventTrackingBehavior
     }
     set {
+      let oldValue = options.eventTrackingBehavior
       options.eventTrackingBehavior = newValue
+
+      if newValue != .none {
+        dependencyContainer.mmpAttributionManager.startMatchIfEnabled()
+      }
+
+      // Enrichment is skipped while opted out, so fetch it now rather than at the
+      // next config refresh.
+      if oldValue == .none && newValue != .none {
+        let deviceHelper = dependencyContainer.deviceHelper
+        Task {
+          try? await deviceHelper?.getEnrichment()
+        }
+      }
 
       Task {
         await dependencyContainer.placementsQueue.setTrackingBehavior(newValue)
+        if oldValue == .none && newValue != .none {
+          dependencyContainer.appSessionManager.eventTrackingWasTurnedOn()
+        }
+        // Re-send the device attributes once the queue has the new behavior. Leaving
+        // `.none`, nothing was sent while opted out, such as an ad consent assignment
+        // or an ATT answer. Any behavior other than `.all` also discards the queued
+        // events (`PlacementsQueue.setTrackingBehavior`), which may include device
+        // attributes already recorded as sent.
+        if newValue != .none && (newValue != oldValue || newValue != .all) {
+          await republishDeviceAttributes(onlyIfAdConsentChanged: false)
+        }
+        // Sends a token event the queue dropped while tracking was off or that
+        // was emptied from it just now. With tracking off, only an opt-out of
+        // notifications that Superwall hasn't had is sent, so this has to come
+        // after the queue has the new behavior and has dropped the rest.
+        dependencyContainer.notificationTokenManager.refresh()
       }
 
+      #if canImport(WebKit)
       let behavior = newValue
       Task { @MainActor [weak self] in
         self?.paywallViewController?.webView.messageHandler
           .passEventTrackingBehaviorToWebView(behavior)
       }
+      #endif
 
       // When opting out entirely, don't emit the config-attributes event. It
       // races the `setTrackingBehavior(.none)` Task above, so a flush could
@@ -98,6 +130,44 @@ public final class Superwall: NSObject, ObservableObject {
       let configAttributes = dependencyContainer.makeConfigAttributes()
       Task {
         await track(configAttributes)
+      }
+    }
+  }
+
+  /// The user's consent for how their data is used for advertising, which Superwall
+  /// passes on with the conversions it uploads to Google Ads and Meta.
+  ///
+  /// If `adConsent` is never set, the SDK uses the consent stored by an IAB TCF consent
+  /// banner when GDPR applies, and otherwise defaults to granted; apps with users in
+  /// the EEA, UK or Switzerland that don't use a TCF banner should set it from their
+  /// consent flow. Where the values came from is reported in the `adConsentSource`
+  /// device attribute (`developer`, `tcf` or `default`).
+  ///
+  /// Both are reported as denied when the user has denied App Tracking Transparency
+  /// or it's restricted, whatever `adConsent` is set to.
+  ///
+  /// You can also set the initial value via ``SuperwallOptions/adConsent``
+  /// before calling `configure`.
+  public var adConsent: AdConsent {
+    get {
+      return options.adConsent
+    }
+    set {
+      options.adConsent = newValue
+
+      let generation = adConsentUpdates.nextGeneration()
+      let configAttributes = dependencyContainer.makeConfigAttributes()
+      adConsentUpdates.enqueue { [weak self] in
+        guard let self, self.adConsentUpdates.isCurrent(generation) else {
+          return
+        }
+        await self.track(configAttributes)
+        let deviceAttributes = await self.dependencyContainer.makeSessionDeviceAttributes()
+        // A newer assignment, queued behind this one, sends its own snapshot.
+        guard self.adConsentUpdates.isCurrent(generation) else {
+          return
+        }
+        await self.track(InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes))
       }
     }
   }
@@ -181,15 +251,23 @@ public final class Superwall: NSObject, ObservableObject {
     return dependencyContainer.identityManager.isLoggedIn
   }
 
+  #if canImport(WebKit)
   /// The presented paywall view controller.
-  public var presentedViewController: UIViewController? {
+  public var presentedViewController: PlatformViewController? {
     return dependencyContainer.paywallManager.presentedViewController
   }
+  #endif
 
   /// The ``PaywallInfo`` object of the most recently presented view controller.
+  ///
+  /// Always `nil` on watchOS and tvOS, which can't show paywalls.
   public var latestPaywallInfo: PaywallInfo? {
+    #if canImport(WebKit)
     let presentedPaywallInfo = dependencyContainer.paywallManager.presentedViewController?.info
     return presentedPaywallInfo ?? presentationItems.paywallInfo
+    #else
+    return nil
+    #endif
   }
 
   /// A published property that indicates the configuration status of the SDK.
@@ -234,79 +312,23 @@ public final class Superwall: NSObject, ObservableObject {
   /// ``subscriptionStatus`` is always derived from this, never the reverse,
   /// so clearing granted entitlements can recompute it.
   ///
-  /// Read and written under `subscriptionStatusLock`, like ``subscriptionStatus``.
+  /// Both live in the entitlements store, so they're read and changed together.
   var assignedSubscriptionStatus: SubscriptionStatus {
-    get {
-      subscriptionStatusLock.lock()
-      defer {
-        subscriptionStatusLock.unlock()
-      }
-      return lockedAssignedSubscriptionStatus
-    }
-    set {
-      subscriptionStatusLock.lock()
-      lockedAssignedSubscriptionStatus = newValue
-      subscriptionStatusLock.unlock()
-    }
-  }
-  private var lockedAssignedSubscriptionStatus: SubscriptionStatus = .unknown
-
-  /// Serializes every read and write of the status across threads. Recursive so
-  /// a subscriber that assigns the status from within an emission re-enters
-  /// the pipeline instead of deadlocking.
-  let subscriptionStatusLock = NSRecursiveLock()
-
-  /// Merged statuses that have been stored but not yet emitted, oldest first.
-  /// Guarded by `subscriptionStatusLock`.
-  private var pendingSubscriptionStatusEmissions: [SubscriptionStatus] = []
-
-  /// Whether a thread is currently emitting the pending statuses. Guarded by
-  /// `subscriptionStatusLock`.
-  private var isEmittingSubscriptionStatus = false
-
-  /// Whether the one-time warning about granted entitlements overriding an
-  /// `.inactive` assignment has been logged.
-  var hasLoggedGrantedEntitlementsWarning = false
-
-  /// Stores the merged status and queues it for emission. Only
-  /// `publishSubscriptionStatus` calls this, with `subscriptionStatusLock`
-  /// held; `emitSubscriptionStatus()` sends it once the lock is released.
-  func storeMergedSubscriptionStatus(_ merged: SubscriptionStatus) {
-    _subscriptionStatus.store(merged)
-    pendingSubscriptionStatusEmissions.append(merged)
+    return entitlements.assignedStatus
   }
 
-  /// Emits every stored status to `$subscriptionStatus` subscribers in the
-  /// order it was stored, with the lock released while subscribers run.
-  ///
-  /// One thread drains the queue at a time. A writer that stores while a
-  /// drain is in progress returns straight away and the draining thread
-  /// sends its value next, so each value is emitted once, none is emitted
-  /// behind a newer one, and no writer ever waits on a subscriber. That last
-  /// point is what stops a subscriber that blocks on another thread from
-  /// deadlocking a writer on that thread.
-  func emitSubscriptionStatus() {
-    subscriptionStatusLock.lock()
-    if isEmittingSubscriptionStatus {
-      subscriptionStatusLock.unlock()
-      return
-    }
-    isEmittingSubscriptionStatus = true
-    subscriptionStatusLock.unlock()
+  /// Each published status with the granted entitlements it was published
+  /// with, so listeners never pair a status with a later grant set.
+  let statusWithGrants = CurrentValueSubject<StatusWithGrants, Never>(
+    StatusWithGrants(status: .unknown, granted: [])
+  )
 
-    while true {
-      subscriptionStatusLock.lock()
-      if pendingSubscriptionStatusEmissions.isEmpty {
-        isEmittingSubscriptionStatus = false
-        subscriptionStatusLock.unlock()
-        return
-      }
-      let next = pendingSubscriptionStatusEmissions.removeFirst()
-      subscriptionStatusLock.unlock()
-
-      objectWillChange.send()
-      _subscriptionStatus.emit(next)
-    }
+  /// Sends a newly published status to `$subscriptionStatus` and
+  /// `statusWithGrants` subscribers.
+  func emitSubscriptionStatus(_ status: SubscriptionStatus, granted: Set<Entitlement>) {
+    objectWillChange.send()
+    _subscriptionStatus.subject.send(status)
+    statusWithGrants.send(StatusWithGrants(status: status, granted: granted))
   }
 
   /// Contains the latest information about all of the customer's purchase and subscription data.
@@ -328,7 +350,6 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// Alternatively, you can subscribe to the published variable ``customerInfo`` or use the delegate
   /// method ``SuperwallDelegate/customerInfoDidChange(from:to:)``.
-  @available(iOS 15.0, *)
   public var customerInfoStream: AsyncStream<CustomerInfo> {
     AsyncStream<CustomerInfo>(bufferingPolicy: .bufferingNewest(1)) { continuation in
       if !customerInfo.isPlaceholder {
@@ -408,10 +429,12 @@ public final class Superwall: NSObject, ObservableObject {
   // MARK: - Non-public Properties
   private static var superwall: Superwall?
 
+  #if canImport(WebKit)
   /// The presented paywall view controller.
   var paywallViewController: PaywallViewController? {
     return dependencyContainer.paywallManager.presentedViewController
   }
+  #endif
 
   /// A convenience variable to access and change the paywall options that you passed
   /// to ``configure(apiKey:purchaseController:options:completion:)-52tke``.
@@ -422,9 +445,16 @@ public final class Superwall: NSObject, ObservableObject {
   /// Items involved in the presentation of paywalls.
   let presentationItems = PresentationItems()
 
+  /// Serializes the device attribute updates that report ad consent.
+  let adConsentUpdates = AdConsentUpdateQueue()
+
   /// Determines whether a paywall is being presented.
   public var isPaywallPresented: Bool {
-    paywallViewController != nil
+    #if canImport(WebKit)
+    return paywallViewController != nil
+    #else
+    return false
+    #endif
   }
 
   /// Handles all dependencies.
@@ -485,9 +515,8 @@ public final class Superwall: NSObject, ObservableObject {
   private func resolvedCustomerInfo(
     _ info: CustomerInfo
   ) -> CustomerInfo {
-    if let testModeManager = dependencyContainer.testModeManager,
-      testModeManager.isTestMode,
-      let override = testModeManager.overriddenCustomerInfo {
+    // Read once: it's `nil` whenever test mode is off.
+    if let override = dependencyContainer.testModeManager?.overriddenCustomerInfo {
       return override
     }
     return info
@@ -497,6 +526,12 @@ public final class Superwall: NSObject, ObservableObject {
   init(dependencyContainer: DependencyContainer = DependencyContainer()) {
     self.dependencyContainer = dependencyContainer
     super.init()
+    dependencyContainer.identityManager.resetHandler = self
+
+    // Status changes are handed over once the entitlements store is unlocked,
+    // in the order they were applied, so a subscriber that blocks on another
+    // thread can't deadlock a writer.
+    dependencyContainer.entitlementsInfo.publisher = self
   }
 
   private convenience init(
@@ -515,7 +550,6 @@ public final class Superwall: NSObject, ObservableObject {
     customerInfo = dependencyContainer.storage.get(LatestCustomerInfo.self) ?? .blank()
 
     setSubscriptionStatus(assigned: dependencyContainer.storage.get(SubscriptionStatusKey.self) ?? .unknown)
-    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(subscriptionStatus)
 
     addListeners()
 
@@ -535,36 +569,62 @@ public final class Superwall: NSObject, ObservableObject {
       let hadTrackedAppInstallBeforeConfigure = dependencyContainer.storage.hasTrackedAppInstall()
       dependencyContainer.storage.recordAppInstall(trackPlacement: track)
 
+      // The eligibility check has to run at launch whatever the config or
+      // tracking setting says: it records that this install may be matched,
+      // which a later launch relies on if this one ends before the match
+      // completes. It runs before config is fetched so a paywall can't get
+      // ahead of the match being marked as pending. Only the request itself
+      // waits for config to enable the MMP.
+      let shouldMatchInstall = dependencyContainer.storage.shouldAttemptInitialMMPInstallAttributionMatch(
+        hadTrackedAppInstallBeforeConfigure: hadTrackedAppInstallBeforeConfigure,
+        appInstalledAtString: dependencyContainer.deviceHelper.appInstalledAtString
+      )
+      if shouldMatchInstall {
+        dependencyContainer.mmpAttributionManager.markMatchPending()
+      }
+
+      // Before the config fetch, so its enrichment request carries the link.
+      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLinkReceivedBeforeConfigure()
+
       async let fetchConfig: () = await dependencyContainer.configManager.fetchConfiguration()
       async let configureIdentity: () = await dependencyContainer.identityManager.configure()
 
       _ = await configureIdentity
 
-      // Skip install-attribution matching entirely when the developer has
-      // opted out of all event collection. The `/api/match` call and the
-      // `acquisition_*` attribute writes happen outside the event queue, so
-      // queue-level suppression wouldn't catch them.
-      if dependencyContainer.configManager.options.eventTrackingBehavior != .none,
-        dependencyContainer.storage.shouldAttemptInitialMMPInstallAttributionMatch(
-          hadTrackedAppInstallBeforeConfigure: hadTrackedAppInstallBeforeConfigure,
-          appInstalledAtString: dependencyContainer.deviceHelper.appInstalledAtString
-        ) {
-        let advertiserTrackingEnabled =
-          dependencyContainer.permissionHandler.checkTrackingPermission() == .granted
+      if shouldMatchInstall {
+        dependencyContainer.mmpAttributionManager.matchInstallOnceEnabled { [weak dependencyContainer] in
+          guard let dependencyContainer = dependencyContainer else {
+            return nil
+          }
+          // Skip matching when the app has opted out of all event collection.
+          // The `/api/match` call and the `acquisition_*` attribute writes
+          // happen outside the event queue, so queue-level suppression
+          // wouldn't catch them. It's tried again if the app opts back in.
+          if dependencyContainer.configManager.options.eventTrackingBehavior == .none {
+            return nil
+          }
+          #if canImport(WebKit)
+          let advertiserTrackingEnabled =
+            dependencyContainer.permissionHandler.checkTrackingPermission() == .granted
+          #else
+          // Install matching doesn't run on watchOS or tvOS.
+          let advertiserTrackingEnabled = false
+          #endif
 
-        // We deliberately fire the match once and don't retry after ATT is
-        // granted: the backend matches on IP + device fingerprint + time decay,
-        // not IDFA, so a post-consent re-match wouldn't change the result. And
-        // because matches are time-decayed and reads are latest-wins, a later
-        // retry could only tie or worsen the earlier, better-timed match.
-        // (`idfa`/`advertiserTrackingEnabled` are sent for downstream use, not
-        // matching.)
-        dependencyContainer.storage.recordMMPInstallAttributionMatch {
-          await dependencyContainer.mmpAttributionManager.matchInstall(
-            idfa: dependencyContainer.attributionFetcher.identifierForAdvertisers,
-            advertiserTrackingEnabled: advertiserTrackingEnabled,
-            applicationTrackingEnabled: true
-          )
+          // We deliberately fire the match once and don't retry after ATT is
+          // granted: the backend matches on IP + device fingerprint + time decay,
+          // not IDFA, so a post-consent re-match wouldn't change the result. And
+          // because matches are time-decayed and reads are latest-wins, a later
+          // retry could only tie or worsen the earlier, better-timed match.
+          // (`idfa`/`advertiserTrackingEnabled` are sent for downstream use, not
+          // matching.)
+          return dependencyContainer.storage.recordMMPInstallAttributionMatch {
+            await dependencyContainer.mmpAttributionManager.matchInstall(
+              idfa: dependencyContainer.attributionFetcher.identifierForAdvertisers,
+              advertiserTrackingEnabled: advertiserTrackingEnabled,
+              applicationTrackingEnabled: true
+            )
+          }
         }
       }
 
@@ -589,9 +649,14 @@ public final class Superwall: NSObject, ObservableObject {
     listenToConfig()
     listenToSubscriptionStatus()
     listenToCustomerInfo()
+    dependencyContainer.notificationTokenManager.listen(
+      configState: dependencyContainer.configManager.configState,
+      hasIdentity: dependencyContainer.identityManager.hasIdentity
+    )
+    NotificationCallRouter.shared.attach(dependencyContainer.notificationTokenManager)
   }
 
-  private func listenToConfig() {
+  func listenToConfig() {
     dependencyContainer.configManager.configState
       .receive(on: DispatchQueue.main)
       .subscribe(
@@ -771,9 +836,7 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// - Returns: An array of ``Assignment`` objects.
   public func confirmAllAssignments() async -> [Assignment] {
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
 
     let confirmAllAssignments = InternalSuperwallEvent.ConfirmAllAssignments()
     await track(confirmAllAssignments)
@@ -885,9 +948,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Returns: A `Set` of ``StoreProduct``s.
   public func products(for identifiers: Set<String>) async -> Set<StoreProduct> {
     // Await config because we must have entitlements before fetching products.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
 
     let products = try? await dependencyContainer.productsManager.products(identifiers: identifiers)
     return products ?? []
@@ -917,9 +978,7 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// Note: This will not reload any paywalls you've already preloaded via ``preloadPaywalls(forPlacements:)``.
   public func preloadAllPaywalls() {
-    Task { [weak self] in
-      await self?.dependencyContainer.configManager.preloadAllPaywalls()
-    }
+    dependencyContainer.configManager.preloadAllPaywalls()
   }
 
   /// Preloads paywalls for specific placements.
@@ -930,9 +989,41 @@ public final class Superwall: NSObject, ObservableObject {
   /// Note: This will not reload any paywalls you've already preloaded.
   /// - Parameter placements: A set of placement names whose paywalls you want to preload.
   public func preloadPaywalls(forPlacements placements: Set<String>) {
-    Task { [weak self] in
-      await self?.dependencyContainer.configManager.preloadPaywalls(for: placements)
-    }
+    dependencyContainer.configManager.preloadPaywalls(for: placements)
+  }
+
+  /// Unloads the paywalls for specific placements, freeing the memory they use.
+  ///
+  /// Use this when you've preloaded paywalls with ``preloadPaywalls(forPlacements:)`` that the user no longer
+  /// needs, for example after they switch to a part of your app that shows different paywalls. An unloaded
+  /// paywall loads again the next time it's preloaded or presented.
+  ///
+  /// Preloading and unloading happen in the order you call them, so an unload waits for any preloading you
+  /// started before it. A paywall is unloaded even if another placement also shows it, so to swap one set of
+  /// paywalls for another, unload the old placements and then preload the new ones.
+  ///
+  /// A paywall that's on screen stays loaded, as does one you got from
+  /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.
+  ///
+  /// Note: While ``PaywallOptions/shouldPreload`` is `true`, the SDK loads them again the next time it preloads
+  /// by itself, such as when the config refreshes or after ``reset()``.
+  /// - Parameter placements: A set of placement names whose paywalls you want to unload.
+  public func unloadPaywalls(forPlacements placements: Set<String>) {
+    dependencyContainer.configManager.unloadPaywalls(for: placements)
+  }
+
+  /// Unloads all paywalls, freeing the memory they use.
+  ///
+  /// An unloaded paywall loads again the next time it's preloaded or presented. Preloading and unloading happen
+  /// in the order you call them, so an unload waits for any preloading that started before it.
+  ///
+  /// A paywall that's on screen stays loaded, as does one you got from
+  /// ``getPaywall(forPlacement:params:paywallOverrides:delegate:)`` for as long as you hold on to it.
+  ///
+  /// Note: While ``PaywallOptions/shouldPreload`` is `true`, the SDK loads them again the next time it preloads
+  /// by itself, such as when the config refreshes or after ``reset()``.
+  public func unloadAllPaywalls() {
+    dependencyContainer.configManager.unloadAllPaywalls()
   }
 
   /// Refreshes the configuration from the Superwall dashboard.
@@ -975,15 +1066,88 @@ public final class Superwall: NSObject, ObservableObject {
     }
   }
 
+  /// Re-sends device attributes if the ad consent they report, its source or the ATT
+  /// status has changed since they were last sent, such as after the user answers the
+  /// ATT prompt or a consent banner mid-session. Never prompts. Returns whether it sent them.
+  ///
+  /// Goes through the same queue as ``adConsent`` assignments, so it can't overtake
+  /// one. If an assignment is made while it waits, it defers to that.
+  @discardableResult
+  func republishDeviceAttributesIfAdConsentChanged() async -> Bool {
+    return await republishDeviceAttributes(onlyIfAdConsentChanged: true)
+  }
+
+  /// Re-sends device attributes through the same queue as ``adConsent`` assignments.
+  /// With `onlyIfAdConsentChanged`, it does so only when the reported ad consent, its
+  /// source or the ATT status differs from what was last sent. Returns whether it sent them.
+  @discardableResult
+  func republishDeviceAttributes(onlyIfAdConsentChanged: Bool) async -> Bool {
+    return await withCheckedContinuation { continuation in
+      enqueueDeviceAttributesRepublish(onlyIfAdConsentChanged: onlyIfAdConsentChanged) {
+        continuation.resume(returning: $0)
+      }
+    }
+  }
+
+  /// Queues a republish-if-changed without waiting for it. Called after every
+  /// device attributes send, so consent that changed while that send was being
+  /// built is sent too. Does nothing when the consent and the ATT status are unchanged.
+  func reconcileAdConsentAfterPublish() {
+    enqueueDeviceAttributesRepublish(onlyIfAdConsentChanged: true) { _ in }
+  }
+
+  private func enqueueDeviceAttributesRepublish(
+    onlyIfAdConsentChanged: Bool,
+    completion: @escaping @Sendable (Bool) -> Void
+  ) {
+    let generation = adConsentUpdates.currentGeneration
+    adConsentUpdates.enqueue { [weak self] in
+      guard
+        let self,
+        self.adConsentUpdates.isCurrent(generation),
+        !onlyIfAdConsentChanged
+          || self.dependencyContainer.deviceHelper.adConsentNeedsRepublish()
+      else {
+        completion(false)
+        return
+      }
+      let deviceAttributes = await self.dependencyContainer.makeSessionDeviceAttributes()
+      await self.track(InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes))
+      completion(true)
+    }
+  }
+
+  /// Waits for every ad consent update queued so far to finish. For tests, so the
+  /// work a test starts can't outlive it.
+  func waitForPendingAdConsentUpdates() async {
+    await withCheckedContinuation { continuation in
+      adConsentUpdates.enqueue {
+        continuation.resume()
+      }
+    }
+  }
+
   /// Sets the user interface style, which overrides the system setting. Set to `nil` to revert
   /// back to using the system setting.
   public func setInterfaceStyle(to interfaceStyle: InterfaceStyle?) {
+    updateInterfaceStyle(to: interfaceStyle)
+  }
+
+  /// Does the work of ``setInterfaceStyle(to:)``. Returns the device attributes
+  /// send it starts, which tests wait on so it can't outlive them.
+  @discardableResult
+  func updateInterfaceStyle(to interfaceStyle: InterfaceStyle?) -> Task<Void, Never> {
     dependencyContainer.deviceHelper.interfaceStyleOverride = interfaceStyle
-    Task {
+    #if canImport(WebKit)
+    // A paywall on screen switches its background and status bar now, not the
+    // next time it appears.
+    Task { @MainActor [weak self] in
+      self?.paywallViewController?.applyInterfaceStyle()
+    }
+    #endif
+    return Task {
       let deviceAttributes = await dependencyContainer.makeSessionDeviceAttributes()
-      await Superwall.shared.track(
-        InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes)
-      )
+      await track(InternalSuperwallEvent.DeviceAttributes(deviceAttributes: deviceAttributes))
     }
   }
 
@@ -1053,6 +1217,13 @@ public final class Superwall: NSObject, ObservableObject {
   /// [In-App Previews](https://docs.superwall.com/docs/in-app-paywall-previews) for
   /// more.
   ///
+  /// The first deep link received during the first app session after install is
+  /// also saved as the `firstDeepLinkUrl` user attribute. If you assign deep links
+  /// to your App Store custom product pages, you can use this attribute to break
+  /// down results and filter audiences by the product page that drove the install.
+  /// If you've connected App Store Connect, the page's ID and name are saved as the
+  /// `customProductPageId` and `customProductPageName` user attributes too.
+  ///
   /// - Parameters:
   ///   - url: The URL of the deep link.
   /// - Returns: A `Bool` that is `true` if the deep link was handled.
@@ -1072,6 +1243,13 @@ public final class Superwall: NSObject, ObservableObject {
   /// - **`deepLink_open` trigger**: Any deep link can trigger a paywall if you've configured
   ///   a `deepLink_open` trigger in your Superwall dashboard.
   ///
+  /// The first deep link received during the first app session after install is
+  /// also saved as the `firstDeepLinkUrl` user attribute. If you assign deep links
+  /// to your App Store custom product pages, you can use this attribute to break
+  /// down results and filter audiences by the product page that drove the install.
+  /// If you've connected App Store Connect, the page's ID and name are saved as the
+  /// `customProductPageId` and `customProductPageName` user attributes too.
+  ///
   /// This method is designed to work in a handler chain pattern where multiple handlers
   /// process deep links. It returns `true` only for URLs that Superwall will handle,
   /// allowing other handlers to process non-Superwall URLs.
@@ -1083,9 +1261,15 @@ public final class Superwall: NSObject, ObservableObject {
   ///   config contains a `deepLink_open` trigger.
   @discardableResult
   public static func handleDeepLink(_ url: URL) -> Bool {
-    if Superwall.isInitialized,
-      Superwall.shared.configurationStatus == .configured {
-      return Superwall.shared.dependencyContainer.deepLinkRouter.route(url: url)
+    if Superwall.isInitialized {
+      let dependencyContainer = Superwall.shared.dependencyContainer
+      if Superwall.shared.configurationStatus == .configured {
+        return dependencyContainer.deepLinkRouter.route(url: url)
+      }
+      dependencyContainer.deepLinkRouter.captureFirstSessionDeepLink(
+        beforeRouting: url,
+        after: DeepLinkRouter.earliestDeepLink
+      )
     }
     return DeepLinkRouter.storeDeepLink(url)
   }
@@ -1098,6 +1282,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Parameters:
   ///   - isHidden: Toggles the paywall loading spinner on and off.
   public func togglePaywallSpinner(isHidden: Bool) {
+    #if canImport(WebKit)
     Task { @MainActor in
       guard let paywallViewController = dependencyContainer.paywallManager.presentedViewController
       else {
@@ -1105,6 +1290,7 @@ public final class Superwall: NSObject, ObservableObject {
       }
       paywallViewController.togglePaywallSpinner(isHidden: isHidden)
     }
+    #endif
   }
 
   // MARK: - Reset
@@ -1115,60 +1301,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// its lifecycle. Set it again immediately after calling this if the next
   /// user shouldn't inherit the previous user's granted entitlements.
   public func reset() {
-    reset(duringIdentify: false)
-  }
-
-  /// Asynchronously resets. Presentation of paywalls is suspended until reset completes.
-  ///
-  /// When `duringIdentify` is true this runs on the identity manager's queue,
-  /// so nothing it calls may wait on that queue, such as reading
-  /// `identityManager.userAttributes`, or the queue hangs for good.
-  func reset(duringIdentify: Bool) {
-    // Warn here rather than in the public reset() so the identify-triggered
-    // reset — the actual user-switch moment — warns too.
-    if !grantedEntitlements.isEmpty {
-      Logger.debug(
-        logLevel: .warn,
-        scope: .grantedEntitlements,
-        message: "The user was reset but grantedEntitlements persist across reset() "
-          + "and identify(). Set grantedEntitlements again if the new user shouldn't inherit them."
-      )
-    }
-    dependencyContainer.identityManager.reset(duringIdentify: duringIdentify)
-    // Cancel any in-flight attribution post before wiping its storage, so a
-    // late-completing post can't race the new user's state.
-    dependencyContainer.attributionPoster.cancelInFlight()
-    dependencyContainer.storage.reset()
-
-    // ASA attribution is install-scoped, so re-apply the cached campaign
-    // dict to the new user's attributes after the wipe. AdServices state
-    // itself lives in app-specific storage and is preserved through reset.
-    dependencyContainer.attributionPoster.reapplyCachedAttribution()
-
-    // MMP install attribution is likewise install-scoped. Re-apply the cached
-    // `acquisition_*` payload to the new user rather than re-running the match
-    // — the backend match only succeeds within the 7-day install window, so a
-    // logout after that would otherwise leave the new user without attributes.
-    dependencyContainer.mmpAttributionManager.reapplyCachedAcquisitionAttributes()
-
-    // Integration attributes are part install-scoped, part tied to the person
-    // signing out, and the reset just wiped them out of the user's attributes
-    // and off disk. Keep the install-scoped half for the new user, drop the rest.
-    dependencyContainer.attributionFetcher.resetIntegrationAttributes()
-    resetEnqueuedIntegrationAttributes()
-
-    dependencyContainer.paywallManager.resetCache()
-    presentationItems.reset()
-    Task {
-      await dependencyContainer.configManager.reset()
-      await Superwall.shared.track(InternalSuperwallEvent.Reset())
-
-      #if os(iOS) || os(macOS) || os(visionOS)
-        if #available(iOS 14.3, macOS 11.1, macCatalyst 14.3, *) {
-          await dependencyContainer.attributionPoster.getAdServicesTokenIfNeeded()
-        }
-      #endif
-    }
+    dependencyContainer.identityManager.reset()
   }
 
   // MARK: - External Purchasing
@@ -1237,7 +1370,6 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Returns: A ``PurchaseResult``.
   /// - Note: You only need to finish the transaction after this if you're providing a ``PurchaseController``
   /// when configuring the SDK. Otherwise ``Superwall`` will handle this for you.
-  @available(iOS 15.0, *)
   public func purchase(_ product: StoreKit.Product) async -> PurchaseResult {
     if options.shouldObservePurchases {
       Logger.debug(
@@ -1294,7 +1426,6 @@ public final class Superwall: NSObject, ObservableObject {
   /// when configuring the SDK. Otherwise ``Superwall`` will handle this for you.
   /// - Warning: You cannot use this function while also setting ``SuperwallOptions/shouldObservePurchases``
   /// to `true`.
-  @available(iOS 15.0, *)
   public func purchase(
     _ product: StoreKit.Product,
     completion: @escaping (PurchaseResult) -> Void
@@ -1383,9 +1514,7 @@ public final class Superwall: NSObject, ObservableObject {
   /// - Returns: A ``RestorationResult`` object that defines if the restoration was successful or not.
   func restorePurchases(presentsFailureAlert: Bool) async -> RestorationResult {
     // Await config because we must have entitlements before restoring.
-    _ = try? await dependencyContainer.configManager.configState
-      .compactMap { $0.getConfig() }
-      .throwableAsync()
+    _ = try? await dependencyContainer.configManager.configOrThrow()
     let result = await dependencyContainer.transactionManager.tryToRestore(
       .external,
       presentsFailureAlert: presentsFailureAlert
@@ -1433,6 +1562,10 @@ public final class Superwall: NSObject, ObservableObject {
 
   /// Gets the latest ``CustomerInfo``.
   ///
+  /// If the customer info hasn't loaded yet, this waits for it. If the SDK can't
+  /// load it, because configuration failed, or the calling task is cancelled,
+  /// this returns the current, empty ``customerInfo``.
+  ///
   /// - Returns: A ``CustomerInfo`` object.
   public func getCustomerInfo() async -> CustomerInfo {
     // If we already have a non-placeholder customerInfo, return it immediately
@@ -1440,17 +1573,24 @@ public final class Superwall: NSObject, ObservableObject {
       return customerInfo
     }
 
-    // Otherwise, await the first non-placeholder emission from the publisher
-    return await withCheckedContinuation { continuation in
-      var cancellable: AnyCancellable?
-      cancellable = $customerInfo
-        .removeDuplicates()
-        .filter { !$0.isPlaceholder }
-        .sink { newInfo in
-          continuation.resume(returning: newInfo)
-          cancellable?.cancel()
-        }
-    }
+    // The device's customer info loads once config is retrieved, so it never
+    // arrives if config fails.
+    let configManager: ConfigManager = dependencyContainer.configManager
+    let configFailed = configManager.configState
+      .first { configManager.isCurrentFailure($0) }
+      .map { _ -> CustomerInfo? in nil }
+      .catch { _ in Just(nil) }
+    let loaded = $customerInfo
+      .filter { !$0.isPlaceholder }
+      .map { Optional($0) }
+
+    // The stream ends early if the waiting task is cancelled.
+    do {
+      for try await newInfo in loaded.merge(with: configFailed).values {
+        return newInfo ?? customerInfo
+      }
+    } catch {}
+    return customerInfo
   }
 
   /// Gets the latest ``CustomerInfo``.
@@ -1462,9 +1602,49 @@ public final class Superwall: NSObject, ObservableObject {
       completion(customerInfo)
     }
   }
+
+  /// Fetches the user's entitlements from Superwall and returns the updated ``CustomerInfo``.
+  ///
+  /// Unlike ``getCustomerInfo()``, which returns the cached value, this asks the server
+  /// for the latest entitlements, even if they were fetched recently. Use it when your
+  /// server has just reported a purchase to Superwall, for example one of a custom
+  /// product sold through your own checkout, and you want the device to reflect it now.
+  ///
+  /// The fetched entitlements update ``customerInfo`` and ``entitlements``. If the fetch
+  /// fails, this returns the same as ``getCustomerInfo()``. In test mode, nothing is
+  /// fetched and the test mode customer info is returned.
+  ///
+  /// - Note: The SDK already refreshes entitlements after a custom product purchase that
+  /// your ``PurchaseController`` reports as `.purchased`.
+  ///
+  /// - Returns: The updated ``CustomerInfo``.
+  @discardableResult
+  public func refreshCustomerInfo() async -> CustomerInfo {
+    // Await config because it decides whether test mode is on.
+    _ = try? await dependencyContainer.configManager.configOrThrow()
+    if dependencyContainer.testModeManager?.isTestMode != true {
+      await dependencyContainer.webEntitlementRedeemer.refreshWebEntitlements()
+    }
+    return await getCustomerInfo()
+  }
+
+  /// Fetches the user's entitlements from Superwall and returns the updated ``CustomerInfo``.
+  ///
+  /// Unlike ``getCustomerInfo(completion:)``, which returns the cached value, this asks the
+  /// server for the latest entitlements, even if they were fetched recently. See
+  /// ``refreshCustomerInfo()`` for details.
+  ///
+  /// - Parameter completion: Called with the updated ``CustomerInfo``.
+  public func refreshCustomerInfo(completion: @escaping (CustomerInfo) -> Void) {
+    Task {
+      let customerInfo = await refreshCustomerInfo()
+      completion(customerInfo)
+    }
+  }
 }
 
 // MARK: - PaywallViewControllerDelegate
+#if canImport(WebKit)
 extension Superwall: PaywallViewControllerEventDelegate {
   @MainActor
   // swiftlint:disable:next function_body_length
@@ -1497,6 +1677,26 @@ extension Superwall: PaywallViewControllerEventDelegate {
         purchaseTask = nil
       }
       await purchaseTask?.value
+    case .customStoreCheckout(let checkout):
+      await runCustomStoreCheckoutStep {
+        await self.dependencyContainer.customStoreCheckoutHandler.handle(
+          checkout,
+          paywallViewController: paywallViewController
+        )
+      }
+    case .endCustomStoreCheckout:
+      // Most paywalls have no checkout to end, so leave the purchase slot to
+      // purchases unless this one does.
+      guard await dependencyContainer.customStoreCheckoutHandler.isRunningCheckout(
+        of: paywallViewController
+      ) else {
+        return
+      }
+      await runCustomStoreCheckoutStep {
+        await self.dependencyContainer.customStoreCheckoutHandler.endCheckout(
+          of: paywallViewController
+        )
+      }
     case .initiateRestore:
       await dependencyContainer.transactionManager.tryToRestore(.internal(paywallViewController))
     case .openedURL(let url):
@@ -1543,6 +1743,104 @@ extension Superwall: PaywallViewControllerEventDelegate {
           "requestId": requestId
         ]
       )
+    }
+  }
+
+  /// Runs a custom store checkout step once any purchase in flight has finished,
+  /// so it can't take over that purchase's state, and holds the purchase slot
+  /// while it runs.
+  @MainActor
+  private func runCustomStoreCheckoutStep(_ step: @escaping () async -> Void) async {
+    while let purchaseInFlight = purchaseTask {
+      await purchaseInFlight.value
+    }
+    purchaseTask = Task {
+      await step()
+      purchaseTask = nil
+    }
+    await purchaseTask?.value
+  }
+}
+#endif
+
+// MARK: - IdentityResetHandling
+extension Superwall: IdentityResetHandling {
+  func attributesKeptAcrossReset() -> [String: Any?] {
+    Self.attributesKeptAcrossReset(
+      adServicesAttribution: dependencyContainer.attributionPoster.cachedAttribution(),
+      acquisitionAttributes: dependencyContainer.mmpAttributionManager.cachedAcquisitionAttributes(),
+      integrationAttributes: dependencyContainer.attributionFetcher.integrationAttributesKeptAcrossReset(),
+      firstDeepLinkAttributes: dependencyContainer.deepLinkRouter.firstDeepLinkAttributesKeptAcrossReset()
+    )
+  }
+
+  /// Combines what a new user keeps across a reset, cleaned as
+  /// `setUserAttributes(_:)` cleans attributes. Later sources win a clash.
+  ///
+  /// - Parameters:
+  ///   - adServicesAttribution: The cached ASA attribution. Install-scoped;
+  ///     AdServices state lives in app-specific storage and survives a reset.
+  ///   - acquisitionAttributes: The cached MMP `acquisition_*` payload, also
+  ///     install-scoped. The new user gets it rather than a new match: the
+  ///     backend only matches within the 7-day install window, so a logout
+  ///     after that would otherwise leave the new user without attributes.
+  ///   - integrationAttributes: The install-scoped half of the integration
+  ///     attributes and the device identifiers. The other half describes the
+  ///     person signing out.
+  ///   - firstDeepLinkAttributes: The first deep link of the first app session
+  ///     and the custom product page it belongs to. Install-scoped.
+  static func attributesKeptAcrossReset(
+    adServicesAttribution: [String: Any],
+    acquisitionAttributes: [String: Any],
+    integrationAttributes: [String: Any?],
+    firstDeepLinkAttributes: [String: Any]
+  ) -> [String: Any?] {
+    var kept: [String: Any?] = [:]
+    for (key, value) in adServicesAttribution {
+      kept[key] = value
+    }
+    for (key, value) in acquisitionAttributes {
+      kept[key] = value
+    }
+    for (key, value) in integrationAttributes {
+      kept[key] = value
+    }
+    for (key, value) in firstDeepLinkAttributes {
+      kept[key] = value
+    }
+    return sanitizedUserAttributes(kept)
+  }
+
+  func identityDidReset() {
+    if !grantedEntitlements.isEmpty {
+      Logger.debug(
+        logLevel: .warn,
+        scope: .grantedEntitlements,
+        message: "The user was reset but grantedEntitlements persist across reset() "
+          + "and identify(). Set grantedEntitlements again if the new user shouldn't inherit them."
+      )
+    }
+    // Cancel any in-flight attribution post before wiping its storage, so a
+    // late-completing post can't race the new user's state.
+    dependencyContainer.attributionPoster.cancelInFlight()
+    dependencyContainer.storage.reset()
+
+    // Drops the person-scoped integration attributes and saves the rest
+    // again, since the wipe above deleted them from disk.
+    dependencyContainer.attributionFetcher.resetIntegrationAttributes()
+    resetEnqueuedIntegrationAttributes()
+
+    #if canImport(WebKit)
+    dependencyContainer.paywallManager.resetCache()
+    #endif
+    presentationItems.reset()
+    Task {
+      await dependencyContainer.configManager.reset()
+      await Superwall.shared.track(InternalSuperwallEvent.Reset())
+
+      #if os(iOS) || os(macOS) || os(visionOS)
+        await dependencyContainer.attributionPoster.getAdServicesTokenIfNeeded()
+      #endif
     }
   }
 }

@@ -5,11 +5,11 @@
 //  Created by Jordan Morgan on 26/08/2026.
 //
 
+#if canImport(WebKit)
 import Foundation
 
 // MARK: - Update banner
 
-@available(iOS 15.0, *)
 extension CustomerCenterViewModel {
   /// The version the banner compares against: whatever the host configured, otherwise whatever the
   /// App Store lookup returned. A configured value always wins and suppresses the lookup entirely.
@@ -52,3 +52,4 @@ extension CustomerCenterViewModel {
     showsUpdateBanner = false
   }
 }
+#endif

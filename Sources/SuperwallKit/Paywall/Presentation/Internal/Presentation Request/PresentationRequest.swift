@@ -5,16 +5,25 @@
 //  Created by Yusuf Tör on 23/09/2022.
 //
 
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import Combine
 
 enum PresentationRequestType: Equatable, CustomStringConvertible {
   /// Presenting via ``Superwall/register(placement:params:handler:feature:)``.
   case presentation
 
+  #if canImport(WebKit)
   /// Get the paywall view controller via
   /// ``Superwall/getPaywall(forPlacement:params:paywallOverrides:delegate:)``.
   case getPaywall(PaywallViewControllerDelegateAdapter)
+  #else
+  /// Never made on watchOS and tvOS, which have no paywall view controllers.
+  case getPaywall(Never)
+  #endif
 
   /// Get the presentation result via ``Superwall/getPresentationResult(forPlacement:)``
   case getPresentationResult
@@ -55,6 +64,25 @@ enum PresentationRequestType: Equatable, CustomStringConvertible {
     }
   }
 
+  /// Whether a holdout or no-match result tracks `trigger_fire` and, for a holdout, saves the
+  /// audience occurrence.
+  ///
+  /// `getPresentationResult` and the paywall decline check only ask for the result, so neither
+  /// records a trigger fire or uses up an occurrence, just as neither does for a paywall result.
+  /// Of the two, only `getPresentationResult` confirms assignments.
+  var shouldTrackTriggerFire: Bool {
+    switch self {
+    case .presentation,
+      .getPaywall,
+      .handleImplicitTrigger,
+      .confirmAllAssignments:
+      return true
+    case .getPresentationResult,
+      .paywallDeclineCheck:
+      return false
+    }
+  }
+
   var description: String {
     switch self {
     case .presentation:
@@ -71,6 +99,7 @@ enum PresentationRequestType: Equatable, CustomStringConvertible {
     }
   }
 
+  #if canImport(WebKit)
   func getPaywallVcDelegateAdapter() -> PaywallViewControllerDelegateAdapter? {
     switch self {
     case .getPaywall(let adapter):
@@ -88,6 +117,7 @@ enum PresentationRequestType: Equatable, CustomStringConvertible {
       return false
     }
   }
+  #endif
 
   static func == (lhs: PresentationRequestType, rhs: PresentationRequestType) -> Bool {
     switch (lhs, rhs) {
@@ -110,10 +140,19 @@ struct PresentationRequest {
   let presentationInfo: PresentationInfo
 
   /// The view controller to present the paywall on, if any.
-  var presenter: UIViewController?
+  var presenter: PlatformViewController?
 
   /// Overrides the default behavior and products of a paywall.
   var paywallOverrides: PaywallOverrides?
+
+  /// When the audience filter was evaluated for this request, which is after it waits for the
+  /// config and subscription status, not when the placement was registered. Entitlements that
+  /// arrive later weren't seen by the audience.
+  var audienceEvaluatedAt: Date?
+
+  /// The entitlements the matched audience saw active when its filter was evaluated. Nil until
+  /// then.
+  var entitlementIdsSeenByAudience: Set<String>?
 
   /// The source function type that initiated the presentation request.
   var presentationSourceType: String? {

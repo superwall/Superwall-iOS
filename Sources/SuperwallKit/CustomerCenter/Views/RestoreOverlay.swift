@@ -5,9 +5,9 @@
 //  Created by Jordan Morgan on 20/08/2026.
 //
 
+#if canImport(WebKit)
 import SwiftUI
 
-@available(iOS 15.0, *)
 struct RestoreOverlay: View {
   @ObservedObject var viewModel: CustomerCenterViewModel
   @Environment(\.customerCenterStrings) private var strings
@@ -62,3 +62,4 @@ struct RestoreOverlay: View {
       : "customer_center_restore_none_message"
   }
 }
+#endif

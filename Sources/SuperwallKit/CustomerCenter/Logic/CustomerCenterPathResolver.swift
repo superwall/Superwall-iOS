@@ -5,6 +5,7 @@
 //  Created by Jordan Morgan on 20/08/2026.
 //
 
+#if canImport(WebKit)
 import Foundation
 
 struct PathResolutionContext {
@@ -73,9 +74,14 @@ enum CustomerCenterPathResolver {
 
     if purchase.store == .appStore {
       guard
-        let sub, sub.isActive, sub.willRenew, !sub.isRevoked,
-        sub.expirationDate != nil, !context.isFamilyShared
+        let sub, !sub.isRevoked, sub.expirationDate != nil, !context.isFamilyShared
       else { return nil }
+      // A failed renewal keeps the row whatever the expiration date says: Apple's sheet is where
+      // the customer updates their payment method.
+      let isRenewing = sub.isActive && sub.willRenew
+      if !isRenewing && !sub.hasBillingIssue {
+        return nil
+      }
       return .appleManageSheet(subscriptionGroupId: sub.subscriptionGroupId ?? context.product?.subscriptionGroupId)
     }
 
@@ -134,7 +140,10 @@ enum CustomerCenterPathResolver {
       return manageSubscriptionDestination(context: context)
 
     case .refund(let window):
-      guard isAppStore, let sub, !sub.isRevoked, sub.offerType != .trial, !context.isFamilyShared else { return nil }
+      guard
+        CustomerCenterPlatform.isRefundSheetAvailable,
+        isAppStore, let sub, !sub.isRevoked, sub.offerType != .trial, !context.isFamilyShared
+      else { return nil }
       if let price = context.product?.price, price <= 0 { return nil }
       if let window, sub.purchaseDate.addingTimeInterval(window) < context.now { return nil }
       return .refund(productId: sub.productId)
@@ -152,3 +161,4 @@ enum CustomerCenterPathResolver {
     }
   }
 }
+#endif

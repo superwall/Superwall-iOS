@@ -15,6 +15,7 @@ protocol Purchasing {
 final class PurchaseManager: Purchasing {
   let coordinator: PurchasingCoordinator
   let purchaser: Purchasing
+  let observerModeTracker: ObserverModeTracker
   private unowned let factory: Factory
   typealias Factory = HasExternalPurchaseControllerFactory
     & StoreTransactionFactory
@@ -24,7 +25,6 @@ final class PurchaseManager: Purchasing {
 
   // swiftlint:disable:next identifier_name
   var _sk2TransactionListener: Any?
-  @available(iOS 15.0, *)
   var sk2TransactionListener: SK2TransactionListener {
     // swiftlint:disable:next force_cast force_unwrapping
     return self._sk2TransactionListener! as! SK2TransactionListener
@@ -44,17 +44,20 @@ final class PurchaseManager: Purchasing {
   ) {
     self.factory = factory
     coordinator = PurchasingCoordinator(factory: factory)
+    observerModeTracker = ObserverModeTracker(
+      storage: storage,
+      factory: factory
+    )
 
     let hasPurchaseController = factory.makeHasExternalPurchaseController()
     let options = factory.makeSuperwallOptions()
     let shouldFinishTransactions = !hasPurchaseController && !options.shouldObservePurchases
 
-    if #available(iOS 15.0, *),
-      storeKitVersion == .storeKit2 {
+    if storeKitVersion == .storeKit2 {
       purchaser = ProductPurchaserSK2(
         identityManager: identityManager,
         receiptManager: receiptManager,
-        storage: storage,
+        observerModeTracker: observerModeTracker,
         coordinator: coordinator,
         factory: factory
       )
@@ -73,7 +76,7 @@ final class PurchaseManager: Purchasing {
         receiptManager: receiptManager,
         identityManager: identityManager,
         coordinator: coordinator,
-        storage: storage,
+        observerModeTracker: observerModeTracker,
         factory: factory
       )
     }

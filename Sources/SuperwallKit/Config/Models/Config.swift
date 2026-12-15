@@ -94,14 +94,46 @@ struct Config: Codable, Equatable {
     let values = try decoder.container(keyedBy: CodingKeys.self)
 
     buildId = try values.decode(String.self, forKey: .buildId)
-    triggers = try values.decode(Set<Trigger>.self, forKey: .triggers)
+    // A trigger that can't be decoded is dropped whole (never one of its audiences, which could
+    // let a later, broader audience match) rather than failing the config.
+    // Its placement then behaves as if it isn't in a campaign, so the drop is logged.
+    // Each trigger keeps its position in the config, so the last of several sharing a
+    // placement name wins.
+    let throwableTriggers = try values.decode([Throwable<Trigger>].self, forKey: .triggers)
+    var triggers = Set<Trigger>()
+    for (index, throwableTrigger) in throwableTriggers.enumerated() {
+      switch throwableTrigger.result {
+      case .success(var trigger):
+        trigger.documentOrder = index
+        triggers.update(with: trigger)
+      case .failure(let error):
+        Logger.debug(
+          logLevel: .warn,
+          scope: .configManager,
+          message: "Skipped a campaign placement in the config because it couldn't be read.",
+          error: error
+        )
+      }
+    }
+    self.triggers = triggers
     paywalls = try values.decode([Paywall].self, forKey: .paywalls)
     logLevel = try values.decode(Int.self, forKey: .logLevel)
     appSessionTimeout = try values.decode(Milliseconds.self, forKey: .appSessionTimeout)
     featureFlags = try FeatureFlags(from: decoder)
     preloadingDisabled = try values.decode(PreloadingDisabled.self, forKey: .preloadingDisabled)
     attribution = try values.decodeIfPresent(Attribution.self, forKey: .attribution)
-    web2appConfig = try values.decodeIfPresent(Web2AppConfig.self, forKey: .web2appConfig)
+    do {
+      web2appConfig = try values.decodeIfPresent(Web2AppConfig.self, forKey: .web2appConfig)
+    } catch {
+      // Web checkout then uses its default entitlement refresh time and has no restore link.
+      Logger.debug(
+        logLevel: .warn,
+        scope: .configManager,
+        message: "Ignored the web checkout settings in the config because they couldn't be read.",
+        error: error
+      )
+      web2appConfig = nil
+    }
     prioritizedCampaignId = try values.decodeIfPresent(String.self, forKey: .prioritizedCampaignId)
     iosAppId = try values.decodeIfPresent(String.self, forKey: .iosAppId)
     bundleIdConfig = try values.decodeIfPresent(String.self, forKey: .bundleIdConfig)
@@ -122,7 +154,7 @@ struct Config: Codable, Equatable {
     var container = encoder.container(keyedBy: CodingKeys.self)
 
     try container.encode(buildId, forKey: .buildId)
-    try container.encode(triggers, forKey: .triggers)
+    try container.encode(triggers.sorted { $0.documentOrder < $1.documentOrder }, forKey: .triggers)
     try container.encode(paywalls, forKey: .paywalls)
     try container.encode(logLevel, forKey: .logLevel)
     try container.encode(appSessionTimeout, forKey: .appSessionTimeout)

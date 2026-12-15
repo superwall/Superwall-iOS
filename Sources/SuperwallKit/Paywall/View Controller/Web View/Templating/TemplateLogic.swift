@@ -5,14 +5,19 @@
 //  Created by Yusuf Tör on 11/10/2022.
 //
 
+#if canImport(WebKit)
 import Foundation
 
 enum TemplateLogic {
   /// Turns input variables into a base64 encoded template to be passed to the
   /// webview.
+  ///
+  /// - Parameter interfaceStyle: The paywall's own light or dark style, which
+  ///   replaces the device's in the templates. `nil` leaves the device's.
   static func getBase64EncodedTemplates(
     from paywall: Paywall,
     placement: PlacementData?,
+    interfaceStyle: String? = nil,
     receiptManager: ReceiptManager,
     factory: VariablesFactory
   ) async -> String {
@@ -34,7 +39,8 @@ enum TemplateLogic {
     let variablesTemplate = await factory.makeJsonVariables(
       products: productVariables,
       computedPropertyRequests: paywall.computedPropertyRequests,
-      placement: placement
+      placement: placement,
+      interfaceStyle: interfaceStyle
     )
 
     let experimentTemplate = ExperimentTemplate(
@@ -70,3 +76,4 @@ enum TemplateLogic {
     }
   }
 }
+#endif

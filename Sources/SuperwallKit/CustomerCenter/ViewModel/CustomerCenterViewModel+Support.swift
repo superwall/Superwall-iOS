@@ -5,11 +5,11 @@
 //  Created by Jordan Morgan on 25/08/2026.
 //
 
+#if canImport(WebKit)
 import Foundation
 
 // MARK: - Support email
 
-@available(iOS 15.0, *)
 extension CustomerCenterViewModel {
   var supportMailtoURL: URL? {
     SupportEmailComposer.mailtoURL(
@@ -41,3 +41,4 @@ extension CustomerCenterViewModel {
   /// a sheet showing the address instead.
   var supportEmailAvailable: Bool { supportMailtoURL != nil }
 }
+#endif

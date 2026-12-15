@@ -9,26 +9,96 @@
 import Foundation
 import Combine
 
+extension Notification.Name {
+  /// A Superwall return link (`scheme://superwall/return`) opened the app.
+  static let superwallReturnLinkOpened = Notification.Name("SuperwallReturnLinkOpened")
+}
+
 final class DeepLinkRouter {
   private unowned let webEntitlementRedeemer: WebEntitlementRedeemer
+  #if canImport(WebKit)
   private unowned let debugManager: DebugManager
-  private unowned let configManager: ConfigManager
-  private static var pendingDeepLink: URL?
+  #endif
+  unowned let configManager: ConfigManager
+  unowned let storage: Storage
+  unowned let identityManager: IdentityManager
 
+  /// Tracks an event. Replaced in tests to observe what's tracked.
+  var trackEvent: (Trackable) async -> Void = { event in
+    _ = await Superwall.shared.track(event)
+  }
+
+  /// Fetches enrichment, which looks up the custom product page of the first
+  /// deep link. Replaced in tests.
+  var fetchEnrichment: () async -> Void = {
+    try? await Superwall.shared.dependencyContainer.deviceHelper?.getEnrichment()
+  }
+
+  /// Hands a checkout that a return link says was paid for to the redeemer, which keeps it
+  /// pending until its code is redeemed. Replaced in tests.
+  var recordPurchasedReturn: (PurchasedReturn) -> Void
+
+  /// The ``PaywallInfo`` of the presented paywall, if one is presented. Replaced in tests.
+  var presentedPaywallInfo: () async -> PaywallInfo? = {
+    #if canImport(WebKit)
+    return await Superwall.shared.paywallViewController?.info
+    #else
+    return nil
+    #endif
+  }
+
+  #if canImport(WebKit)
   init(
     webEntitlementRedeemer: WebEntitlementRedeemer,
     debugManager: DebugManager,
-    configManager: ConfigManager
+    configManager: ConfigManager,
+    storage: Storage,
+    identityManager: IdentityManager
   ) {
     self.webEntitlementRedeemer = webEntitlementRedeemer
     self.debugManager = debugManager
     self.configManager = configManager
+    self.storage = storage
+    self.identityManager = identityManager
+    recordPurchasedReturn = { purchase in
+      Task {
+        await webEntitlementRedeemer.handlePurchasedReturn(purchase)
+      }
+    }
 
     listenToConfig()
   }
+  #else
+  init(
+    webEntitlementRedeemer: WebEntitlementRedeemer,
+    configManager: ConfigManager,
+    storage: Storage,
+    identityManager: IdentityManager
+  ) {
+    self.webEntitlementRedeemer = webEntitlementRedeemer
+    self.configManager = configManager
+    self.storage = storage
+    self.identityManager = identityManager
+    recordPurchasedReturn = { purchase in
+      Task {
+        await webEntitlementRedeemer.handlePurchasedReturn(purchase)
+      }
+    }
+
+    listenToConfig()
+  }
+  #endif
 
   @discardableResult
   func route(url: URL) -> Bool {
+    // A return link only brings the app back from a Superwall web flow. The
+    // flow's paywall finishes the job itself, so the link must not be tracked
+    // as a deep link: `deepLink_open` dismisses the presented paywall.
+    if url.isSuperwallReturnLink {
+      handleReturnLink(url)
+      return true
+    }
+
     // Check if the URL matches the expected web2app format
     if let code = url.redeemableCode {
       Task {
@@ -54,10 +124,14 @@ final class DeepLinkRouter {
       deepLinkUrl = url
     }
 
+    captureFirstSessionDeepLink(original: url, resolved: deepLinkUrl)
+
+    let trackEvent = self.trackEvent
     Task {
-      await Superwall.shared.track(InternalSuperwallEvent.DeepLink(url: deepLinkUrl))
+      await trackEvent(InternalSuperwallEvent.DeepLink(url: deepLinkUrl))
     }
 
+    #if canImport(WebKit)
     // Check if this is a debug URL
     if debugManager.handle(deepLinkUrl: deepLinkUrl) {
       return true
@@ -66,6 +140,7 @@ final class DeepLinkRouter {
     if DevServerPreview.handle(url: deepLinkUrl) {
       return true
     }
+    #endif
 
     // Return true for Superwall deep links (we handled it above)
     if isSuperwallDeepLink {
@@ -80,6 +155,44 @@ final class DeepLinkRouter {
     return false
   }
 
+  private func handleReturnLink(_ url: URL) {
+    // The checkout page says the user paid. The paywall that sent them there may be gone (iOS
+    // can end the app while Safari is open), so the SDK finishes the purchase from the link.
+    if let purchase = url.superwallPurchasedReturn {
+      recordPurchasedReturn(purchase)
+    }
+
+    // The paywall that teleported takes its waiting screen out of sight at once.
+    let userInfo = url.superwallReturnReason.map { ["reason": $0] }
+    if Thread.isMainThread {
+      NotificationCenter.default.post(
+        name: .superwallReturnLinkOpened,
+        object: nil,
+        userInfo: userInfo
+      )
+    } else {
+      DispatchQueue.main.async {
+        NotificationCenter.default.post(
+          name: .superwallReturnLinkOpened,
+          object: nil,
+          userInfo: userInfo
+        )
+      }
+    }
+    // Tracked as `teleport_return` instead, with the `PaywallInfo` of the presented paywall.
+    let trackEvent = self.trackEvent
+    let presentedPaywallInfo = self.presentedPaywallInfo
+    Task {
+      let paywallInfo = await presentedPaywallInfo()
+      await trackEvent(
+        InternalSuperwallEvent.TeleportReturn(
+          paywallInfo: paywallInfo,
+          reason: url.superwallReturnReason
+        )
+      )
+    }
+  }
+
   private func listenToConfig() {
     configManager.configState
       .subscribe(
@@ -92,6 +205,7 @@ final class DeepLinkRouter {
                 self?.route(url: deepLink)
                 Self.pendingDeepLink = nil
               }
+              self?.fetchEnrichmentIfFirstDeepLinkIsUnanswered()
             default:
               break
             }
@@ -134,6 +248,12 @@ final class DeepLinkRouter {
       return true
     }
 
+    // Return links from Superwall web flows
+    if url.isSuperwallReturnLink {
+      return true
+    }
+
+    #if canImport(WebKit)
     // Debug/preview URLs
     if DebugManager.outcomeForDeepLink(url: url) != nil {
       return true
@@ -147,6 +267,7 @@ final class DeepLinkRouter {
       DevServerPreview.canHandle(url: url, options: Superwall.shared.options) {
       return true
     }
+    #endif
 
     // Check cached config for deepLink_open trigger
     let cache = Cache()
@@ -162,6 +283,36 @@ final class DeepLinkRouter {
 }
 
 extension URL {
+  /// Whether this link brings the user back to the app from a teleported
+  /// Superwall web flow, such as a paywall's checkout page. Matches
+  /// `scheme://superwall/return` and
+  /// `https://<subdomain>.superwall.link/app-link/superwall/return`.
+  var isSuperwallReturnLink: Bool {
+    if scheme != "http",
+      scheme != "https",
+      host == "superwall",
+      path == "/return" {
+      return true
+    }
+
+    if let host,
+      host.hasSuffix(".superwall.link"),
+      path == "/app-link/superwall/return" {
+      return true
+    }
+
+    return false
+  }
+
+  /// Why the web flow sent the user back, when it says, such as `purchased` after paying on a
+  /// checkout page or `closed` when they closed it instead.
+  var superwallReturnReason: String? {
+    URLComponents(url: self, resolvingAgainstBaseURL: false)?
+      .queryItems?
+      .first { $0.name == "reason" }?
+      .value
+  }
+
   /// The web checkout code to redeem given a Superwall deep link format.
   var redeemableCode: String? {
     let urlComponents = URLComponents(url: self, resolvingAgainstBaseURL: false)
@@ -206,7 +357,7 @@ extension URL {
   /// Formats the URL for the deep link event, handling both Universal Link and URL Scheme.
   ///
   /// - Note: Assumes the `URL` is already verified to match the expected Superwall deep link format.
-  fileprivate var superwallDeepLinkMappedURL: URL {
+  var superwallDeepLinkMappedURL: URL {
     guard let appLinkRange = absoluteString.range(of: "/app-link/") else {
       return self
     }

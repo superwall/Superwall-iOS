@@ -24,10 +24,13 @@ enum ProductFetchingError: LocalizedError {
 }
 
 protocol ProductFetchable: AnyObject {
+  /// - Parameter retriesOnError: Whether a request that fails with an error
+  ///   is made again, several seconds apart, before giving up.
   func products(
     identifiers: Set<String>,
     forPaywall paywall: Paywall?,
-    placement: PlacementData?
+    placement: PlacementData?,
+    retriesOnError: Bool
   ) async throws -> Set<StoreProduct>
 }
 
@@ -46,8 +49,7 @@ final class ProductsManager {
       self.productsFetcher = productsFetcher
       return
     }
-    if #available(iOS 15.0, *),
-      storeKitVersion == .storeKit2 {
+    if storeKitVersion == .storeKit2 {
       self.productsFetcher = ProductsFetcherSK2(entitlementsInfo: entitlementsInfo)
     } else {
       self.productsFetcher = ProductsFetcherSK1(entitlementsInfo: entitlementsInfo)
@@ -57,12 +59,14 @@ final class ProductsManager {
   func products(
     identifiers: Set<String>,
     forPaywall paywall: Paywall? = nil,
-    placement: PlacementData? = nil
+    placement: PlacementData? = nil,
+    retriesOnError: Bool = true
   ) async throws -> Set<StoreProduct> {
     return try await productsFetcher.products(
       identifiers: identifiers,
       forPaywall: paywall,
-      placement: placement
+      placement: placement,
+      retriesOnError: retriesOnError
     )
   }
 }

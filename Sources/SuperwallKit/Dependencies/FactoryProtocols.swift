@@ -7,9 +7,13 @@
 
 import Combine
 import StoreKit
-import SystemConfiguration
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 
+#if canImport(WebKit)
 protocol ViewControllerFactory: AnyObject {
   @MainActor
   func makePaywallViewController(
@@ -19,26 +23,34 @@ protocol ViewControllerFactory: AnyObject {
     delegate: PaywallViewControllerDelegateAdapter?
   ) -> PaywallViewController
 
+  #if !os(macOS)
   @MainActor
   func makeDebugViewController(withDatabaseId id: String?) -> DebugViewController
+  #endif
 }
 
 protocol CacheFactory: AnyObject {
   func makeCache() -> PaywallViewControllerCache
 }
 
+#endif
 protocol PaywallArchiveManagerFactory: AnyObject {
   func makePaywallArchiveManager() -> PaywallArchiveManager
 }
 
+#if canImport(WebKit)
 protocol VariablesFactory: AnyObject {
+  /// - Parameter interfaceStyle: The paywall's own light or dark style, which
+  ///   replaces the device's. `nil` leaves the device's.
   func makeJsonVariables(
     products: [ProductVariable]?,
     computedPropertyRequests: [ComputedPropertyRequest],
-    placement: PlacementData?
+    placement: PlacementData?,
+    interfaceStyle: String?
   ) async -> JSON
 }
 
+#endif
 protocol RequestFactory: AnyObject {
   func makePaywallRequest(
     placementData: PlacementData?,
@@ -51,7 +63,7 @@ protocol RequestFactory: AnyObject {
   func makePresentationRequest(
     _ presentationInfo: PresentationInfo,
     paywallOverrides: PaywallOverrides?,
-    presenter: UIViewController?,
+    presenter: PlatformViewController?,
     isDebuggerLaunched: Bool?,
     isPaywallPresented: Bool,
     type: PresentationRequestType
@@ -142,7 +154,6 @@ protocol ApiFactory: AnyObject {
 protocol StoreTransactionFactory: AnyObject {
   func makeStoreTransaction(from transaction: SK1Transaction) async -> StoreTransaction
 
-  @available(iOS 15.0, tvOS 15.0, watchOS 8.0, *)
   func makeStoreTransaction(from transaction: SK2Transaction) async -> StoreTransaction
 
   func makeStoreTransaction(from transaction: CustomStoreTransaction) async -> StoreTransaction
@@ -199,7 +210,12 @@ protocol RestoreAccessFactory: AnyObject {
 }
 
 protocol ConfigStateFactory: AnyObject {
-  func makeConfigState() -> CurrentValueSubject<ConfigState, any Error>
+  /// The config right now, or `nil` if it hasn't arrived.
+  func currentConfig() -> Config?
+
+  /// Waits for the config, and throws if its fetch fails. See
+  /// `ConfigManager.configOrThrow()`.
+  func waitForConfig() async throws -> Config
 }
 
 protocol AppIdFactory: AnyObject {

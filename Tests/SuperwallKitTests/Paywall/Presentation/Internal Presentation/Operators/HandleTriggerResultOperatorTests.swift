@@ -243,4 +243,117 @@ final class HandleTriggerResultOperatorTests {
       }
     }
   }
+
+  /// Records the `trigger_fire` results tracked for one placement while a check runs.
+  private final class TriggerFireCapture: SuperwallDelegate {
+    private let placementName: String
+    private let lock = NSLock()
+    private var _results: [String] = []
+    var results: [String] {
+      lock.lock(); defer { lock.unlock() }
+      return _results
+    }
+
+    init(placementName: String) {
+      self.placementName = placementName
+    }
+
+    func handleSuperwallEvent(withInfo eventInfo: SuperwallEventInfo) {
+      guard case let .triggerFire(placementName, result) = eventInfo.event else {
+        return
+      }
+      // Other suites track trigger fires through the same shared instance.
+      if placementName != self.placementName {
+        return
+      }
+      let name: String
+      switch result {
+      case .holdout: name = "holdout"
+      case .noAudienceMatch: name = "no_rule_match"
+      default: name = "other"
+      }
+      lock.lock(); _results.append(name); lock.unlock()
+    }
+  }
+
+  private func triggerFires(
+    for type: PresentationRequestType,
+    result: InternalTriggerResult
+  ) async -> [String] {
+    let placementName = "trigger_fire_check_\(UUID().uuidString)"
+    let capture = TriggerFireCapture(placementName: placementName)
+    let previousDelegate = Superwall.shared.delegate
+    Superwall.shared.delegate = capture
+    defer { Superwall.shared.delegate = previousDelegate }
+
+    let placement = PlacementData(name: placementName, parameters: [:], createdAt: Date())
+    let request = Superwall.shared.dependencyContainer.makePresentationRequest(
+      .explicitTrigger(placement),
+      isDebuggerLaunched: false,
+      isPaywallPresented: false,
+      type: type
+    )
+    // Tracking awaits the delegate call, so the fire has arrived once this returns.
+    _ = try? await Superwall.shared.getExperiment(
+      request: request,
+      audienceOutcome: AudienceFilterEvaluationOutcome(triggerResult: result),
+      debugInfo: [:],
+      storage: StorageMock()
+    )
+    return capture.results
+  }
+
+  /// `getPresentationResult` is a query: it doesn't track `trigger_fire` for a holdout or no
+  /// match, just as it doesn't for a paywall.
+  @Test func getExperiment_getPresentationResult_doesNotTrackTriggerFire() async {
+    let holdout: InternalTriggerResult = .holdout(
+      .init(id: "abc", groupId: "", variant: .init(id: "", type: .holdout, paywallId: ""))
+    )
+    #expect(await triggerFires(for: .getPresentationResult, result: holdout).isEmpty)
+    #expect(await triggerFires(for: .getPresentationResult, result: .noAudienceMatch([])).isEmpty)
+    #expect(await triggerFires(for: .paywallDeclineCheck, result: holdout).isEmpty)
+  }
+
+  @Test func getExperiment_presentationsTrackTriggerFire() async {
+    let holdout: InternalTriggerResult = .holdout(
+      .init(id: "abc", groupId: "", variant: .init(id: "", type: .holdout, paywallId: ""))
+    )
+    #expect(await triggerFires(for: .presentation, result: holdout) == ["holdout"])
+    #expect(await triggerFires(for: .handleImplicitTrigger, result: .noAudienceMatch([])) == ["no_rule_match"])
+  }
+
+  private func savedOccurrences(for type: PresentationRequestType) async -> [TriggerAudienceOccurrence] {
+    let coreDataManager = CoreDataManagerFakeDataMock()
+    let request = Superwall.shared.dependencyContainer.makePresentationRequest(
+      .explicitTrigger(PlacementData(name: "occurrence_check", parameters: [:], createdAt: Date())),
+      isDebuggerLaunched: false,
+      isPaywallPresented: false,
+      type: type
+    )
+    var outcome = AudienceFilterEvaluationOutcome(
+      triggerResult: .holdout(
+        .init(id: "abc", groupId: "", variant: .init(id: "", type: .holdout, paywallId: ""))
+      )
+    )
+    outcome.unsavedOccurrence = .stub()
+    _ = try? await Superwall.shared.getExperiment(
+      request: request,
+      audienceOutcome: outcome,
+      debugInfo: [:],
+      storage: StorageMock(coreDataManager: coreDataManager)
+    )
+    return coreDataManager.savedOccurrences
+  }
+
+  /// Asking for the result doesn't use up a holdout audience's occurrence limit, so a later
+  /// `register` still matches it.
+  @Test func getExperiment_holdoutQueriesDoNotSaveOccurrence() async {
+    #expect(await savedOccurrences(for: .getPresentationResult).isEmpty)
+    #expect(await savedOccurrences(for: .paywallDeclineCheck).isEmpty)
+  }
+
+  @Test func getExperiment_holdoutPresentationsSaveOccurrence() async {
+    #expect(await savedOccurrences(for: .presentation) == [.stub()])
+    #expect(await savedOccurrences(for: .handleImplicitTrigger) == [.stub()])
+  }
 }

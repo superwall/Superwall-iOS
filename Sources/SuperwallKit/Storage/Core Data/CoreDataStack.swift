@@ -38,12 +38,20 @@ class CoreDataStack {
   var backgroundContext: NSManagedObjectContext?
   var mainContext: NSManagedObjectContext?
 
-  init() {
+  init(location: CoreDataStoreLocation = .default) {
     // First load persistent container
     let persistentContainer = NSPersistentContainer(
       name: Self.modelName,
       managedObjectModel: Self.managedObject
     )
+    let storeUrl = location.currentUrl
+    try? FileManager.default.createDirectory(
+      at: storeUrl.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+    persistentContainer.persistentStoreDescriptions = [
+      NSPersistentStoreDescription(url: storeUrl)
+    ]
 
     let dispatchGroup = DispatchGroup()
     dispatchGroup.enter()
@@ -78,68 +86,103 @@ class CoreDataStack {
     self.mainContext = mainContext
   }
 
-  func count<T: NSFetchRequestResult>(
-    for fetchRequest: NSFetchRequest<T>,
-    completion: @escaping ((Int) -> Void)
-  ) {
+  func count<T: NSFetchRequestResult>(for fetchRequest: NSFetchRequest<T>) async -> Int {
     guard
       let backgroundContext = backgroundContext,
       persistentContainer != nil
     else {
-      return completion(0)
+      return 0
     }
-    backgroundContext.perform {
-      do {
-        let count = try backgroundContext.count(for: fetchRequest)
-        completion(count)
-      } catch let error as NSError {
-        Logger.debug(
-          logLevel: .error,
-          scope: .coreData,
-          message: "Error counting from Core Data.",
-          info: error.userInfo,
-          error: error
-        )
-        completion(0)
-      }
+    return await backgroundContext.perform {
+      Self.count(for: fetchRequest, in: backgroundContext)
     }
   }
 
-  func getLastSavedPlacement(
+  /// Counts on the calling thread, for a caller that has to answer before it
+  /// returns. Anything that can suspend uses ``count(for:)``.
+  func countAndWait<T: NSFetchRequestResult>(for fetchRequest: NSFetchRequest<T>) -> Int {
+    guard
+      let backgroundContext = backgroundContext,
+      persistentContainer != nil
+    else {
+      return 0
+    }
+    return backgroundContext.performAndWait {
+      Self.count(for: fetchRequest, in: backgroundContext)
+    }
+  }
+
+  private static func count<T: NSFetchRequestResult>(
+    for fetchRequest: NSFetchRequest<T>,
+    in context: NSManagedObjectContext
+  ) -> Int {
+    do {
+      return try context.count(for: fetchRequest)
+    } catch let error as NSError {
+      Logger.debug(
+        logLevel: .error,
+        scope: .coreData,
+        message: "Error counting from Core Data.",
+        info: error.userInfo,
+        error: error
+      )
+      return 0
+    }
+  }
+
+  /// When the most recent placement with this name was saved, optionally only looking
+  /// before `date`.
+  func getLastSavedPlacementDate(
+    name: String,
+    before date: Date?
+  ) async -> Date? {
+    guard let backgroundContext = backgroundContext else {
+      return nil
+    }
+    return await backgroundContext.perform {
+      Self.lastSavedPlacementDate(name: name, before: date, in: backgroundContext)
+    }
+  }
+
+  /// Looks on the calling thread, for a caller that has to answer before it
+  /// returns. Anything that can suspend uses ``getLastSavedPlacementDate(name:before:)``.
+  func getLastSavedPlacementDateAndWait(
+    name: String,
+    before date: Date?
+  ) -> Date? {
+    guard let backgroundContext = backgroundContext else {
+      return nil
+    }
+    return backgroundContext.performAndWait {
+      Self.lastSavedPlacementDate(name: name, before: date, in: backgroundContext)
+    }
+  }
+
+  private static func lastSavedPlacementDate(
     name: String,
     before date: Date?,
-    completion: @escaping ((ManagedEventData?) -> Void)
-  ) {
-    guard let backgroundContext = backgroundContext else {
-      return completion(nil)
+    in context: NSManagedObjectContext
+  ) -> Date? {
+    let fetchRequest = ManagedEventData.fetchRequest()
+    if let date = date {
+      fetchRequest.predicate = NSPredicate(format: "name == %@ AND createdAt < %@", name, date as NSDate)
+    } else {
+      fetchRequest.predicate = NSPredicate(format: "name == %@", name)
     }
+    fetchRequest.sortDescriptors = [NSSortDescriptor(key: "createdAt", ascending: false)]
+    fetchRequest.fetchLimit = 1
 
-    backgroundContext.perform {
-      let fetchRequest = ManagedEventData.fetchRequest()
-      if let date = date {
-        fetchRequest.predicate = NSPredicate(format: "name == %@ AND createdAt < %@", name, date as NSDate)
-      } else {
-        fetchRequest.predicate = NSPredicate(format: "name == %@", name)
-      }
-      fetchRequest.sortDescriptors = [NSSortDescriptor(key: "createdAt", ascending: false)]
-      fetchRequest.fetchLimit = 1
-
-      do {
-        let results = try backgroundContext.fetch(fetchRequest)
-        guard let placement = results.first else {
-          return completion(nil)
-        }
-        completion(placement)
-      } catch {
-        Logger.debug(
-          logLevel: .error,
-          scope: .coreData,
-          message: "Error getting last saved event from Core Data.",
-          info: ["placement": name],
-          error: error
-        )
-        completion(nil)
-      }
+    do {
+      return try context.fetch(fetchRequest).first?.createdAt
+    } catch {
+      Logger.debug(
+        logLevel: .error,
+        scope: .coreData,
+        message: "Error getting last saved event from Core Data.",
+        info: ["placement": name],
+        error: error
+      )
+      return nil
     }
   }
 }

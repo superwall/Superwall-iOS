@@ -53,7 +53,7 @@ struct AppStoreEntitlementLookupTests {
           makeProduct(id: "com.app.web", entitlementId: "web_only", isAppStore: false)
         ]
       )
-    container.configManager.configState.send(.retrieved(config))
+    container.configManager.store.update(ConfigUpdate.retrieved(config))
 
     #expect(container.purchasesLoadCouldChange(entitlementIds: ["pro"]))
     #expect(container.purchasesLoadCouldChange(entitlementIds: ["web_only"]) == false)
@@ -78,19 +78,18 @@ struct AppStoreEntitlementLookupTests {
       )
 
     // Setting a grant assigns `customerInfo` before the setter returns on both
-    // paths — `refreshAutomaticCustomerInfoAfterGrantChange` without a purchase
-    // controller, `refreshExternalControllerCustomerInfo` with one — so the
-    // load has nothing to add either way.
+    // paths, with or without a purchase controller (`entitlementsDidPublish`),
+    // so the load has nothing to add either way.
     let automatic = DependencyContainer()
-    automatic.configManager.configState.send(.retrieved(webOnly))
-    automatic.entitlementsInfo.setGranted([Entitlement(id: "web_only")])
-    defer { automatic.entitlementsInfo.setGranted([]) }
+    automatic.configManager.store.update(ConfigUpdate.retrieved(webOnly))
+    automatic.entitlementsInfo.publish(.grantChange([Entitlement(id: "web_only")]))
+    defer { automatic.entitlementsInfo.publish(.grantChange([])) }
     #expect(automatic.purchasesLoadCouldChange(entitlementIds: ["web_only"]) == false)
 
     let controlled = DependencyContainer(purchaseController: MockPurchaseController())
-    controlled.configManager.configState.send(.retrieved(webOnly))
-    controlled.entitlementsInfo.setGranted([Entitlement(id: "web_only")])
-    defer { controlled.entitlementsInfo.setGranted([]) }
+    controlled.configManager.store.update(ConfigUpdate.retrieved(webOnly))
+    controlled.entitlementsInfo.publish(.grantChange([Entitlement(id: "web_only")]))
+    defer { controlled.entitlementsInfo.publish(.grantChange([])) }
     #expect(controlled.purchasesLoadCouldChange(entitlementIds: ["web_only"]) == false)
   }
 }

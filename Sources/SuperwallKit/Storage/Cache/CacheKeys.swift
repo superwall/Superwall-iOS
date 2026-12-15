@@ -49,6 +49,16 @@ enum Seed: Storable {
   typealias Value = Int
 }
 
+/// Whether the identified user's seed is still waiting on the config to say
+/// if it's derived from their id.
+enum SeedAwaitsConfig: Storable {
+  static var key: String {
+    "store.seedAwaitsConfig"
+  }
+  static var directory: SearchPathDirectory = .userSpecificDocuments
+  typealias Value = Bool
+}
+
 enum DidTrackAppInstall: Storable {
   static var key: String {
     "store.didTrackAppInstall"
@@ -76,7 +86,7 @@ enum IsEligibleForMMPInstallAttributionMatch: Storable {
 
 /// The decoded MMP `acquisition_*` payload from the last successful install
 /// match, cached so we can re-apply it to a new user's attributes after
-/// `reset(duringIdentify:)`. Install-scoped: the install source doesn't change
+/// `reset()`. Install-scoped: the install source doesn't change
 /// when one user logs out and another logs in on the same device. The backend
 /// match only runs within the 7-day install window, so re-matching after a
 /// reset can't be relied on — caching the resolved payload lets us repopulate
@@ -119,6 +129,16 @@ enum DidTrackFirstSession: Storable {
   }
   static var directory: SearchPathDirectory = .appSpecificDocuments
   typealias Value = Bool
+}
+
+/// The first deep link of the first app session, for custom product page
+/// attribution. Install-scoped: a new user keeps it across a reset.
+enum FirstSessionDeepLinkURL: Storable {
+  static var key: String {
+    "store.firstSessionDeepLinkUrl"
+  }
+  static var directory: SearchPathDirectory = .appSpecificDocuments
+  typealias Value = String
 }
 
 enum DidCleanUserAttributes: Storable {
@@ -193,6 +213,17 @@ enum SdkVersion: Storable {
   typealias Value = String
 }
 
+/// The hash of the SDKs the app was last sent with, so the list goes up only when
+/// it changes. One per install, not per app version, and app-specific so it
+/// survives `reset()`.
+enum SDKEnvironmentHash: Storable {
+  static var key: String {
+    "store.sdkEnvironmentHash"
+  }
+  static var directory: SearchPathDirectory = .appSpecificDocuments
+  typealias Value = String
+}
+
 enum EntitlementsByProductId: Storable {
   static var key: String {
     "store.entitlementsByProductId"
@@ -262,7 +293,7 @@ enum LatestEnrichment: Storable {
 /// Apple Search Ads attribution is install-scoped — the campaign that drove
 /// the install doesn't change when a user logs out and another user logs in
 /// on the same device. So all the AdServices state lives in
-/// `.appSpecificDocuments`, surviving `reset(duringIdentify:)`. The cached
+/// `.appSpecificDocuments`, surviving `reset()`. The cached
 /// attribution dict (``AdServicesAttributionDataStorage``) is re-applied to
 /// the new user's attributes after a reset so they pick up the same
 /// `apple_search_ads_*` / `acquisition_*` keys without re-fetching.
@@ -303,7 +334,7 @@ enum AdServicesAttributionUnsupportedStorage: Storable {
 }
 
 /// The decoded attribution payload from the backend, cached so we can
-/// re-apply it to a new user's attributes after `reset(duringIdentify:)`.
+/// re-apply it to a new user's attributes after `reset()`.
 /// Install-scoped: the same campaign keys apply to whichever user is logged
 /// in on this install.
 enum AdServicesAttributionDataStorage: Storable {
@@ -344,6 +375,14 @@ enum PendingStripeCheckoutPollStorage: Storable {
   }
   static var directory: SearchPathDirectory = .userSpecificDocuments
   typealias Value = PendingStripeCheckoutPollState
+}
+
+enum PendingTeleportStorage: Storable {
+  static var key: String {
+    "store.PendingTeleportStorage"
+  }
+  static var directory: SearchPathDirectory = .userSpecificDocuments
+  typealias Value = PendingTeleportState
 }
 
 enum LatestCustomerInfo: Storable {

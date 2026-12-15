@@ -9,6 +9,20 @@
 import Foundation
 import StoreKit
 
+#if canImport(WebKit)
+typealias TransactionPaywall = PaywallViewController
+#else
+/// watchOS and tvOS have no paywall to tell about the transaction.
+typealias TransactionPaywall = Never
+#endif
+
+/// Where StoreKit 1 payments are queued.
+protocol PaymentQueue: AnyObject {
+  func add(_ payment: SKPayment)
+}
+
+extension SKPaymentQueue: PaymentQueue {}
+
 final class ProductPurchaserSK1: NSObject, Purchasing {
   // MARK: Purchasing
   let coordinator: PurchasingCoordinator
@@ -26,11 +40,15 @@ final class ProductPurchaserSK1: NSObject, Purchasing {
   private let restoration = Restoration()
   private let shouldFinishTransaction: Bool
 
+  /// Where payments are queued. Tests pass one that reports a result as soon
+  /// as a payment is added.
+  private let payments: PaymentQueue
+
   // MARK: Dependencies
   private let storeKitManager: StoreKitManager
   private let receiptManager: ReceiptManager
   private let identityManager: IdentityManager
-  private let storage: Storage
+  private let observerModeTracker: ObserverModeTracker
   private let factory:
     HasExternalPurchaseControllerFactory
       & StoreTransactionFactory
@@ -47,17 +65,19 @@ final class ProductPurchaserSK1: NSObject, Purchasing {
     receiptManager: ReceiptManager,
     identityManager: IdentityManager,
     coordinator: PurchasingCoordinator,
-    storage: Storage,
+    observerModeTracker: ObserverModeTracker,
     factory: HasExternalPurchaseControllerFactory
       & StoreTransactionFactory
       & OptionsFactory
-      & TransactionManagerFactory
+      & TransactionManagerFactory,
+    payments: PaymentQueue = SKPaymentQueue.default()
   ) {
+    self.payments = payments
     self.coordinator = coordinator
     self.storeKitManager = storeKitManager
     self.receiptManager = receiptManager
     self.identityManager = identityManager
-    self.storage = storage
+    self.observerModeTracker = observerModeTracker
     self.factory = factory
     self.shouldFinishTransaction = shouldFinishTransactions
 
@@ -71,20 +91,15 @@ final class ProductPurchaserSK1: NSObject, Purchasing {
     guard let product = product.sk1Product else {
       return .failed(PurchaseError.noSk1Product)
     }
-    let task = Task {
-      return await withCheckedContinuation { continuation in
-        Task {
-          await coordinator.setCompletion { result in
-            continuation.resume(returning: result)
-          }
-        }
+    return await withCheckedContinuation { continuation in
+      // Set before the payment is queued, so its result can't arrive first.
+      coordinator.awaitResult(forProductId: product.productIdentifier) { result in
+        continuation.resume(returning: result)
       }
+      let payment = SKMutablePayment(product: product)
+      payment.applicationUsername = identityManager.appAccountToken?.uuidString
+      payments.add(payment)
     }
-    let payment = SKMutablePayment(product: product)
-    payment.applicationUsername = identityManager.appAccountToken?.uuidString
-    SKPaymentQueue.default().add(payment)
-
-    return await task.value
   }
 
   func restorePurchases() async -> RestorationResult {
@@ -136,7 +151,11 @@ extension ProductPurchaserSK1: SKPaymentTransactionObserver {
   ) {
     restoration.dispatchGroup.enter()
     Task {
+      #if canImport(WebKit)
       let paywallViewController = Superwall.shared.paywallViewController
+      #else
+      let paywallViewController: TransactionPaywall? = nil
+      #endif
 
       for transaction in transactions {
         await updatePurchaseCompletionBlock(
@@ -155,33 +174,30 @@ extension ProductPurchaserSK1: SKPaymentTransactionObserver {
     _ queue: SKPaymentQueue,
     removedTransactions transactions: [SKPaymentTransaction]
   ) {
-    var storedIds = storage.get(PurchasingProductIds.self) ?? []
-    for transaction in transactions {
-      if let id = storedIds.first(where: {
-        $0 == transaction.payment.productIdentifier
-      }) {
-        storedIds.remove(id)
-      }
-    }
-    storage.save(storedIds, forType: PurchasingProductIds.self)
+    observerModeTracker.removeFromQueue(
+      productIds: Set(transactions.map { $0.payment.productIdentifier })
+    )
   }
 
   /// Sends a `PurchaseResult` to the completion block and stores the latest purchased transaction.
   func updatePurchaseCompletionBlock(
     for skTransaction: SKPaymentTransaction,
-    paywallViewController: PaywallViewController? = nil
+    paywallViewController: TransactionPaywall? = nil
   ) async {
     // Only continue if using internal purchase controller, in a purchasing
     // state, or observing. The transaction may be readded to the queue if
     // finishing fails so we need to make sure we can re-finish the transaction.
     // It doesn't matter if purchased internally or externally.
-    let source = await coordinator.source
+    let purchase = coordinator.purchase
+    let source = purchase?.source
     if let source = source {
       switch source {
+      #if canImport(WebKit)
       case .internal:
         if factory.makeHasExternalPurchaseController() {
           return
         }
+      #endif
       case .purchaseFunc,
         .observeFunc:
         break
@@ -193,7 +209,7 @@ extension ProductPurchaserSK1: SKPaymentTransactionObserver {
       }
     }
 
-    let purchaseDate = await coordinator.purchaseDate
+    let purchaseDate = purchase?.purchaseDate
     let options = factory.makeSuperwallOptions()
 
     switch skTransaction.transactionState {
@@ -203,14 +219,9 @@ extension ProductPurchaserSK1: SKPaymentTransactionObserver {
       // a purchase that's been readded to the queue. Then start observing it.
       if source == nil,
         options.shouldObservePurchases {
-        var storedIds = storage.get(PurchasingProductIds.self) ?? []
-        let isExistingTransaction = storedIds.contains { $0 == skTransaction.payment.productIdentifier }
-        if !isExistingTransaction {
-          let transactionManager = factory.makeTransactionManager()
-          await transactionManager.observeSK1Transaction(for: skTransaction.payment.productIdentifier)
-          storedIds.insert(skTransaction.payment.productIdentifier)
-          storage.save(storedIds, forType: PurchasingProductIds.self)
-        }
+        await observerModeTracker.observeSK1Purchase(
+          ofProductId: skTransaction.payment.productIdentifier
+        )
       }
     case .purchased:
       finishTransaction(skTransaction)
@@ -245,17 +256,15 @@ extension ProductPurchaserSK1: SKPaymentTransactionObserver {
             break
           }
 
-          if #available(iOS 14, *) {
-            switch error.code {
-            case .overlayTimeout:
-              await trackTimeout(paywallViewController: paywallViewController)
-              return await coordinator.completePurchase(
-                of: skTransaction,
-                result: .cancelled
-              )
-            default:
-              break
-            }
+          switch error.code {
+          case .overlayTimeout:
+            await trackTimeout(paywallViewController: paywallViewController)
+            return await coordinator.completePurchase(
+              of: skTransaction,
+              result: .cancelled
+            )
+          default:
+            break
           }
         }
         await coordinator.completePurchase(
@@ -280,11 +289,11 @@ extension ProductPurchaserSK1: SKPaymentTransactionObserver {
     SKPaymentQueue.default().finishTransaction(skTransaction)
   }
 
-  private func trackTimeout(paywallViewController: PaywallViewController? = nil) async {
+  private func trackTimeout(paywallViewController: TransactionPaywall? = nil) async {
     var source: InternalSuperwallEvent.Transaction.Source = .internal
 
     var isObserved = false
-    switch await coordinator.source {
+    switch coordinator.purchase?.source {
     case .observeFunc:
       isObserved = true
       source = .external
@@ -294,9 +303,14 @@ extension ProductPurchaserSK1: SKPaymentTransactionObserver {
       break
     }
 
-    let trackedEvent = await InternalSuperwallEvent.Transaction(
+    #if canImport(WebKit)
+    let paywallInfo = await paywallViewController?.info ?? .empty()
+    #else
+    let paywallInfo = PaywallInfo.empty()
+    #endif
+    let trackedEvent = InternalSuperwallEvent.Transaction(
       state: .timeout,
-      paywallInfo: paywallViewController?.info ?? .empty(),
+      paywallInfo: paywallInfo,
       product: nil,
       transaction: nil,
       source: source,
@@ -304,7 +318,9 @@ extension ProductPurchaserSK1: SKPaymentTransactionObserver {
       storeKitVersion: .storeKit1
     )
     await Superwall.shared.track(trackedEvent)
+    #if canImport(WebKit)
     await paywallViewController?.webView.messageHandler.handle(.transactionTimeout)
+    #endif
   }
 
   /// Loads purchased products in the StoreKitManager if a purchase or restore has occurred.

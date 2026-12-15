@@ -5,9 +5,14 @@
 //  Created by Jordan Morgan on 20/08/2026.
 //
 
+#if canImport(WebKit)
 import Combine
 import Foundation
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 
 protocol CustomerCenterCustomerInfoProviding: AnyObject {
   func fetchCustomerInfo() async -> CustomerInfo
@@ -84,7 +89,7 @@ extension ProductDisplayInfo {
   ///   product StoreKit can't resolve. Ignored when `nil` or empty, leaving the usual fallbacks.
   init(_ product: StoreProduct, name: String? = nil) {
     var displayName: String?
-    if #available(iOS 15.0, *), let name = product.sk2Product?.displayName, !name.isEmpty {
+    if let name = product.sk2Product?.displayName, !name.isEmpty {
       displayName = name
     } else if let name = product.sk1Product?.localizedTitle, !name.isEmpty {
       displayName = name
@@ -93,7 +98,7 @@ extension ProductDisplayInfo {
       displayName = name
     }
     var isAutoRenewable: Bool?
-    if #available(iOS 15.0, *), let type = product.sk2Product?.type {
+    if let type = product.sk2Product?.type {
       isAutoRenewable = type == .autoRenewable
     }
     self.init(
@@ -110,7 +115,6 @@ extension ProductDisplayInfo {
 
 // MARK: - Live adapters
 
-@available(iOS 15.0, *)
 final class LiveCustomerInfoProvider: CustomerCenterCustomerInfoProviding {
   func fetchCustomerInfo() async -> CustomerInfo { await Superwall.shared.getCustomerInfo() }
   func refreshReceipts() async -> CustomerInfo {
@@ -119,7 +123,6 @@ final class LiveCustomerInfoProvider: CustomerCenterCustomerInfoProviding {
   }
   var customerInfoPublisher: AnyPublisher<CustomerInfo, Never> { Superwall.shared.$customerInfo.eraseToAnyPublisher() }
 }
-@available(iOS 15.0, *)
 struct LiveProductsProvider: CustomerCenterProductsProviding {
   let container: DependencyContainer
 
@@ -139,7 +142,7 @@ struct LiveProductsProvider: CustomerCenterProductsProviding {
       // Bounded deliberately: the endpoint's defaults are six retries with exponential backoff
       // and no timeout, and the cards are showing placeholders until this answers.
       let response = try await CatalogueCache.shared.products {
-        try await withCatalogueTimeout {
+        try await Self.withCatalogueTimeout {
           try await container.network.getSuperwallProducts()
         }
       }
@@ -185,23 +188,24 @@ struct LiveProductsProvider: CustomerCenterProductsProviding {
   }
 
   /// How long the catalogue gets before the screen gives up on prices and renders without them.
-  private static let catalogueTimeout: TimeInterval = 5
+  static let catalogueTimeout: TimeInterval = 5
 
-  func withCatalogueTimeout(
+  /// Gives `work` up to `seconds`, then stops waiting and throws.
+  ///
+  /// Gives up without waiting for `work` to stop: the request retries in a task of its own that
+  /// cancellation doesn't reach, so waiting for it to wind down would keep the cards on
+  /// placeholders through the whole retry schedule. It finishes in the background and its answer
+  /// is dropped.
+  static func withCatalogueTimeout(
+    seconds: TimeInterval = catalogueTimeout,
     _ work: @escaping () async throws -> SuperwallProductsResponse
   ) async throws -> SuperwallProductsResponse {
-    try await withThrowingTaskGroup(of: SuperwallProductsResponse.self) { group in
-      group.addTask { try await work() }
-      group.addTask {
-        try await Task.sleep(nanoseconds: UInt64(Self.catalogueTimeout * 1_000_000_000))
-        throw CancellationError()
-      }
-      defer { group.cancelAll() }
-      guard let first = try await group.next() else {
-        throw CancellationError()
-      }
-      return first
+    let request = Task { try await work() }
+    guard let response = try await CustomerCenterDeadline.value(of: request, within: seconds) else {
+      request.cancel()
+      throw CancellationError()
     }
+    return response
   }
 }
 /// Holds the Superwall catalogue for a short while.
@@ -211,7 +215,6 @@ struct LiveProductsProvider: CustomerCenterProductsProviding {
 /// catalogue several times inside one visit, for a product list that changes on the dashboard's
 /// timescale rather than the customer's. The window is deliberately short: long enough to cover a
 /// single visit, short enough that a price edit shows up the next time anyone opens the screen.
-@available(iOS 15.0, *)
 actor CatalogueCache {
   static let shared = CatalogueCache()
   static let ttl: TimeInterval = 5 * 60
@@ -259,35 +262,37 @@ actor CatalogueCache {
   }
 }
 
-@available(iOS 15.0, *)
 struct LiveRestorer: CustomerCenterRestoring {
   func restorePurchases() async -> RestorationResult {
     await Superwall.shared.restorePurchases(presentsFailureAlert: false)
   }
 }
 struct LiveURLOpener: CustomerCenterURLOpening {
-  var canOpenURLs: Bool { UIApplication.sharedApplication != nil }
-  func canOpen(_ url: URL) -> Bool { UIApplication.sharedApplication?.canOpenURL(url) ?? false }
-  func open(_ url: URL) { UIApplication.sharedApplication?.open(url) }
+  var canOpenURLs: Bool { PlatformApplication.sharedApplication != nil }
+  func canOpen(_ url: URL) -> Bool { PlatformApplication.sharedApplication?.canOpenURL(url) ?? false }
+  func open(_ url: URL) { PlatformApplication.sharedApplication?.open(url) }
 }
-@available(iOS 15.0, *)
 struct LiveEventTracker: CustomerCenterEventTracking {
   func track(_ event: Trackable) async { _ = await Superwall.shared.track(event) }
 }
-@available(iOS 15.0, *)
 struct LiveEnvironment: CustomerCenterEnvironmentProviding {
   let container: DependencyContainer
   let webManagementOverride: URL?
   var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+  #if os(macOS)
+  var osVersion: String { container.deviceHelper.osVersion }
+  var deviceModel: String { container.deviceHelper.model }
+  #else
   var osVersion: String { UIDevice.current.systemVersion }
   var deviceModel: String { UIDevice.current.model }
+  #endif
   var sdkVersion: String { SuperwallKit.sdkVersion }
   var userId: String { Superwall.shared.userId }
   /// Deliberately `DeviceHelper`'s detection rather than `ReceiptManager.isSandboxEnvironment`
-  /// directly: that static is only ever assigned inside an `#available(iOS 16.0, *)` branch, so on
+  /// directly: that static is only ever assigned inside an `#available(iOS 16.0, macOS 13.0, *)` branch, so on
   /// iOS 15 — the Customer Center's own floor — it stays nil and every sandbox check silently
-  /// reads `false`. `DeviceHelper` falls back to the simulator flag and the receipt URL, and also
-  /// accounts for test mode.
+  /// reads `false`. `DeviceHelper` falls back to the simulator flag and the receipt URL (the app's
+  /// signature on a Mac), and also accounts for test mode.
   var isSandbox: Bool { container.deviceHelper.isSandbox == "true" }
   var appStoreURL: URL? {
     let id = container.makeAppId() ?? ReceiptManager.appId.map(String.init)
@@ -306,7 +311,6 @@ struct LiveEnvironment: CustomerCenterEnvironmentProviding {
 }
 
 extension CustomerCenterDependencies {
-  @available(iOS 15.0, *)
   static func live(container: DependencyContainer, configuration: CustomerCenterConfiguration) -> CustomerCenterDependencies {
     CustomerCenterDependencies(
       customerInfo: LiveCustomerInfoProvider(),
@@ -330,3 +334,4 @@ enum RuntimeUtils {
     #endif
   }
 }
+#endif

@@ -199,21 +199,36 @@ enum InternalSuperwallEvent {
         else {
           continue
         }
-        let name = queryItem.name
-        let lowerCaseValue = value.lowercased()
-        if lowerCaseValue == "true" {
-          parameters[name] = true
-        } else if lowerCaseValue == "false" {
-          parameters[name] = false
-        } else if let int = Int(value) {
-          parameters[name] = int
-        } else if let double = Double(value) {
-          parameters[name] = double
-        } else {
-          parameters[name] = value
-        }
+        parameters[queryItem.name] = Self.typedQueryValue(value)
       }
       return parameters
+    }
+
+    /// Types a query value: `true`/`false` in any case, then a whole number, then a plain
+    /// decimal number, else the string. Hex (`0x10`), `inf` and `nan` stay strings: JSON
+    /// can't hold the last two, and none look like numbers to the person writing the link.
+    /// A whole number with too many digits to hold exactly, such as a long id, stays a string too.
+    static func typedQueryValue(_ value: String) -> Any {
+      let lowerCaseValue = value.lowercased()
+      if lowerCaseValue == "true" {
+        return true
+      } else if lowerCaseValue == "false" {
+        return false
+      } else if let int = Int(value) {
+        return int
+      } else if value.range(of: #"^[+-]?[0-9]+$"#, options: .regularExpression) != nil {
+        // Too long for an `Int`, which is 32 bits on some Apple Watches.
+        if let int = Int64(value) {
+          return int
+        }
+        return value
+      } else if
+        value.range(of: #"^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil,
+        let double = Double(value),
+        double.isFinite {
+        return double
+      }
+      return value
     }
   }
 
@@ -699,12 +714,28 @@ enum InternalSuperwallEvent {
     let source: Source
     let isObserved: Bool
     let storeKitVersion: SuperwallOptions.StoreKitVersion?
-    var store: ProductStore = .appStore
+    /// The store the transaction went through. When `nil`, it's `.custom`
+    /// for a custom product and `.appStore` for any other product.
+    var store: ProductStore?
     var demandScore: Int?
     var demandTier: String?
+    /// Whether the event may present a paywall from a campaign that uses it as a
+    /// trigger. Off for an abandon the SDK concludes rather than the buyer, such
+    /// as a checkout ended by its paywall closing.
+    var canTriggerPaywall = true
+
+    private var resolvedStore: ProductStore {
+      if let store = store {
+        return store
+      }
+      if product?.isCustomProduct == true {
+        return .custom
+      }
+      return .appStore
+    }
 
     var canImplicitlyTriggerPaywall: Bool {
-      if isObserved {
+      if isObserved || !canTriggerPaywall {
         return false
       }
       return superwallEvent.canImplicitlyTriggerPaywall
@@ -727,14 +758,11 @@ enum InternalSuperwallEvent {
     }
 
     func getSuperwallParameters() async -> [String: Any] {
-      var storefrontCountryCode = ""
-      var storefrontId = ""
-      if #available(iOS 15.0, *) {
-        storefrontCountryCode = await Storefront.current?.countryCode ?? ""
-        storefrontId = await Storefront.current?.id ?? ""
-      }
+      let storefront = await Storefront.current
+      let storefrontCountryCode = storefront?.countryCode ?? ""
+      let storefrontId = storefront?.id ?? ""
       var placementParams: [String: Any] = [
-        "store": store.description,
+        "store": resolvedStore.description,
         "source": source.rawValue
       ]
       if let storeKitVersion = storeKitVersion {
@@ -1040,6 +1068,47 @@ enum InternalSuperwallEvent {
         "product_identifier": productId
       ]
       params += await paywallInfo.placementParams()
+      return params
+    }
+  }
+
+  struct TeleportOpen: TrackableSuperwallEvent {
+    let paywallInfo: PaywallInfo
+
+    var superwallEvent: SuperwallEvent {
+      return .teleportOpen(paywallInfo: paywallInfo)
+    }
+
+    var audienceFilterParams: [String: Any] {
+      return paywallInfo.audienceFilterParams()
+    }
+
+    func getSuperwallParameters() async -> [String: Any] {
+      // No URL: a teleport link's path carries its sealed teleport.
+      return await paywallInfo.placementParams()
+    }
+  }
+
+  struct TeleportReturn: TrackableSuperwallEvent {
+    /// The ``PaywallInfo`` of the presented paywall, if one is presented when the return link opens
+    /// the app.
+    let paywallInfo: PaywallInfo?
+    /// Why the web flow sent the user back, as it put it in the link, such as `purchased` or `closed`.
+    let reason: String?
+
+    var superwallEvent: SuperwallEvent {
+      return .teleportReturn(paywallInfo: paywallInfo)
+    }
+
+    var audienceFilterParams: [String: Any] {
+      return paywallInfo?.audienceFilterParams() ?? [:]
+    }
+
+    func getSuperwallParameters() async -> [String: Any] {
+      var params = await paywallInfo?.placementParams() ?? [:]
+      if let reason {
+        params["reason"] = reason
+      }
       return params
     }
   }

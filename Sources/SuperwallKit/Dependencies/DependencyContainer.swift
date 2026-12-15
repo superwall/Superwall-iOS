@@ -6,8 +6,13 @@
 //
 // swiftlint:disable function_body_length file_length
 
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import Combine
+import UserNotifications
 
 /// Contains all of the SDK's core utility objects that are normally directly injected as dependencies.
 ///
@@ -22,15 +27,21 @@ final class DependencyContainer {
   var identityManager: IdentityManager!
   var storeKitManager: StoreKitManager!
   var appSessionManager: AppSessionManager!
+  var tcfConsentObserver: TCFConsentObserver!
   var storage: Storage!
   var network: Network!
   var paywallManager: PaywallManager!
   var paywallRequestManager: PaywallRequestManager!
   var deviceHelper: DeviceHelper!
   var placementsQueue: PlacementsQueue!
+  #if canImport(WebKit)
   var debugManager: DebugManager!
+  #endif
   var api: Api!
   var transactionManager: TransactionManager!
+  #if canImport(WebKit)
+  var customStoreCheckoutHandler: CustomStoreCheckoutHandler!
+  #endif
   var delegateAdapter: SuperwallDelegateAdapter!
   var purchaseManager: PurchaseManager!
   var receiptManager: ReceiptManager!
@@ -43,14 +54,16 @@ final class DependencyContainer {
   var deepLinkRouter: DeepLinkRouter!
   var attributionFetcher: AttributionFetcher!
   var testModeManager: TestModeManager!
+  var notificationTokenManager: NotificationTokenManager!
+  #if canImport(WebKit)
   let permissionHandler = PermissionHandler()
+  #endif
   let customCallbackRegistry = CustomCallbackRegistry()
   // swiftlint:enable implicitly_unwrapped_optional
   let paywallArchiveManager = PaywallArchiveManager()
 
-  // `CustomerCenterManager` is `@available(iOS 15.0, *)`, and stored properties can't carry an
-  // availability attribute, so the typed accessor below is backed by an untyped `Any?`.
-  private var _customerCenterManager: Any?
+  #if canImport(WebKit)
+  private var _customerCenterManager: CustomerCenterManager?
 
   /// Builds the dependencies backing the Customer Center and owns its presentation state.
   ///
@@ -59,15 +72,24 @@ final class DependencyContainer {
   /// main thread), while `CustomerCenterManager` is `@MainActor`. All production call sites
   /// (`Superwall.presentCustomerCenter`/`dismissCustomerCenter`/the Objective-C variant) are
   /// themselves `@MainActor`, so this accessor is only ever reached from the main actor.
-  @available(iOS 15.0, *)
   @MainActor
   var customerCenterManager: CustomerCenterManager {
-    if let manager = _customerCenterManager as? CustomerCenterManager {
+    if let manager = _customerCenterManager {
       return manager
     }
     let manager = CustomerCenterManager(container: self)
     _customerCenterManager = manager
     return manager
+  }
+
+  #endif
+  /// Whether the debugger is open. watchOS and tvOS have no debugger.
+  var isDebuggerLaunchedNow: Bool {
+    #if canImport(WebKit)
+    return debugManager.isDebuggerLaunched
+    #else
+    return false
+    #endif
   }
 
   init(
@@ -175,7 +197,7 @@ final class DependencyContainer {
     identityManager = IdentityManager(
       deviceHelper: deviceHelper,
       storage: storage,
-      configManager: configManager,
+      sdkContext: AppSdkContext(configManager: configManager),
       webEntitlementRedeemer: webEntitlementRedeemer
     ) { [weak self] newAttributes in
       Task { @MainActor in
@@ -188,16 +210,27 @@ final class DependencyContainer {
     mmpAttributionManager = MMPAttributionManager(
       network: network,
       storage: storage,
-      identityManager: identityManager
+      identityManager: identityManager,
+      configManager: configManager
     )
 
     testModeManager = TestModeManager(
       identityManager: identityManager,
       deviceHelper: deviceHelper,
-      storage: storage
+      storage: storage,
+      statusSink: SuperwallTestModeStatusSink(
+        hasExternalPurchaseController: { [unowned self] in
+          self.makeHasExternalPurchaseController()
+        },
+        grantedEntitlements: { [unowned self] in
+          self.entitlementsInfo.granted
+        }
+      )
     )
 
     deviceHelper.testModeManager = testModeManager
+
+    notificationTokenManager = makeNotificationTokenManager()
 
     appSessionManager = AppSessionManager(
       configManager: configManager,
@@ -206,6 +239,9 @@ final class DependencyContainer {
       delegate: self
     )
 
+    tcfConsentObserver = TCFConsentObserver()
+
+    #if canImport(WebKit)
     debugManager = DebugManager(
       storage: storage,
       factory: self
@@ -213,8 +249,18 @@ final class DependencyContainer {
     deepLinkRouter = DeepLinkRouter(
       webEntitlementRedeemer: webEntitlementRedeemer,
       debugManager: debugManager,
-      configManager: configManager
+      configManager: configManager,
+      storage: storage,
+      identityManager: identityManager
     )
+    #else
+    deepLinkRouter = DeepLinkRouter(
+      webEntitlementRedeemer: webEntitlementRedeemer,
+      configManager: configManager,
+      storage: storage,
+      identityManager: identityManager
+    )
+    #endif
     purchaseManager = PurchaseManager(
       storeKitVersion: options.storeKitVersion,
       storeKitManager: storeKitManager,
@@ -231,7 +277,52 @@ final class DependencyContainer {
       placementsQueue: placementsQueue,
       purchaseManager: purchaseManager,
       productsManager: productsManager,
+      postPurchaseRedeemer: webEntitlementRedeemer,
       factory: self
+    )
+    #if canImport(WebKit)
+    customStoreCheckoutHandler = CustomStoreCheckoutHandler(
+      transactionManager: transactionManager,
+      storeKitManager: storeKitManager,
+      factory: self
+    )
+    #endif
+  }
+}
+
+// MARK: - Notifications
+extension DependencyContainer {
+  private func makeNotificationTokenManager() -> NotificationTokenManager {
+    return NotificationTokenManager(
+      storage: storage,
+      notificationSettings: {
+        let settings: UNNotificationSettings = await UNUserNotificationCenter.current().notificationSettings()
+        return NotificationSettingsSnapshot(settings)
+      },
+      hasConfig: { [weak configManager] in
+        configManager?.config != nil
+      },
+      isFeatureEnabled: { [weak configManager] in
+        configManager?.config?.featureFlags.userNotifications == true
+      },
+      isTrackingAllowed: { [weak configManager] in
+        guard let configManager = configManager else {
+          return false
+        }
+        return configManager.options.eventTrackingBehavior != .none
+      },
+      identity: { [weak identityManager] in
+        NotificationTokenManager.Identity(
+          aliasId: identityManager?.aliasId ?? "",
+          appUserId: identityManager?.appUserId
+        )
+      },
+      deviceId: { [weak deviceHelper] in deviceHelper?.vendorId ?? "" },
+      track: { event, onDelivery in
+        await Superwall.shared.track(event, onDelivery: onDelivery).isQueuedForSending
+      },
+      appVersion: deviceHelper.appVersion,
+      sdkVersion: sdkVersion
     )
   }
 }
@@ -263,6 +354,7 @@ extension DependencyContainer: TestModeManagerFactory {
   }
 }
 
+#if canImport(WebKit)
 // MARK: - CacheFactory
 extension DependencyContainer: CacheFactory {
   func makeCache() -> PaywallViewControllerCache {
@@ -270,6 +362,7 @@ extension DependencyContainer: CacheFactory {
   }
 }
 
+#endif
 // MARK: - PaywallArchiveManagerFactory
 extension DependencyContainer: PaywallArchiveManagerFactory {
   func makePaywallArchiveManager() -> PaywallArchiveManager {
@@ -314,6 +407,7 @@ extension DependencyContainer: LocaleIdentifierFactory {
   }
 }
 
+#if canImport(WebKit)
 // MARK: - ViewControllerFactory
 extension DependencyContainer: ViewControllerFactory {
   @MainActor
@@ -330,7 +424,7 @@ extension DependencyContainer: ViewControllerFactory {
       customCallbackRegistry: customCallbackRegistry
     )
     let webView = SWWebView(
-      isMac: deviceHelper.isMac,
+      isiOSAppOnMac: deviceHelper.isiOSAppOnMac,
       messageHandler: messageHandler,
       isOnDeviceCacheEnabled: paywall.onDeviceCache == .enabled,
       factory: self
@@ -356,6 +450,7 @@ extension DependencyContainer: ViewControllerFactory {
     return paywallViewController
   }
 
+  #if !os(macOS)
   @MainActor
   func makeDebugViewController(withDatabaseId id: String?) -> DebugViewController {
     let viewController = DebugViewController(
@@ -370,18 +465,23 @@ extension DependencyContainer: ViewControllerFactory {
     viewController.modalPresentationStyle = .overFullScreen
     return viewController
   }
+  #endif
 }
 
 extension DependencyContainer: VariablesFactory {
   func makeJsonVariables(
     products: [ProductVariable]?,
     computedPropertyRequests: [ComputedPropertyRequest],
-    placement: PlacementData?
+    placement: PlacementData?,
+    interfaceStyle: String?
   ) async -> JSON {
-    let templateDeviceDict = await deviceHelper.getDeviceAttributes(
+    var templateDeviceDict = await deviceHelper.getDeviceAttributes(
       since: placement,
       computedPropertyRequests: computedPropertyRequests
     )
+    if let interfaceStyle = interfaceStyle {
+      templateDeviceDict["interfaceStyle"] = interfaceStyle
+    }
 
     return Variables(
       products: products,
@@ -392,6 +492,7 @@ extension DependencyContainer: VariablesFactory {
   }
 }
 
+#endif
 // MARK: - PaywallRequestFactory
 extension DependencyContainer: RequestFactory {
   func makePaywallRequest(
@@ -414,7 +515,7 @@ extension DependencyContainer: RequestFactory {
   func makePresentationRequest(
     _ presentationInfo: PresentationInfo,
     paywallOverrides: PaywallOverrides? = nil,
-    presenter: UIViewController? = nil,
+    presenter: PlatformViewController? = nil,
     isDebuggerLaunched: Bool? = nil,
     isPaywallPresented: Bool,
     type: PresentationRequestType
@@ -424,7 +525,7 @@ extension DependencyContainer: RequestFactory {
       presenter: presenter,
       paywallOverrides: paywallOverrides,
       flags: .init(
-        isDebuggerLaunched: isDebuggerLaunched ?? debugManager.isDebuggerLaunched,
+        isDebuggerLaunched: isDebuggerLaunched ?? isDebuggerLaunchedNow,
         subscriptionStatus: Superwall.shared.$subscriptionStatus.eraseToAnyPublisher(),
         isPaywallPresented: isPaywallPresented,
         type: type
@@ -549,7 +650,6 @@ extension DependencyContainer: StoreTransactionFactory {
     )
   }
 
-  @available(iOS 15.0, tvOS 15.0, watchOS 8.0, *)
   func makeStoreTransaction(from transaction: SK2Transaction) async -> StoreTransaction {
     return StoreTransaction(
       transaction: SK2StoreTransaction(transaction: transaction),
@@ -662,16 +762,14 @@ extension DependencyContainer: ReceiptFactory {
   }
 
   func isFreeTrialAvailable(for product: StoreProduct) async -> Bool {
-    // Check test mode override first
-    if testModeManager.isTestMode {
-      switch testModeManager.freeTrialOverride {
-      case .useDefault:
-        break
-      case .forceAvailable:
-        return true
-      case .forceUnavailable:
-        return false
-      }
+    // Check test mode override first. It's `.useDefault` while test mode is off.
+    switch testModeManager.freeTrialOverride {
+    case .useDefault:
+      break
+    case .forceAvailable:
+      return true
+    case .forceUnavailable:
+      return false
     }
     // Config can be published before the first purchases load finishes (see
     // `ConfigManager.fetchConfiguration`). Only the upgrade check inside reads
@@ -745,8 +843,12 @@ extension DependencyContainer: RestoreAccessFactory {
 
 // MARK: - ConfigStateFactory
 extension DependencyContainer: ConfigStateFactory {
-  func makeConfigState() -> CurrentValueSubject<ConfigState, any Error> {
-    return configManager.configState
+  func waitForConfig() async throws -> Config {
+    return try await configManager.configOrThrow()
+  }
+
+  func currentConfig() -> Config? {
+    return configManager.config
   }
 }
 

@@ -5,7 +5,12 @@
 //  Created by Yusuf Tör on 04/03/2022.
 //
 
+#if canImport(WebKit)
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import Combine
 import SafariServices
 
@@ -42,7 +47,7 @@ extension Superwall {
         on: presenter,
         unsavedOccurrence: paywallComponents.audienceOutcome.unsavedOccurrence,
         debugInfo: paywallComponents.debugInfo,
-        request: request,
+        request: paywallComponents.request,
         paywallStatePublisher: publisher
       )
     } catch {
@@ -66,3 +71,4 @@ extension Superwall {
     }
   }
 }
+#endif

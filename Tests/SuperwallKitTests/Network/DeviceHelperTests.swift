@@ -26,6 +26,18 @@ struct DeviceHelperTests {
     )
   }
 
+  /// The SDK needs Swift 6.2 to build. In the Swift 5 language mode it builds in, a
+  /// Swift 6 compiler reports its language version as 5.10.
+  @Test func swiftAndCompilerVersions_matchTheToolchainFloor() {
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(gate: Gate(false))
+    withExtendedLifetime(dependencyContainer) {
+      #expect(["5.10", "6.2"].contains(deviceHelper.currentSwiftVersion()))
+      let compilerVersion = deviceHelper.currentCompilerVersion()
+      #expect(compilerVersion != "Unknown")
+      #expect(compilerVersion.compare("6.2", options: .numeric) != .orderedAscending)
+    }
+  }
+
   @Test func makePaddedSdkVersion_withBeta() {
     let version = "3.0.0-beta.1"
     let paddedVersion = DeviceHelper.makePaddedVersion(using: version)
@@ -48,6 +60,31 @@ struct DeviceHelperTests {
     let version = "3.10.1"
     let paddedVersion = DeviceHelper.makePaddedVersion(using: version)
     #expect(paddedVersion == "003.010.001")
+  }
+
+  /// Cases shared with the other Superwall SDKs, which must pad versions the same way.
+  @Test func makePaddedVersion_matchesSharedCases() {
+    let cases: [String: String] = [
+      "1.2.3": "001.002.003",
+      "1.2.3-beta.4": "001.002.003-beta.004",
+      "": "",
+      "-beta": "000",
+      "1..2": "001.002",
+      "1.2.3-.1": "001.002.003-1",
+      "1-.": "001",
+      "\u{0661}.\u{0662}.\u{0663}": "000.000.000",
+      "99999999999999999999.1": "000.001"
+    ]
+    for (version, padded) in cases {
+      #expect(DeviceHelper.makePaddedVersion(using: version) == padded, "\(version)")
+    }
+  }
+
+  @Test func makePaddedVersion_keepsNumbersAbove32Bits() {
+    #expect(DeviceHelper.makePaddedVersion(using: "2147483648.0.0") == "2147483648.000.000")
+    #expect(
+      DeviceHelper.makePaddedVersion(using: "1.2.3-beta.99999999999") == "001.002.003-beta.99999999999"
+    )
   }
 
   @Test func makePaddedSdkVersion_rc() {
@@ -356,7 +393,8 @@ struct DeviceHelperTests {
   /// Builds a `DeviceHelper` with an injected gate. The container is returned
   /// alongside because the helper only holds its factory `unowned`.
   private func makeDeviceHelper(
-    gate: Gate
+    gate: Gate,
+    ipCollector: DeviceIPCollector? = nil
   ) -> (DeviceHelper, DependencyContainer) {
     let dependencyContainer = DependencyContainer()
     let deviceHelper = DeviceHelper(
@@ -366,9 +404,479 @@ struct DeviceHelperTests {
       entitlementsInfo: dependencyContainer.entitlementsInfo,
       receiptManager: dependencyContainer.receiptManager,
       factory: dependencyContainer,
+      ipCollector: ipCollector,
       isUIKitReadSafe: { gate.isOpen }
     )
     return (deviceHelper, dependencyContainer)
+  }
+
+  /// Cached enrichment can carry IP observations that have since gone stale.
+  /// Only fresh ones may reach the device attributes, and `ipAddress` passes
+  /// through as the enrichment sent it.
+  private func makeIPEnrichment() -> Enrichment {
+    return Enrichment(
+      user: JSON([:]),
+      device: JSON([
+        "ipV4": "1.1.1.1",
+        "ipV4ObservedAt": "2000-01-01T00:00:00Z",
+        "ipV6": "2001:db8::1",
+        "ipV6ObservedAt": "2026-09-15T20:40:00Z",
+        "ipAddress": "1.1.1.1"
+      ])
+    )
+  }
+
+  private func makeConfig(mmpEnabled: Bool) -> Config {
+    var config = Config.stub()
+    config.attribution = Attribution(
+      appleSearchAds: AppleSearchAds(enabled: true),
+      mmp: MMPAttribution(enabled: mmpEnabled)
+    )
+    return config
+  }
+
+  private func setMMPFlag(_ isEnabled: Bool, on dependencyContainer: DependencyContainer) {
+    dependencyContainer.configManager.store.update(ConfigUpdate.retrieved(makeConfig(mmpEnabled: isEnabled)))
+  }
+
+  /// On a cold launch the first enrichment is read before config arrives. Its
+  /// IPs must still count once config turns the MMP on, and config arriving
+  /// must start the IPv4 lookup without waiting for another read.
+  @Test func coldLaunch_keepsEnrichmentIPsAndStartsLookupWhenConfigArrives() async {
+    let now = Date(timeIntervalSince1970: 1_789_505_000)
+    let fetches = FetchCount()
+    let collector = DeviceIPCollector(
+      fetches: [{
+        await fetches.increment()
+        return [:]
+      }],
+      now: { now }
+    )
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    deviceHelper.enrichment = makeIPEnrichment()
+
+    let beforeConfig = await deviceHelper.getTemplateDevice()
+    #expect(beforeConfig["ipV6"] == nil)
+    #expect(await fetches.count == 0)
+
+    let config = makeConfig(mmpEnabled: true)
+    await deviceHelper.startIPCollectionIfEnabled(for: config)?.value
+    #expect(await fetches.count == 1)
+
+    dependencyContainer.configManager.store.update(ConfigUpdate.retrieved(config))
+    deviceHelper.enrichment = nil
+    let afterConfig = await deviceHelper.getTemplateDevice()
+    #expect(afterConfig["ipV6"] as? String == "2001:db8::1")
+  }
+
+  @Test func configWithMMPOff_doesNotStartLookup() {
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(gate: Gate(true))
+    _ = dependencyContainer
+    #expect(deviceHelper.startIPCollectionIfEnabled(for: makeConfig(mmpEnabled: false)) == nil)
+  }
+
+  private actor FetchCount {
+    var count = 0
+    func increment() {
+      count += 1
+    }
+  }
+
+  @Test func templateDevice_dropsStaleIPObservations() async {
+    let now = Date(timeIntervalSince1970: 1_789_505_000)
+    let collector = DeviceIPCollector(fetches: [], now: { now })
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    setMMPFlag(true, on: dependencyContainer)
+    deviceHelper.enrichment = makeIPEnrichment()
+
+    let template = await deviceHelper.getTemplateDevice()
+
+    #expect(template["ipV4"] == nil)
+    #expect(template["ipV4ObservedAt"] == nil)
+    #expect(template["ipV6"] as? String == "2001:db8::1")
+    #expect(template["ipV6ObservedAt"] as? String == "2026-09-15T20:40:00Z")
+    #expect(template["ipAddress"] as? String == "1.1.1.1")
+  }
+
+  /// IP collection is off unless the backend turns on the MMP flag: no lookup
+  /// is started and no `ipV4`/`ipV6` attributes are exposed.
+  @Test func templateDevice_withoutMMPFlag_skipsIPCollection() async {
+    let now = Date(timeIntervalSince1970: 1_789_505_000)
+    let collector = DeviceIPCollector(fetches: [{ [:] }], now: { now })
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    setMMPFlag(false, on: dependencyContainer)
+    deviceHelper.enrichment = makeIPEnrichment()
+
+    let template = await deviceHelper.getTemplateDevice()
+
+    #expect(template["ipV4"] == nil)
+    #expect(template["ipV6"] == nil)
+    #expect(template["ipV6ObservedAt"] == nil)
+    #expect(template["ipAddress"] as? String == "1.1.1.1")
+    // A lookup would have been started, so this one wouldn't be skipped.
+    #expect(await collector.refreshIfNeeded() != nil)
+  }
+
+  private func setAppsflyerId(on dependencyContainer: DependencyContainer) {
+    dependencyContainer.storage.save(["appsflyerId": "af-1"], forType: IntegrationAttributes.self)
+  }
+
+  /// With an AppsFlyer ID set and the MMP off, a device on IPv6 looks up its
+  /// IPv4 address, and only the IPv4 address is exposed.
+  @Test func templateDevice_withAppsflyerIdOnIPv6_looksUpIPv4Only() async {
+    let now = Date(timeIntervalSince1970: 1_789_505_000)
+    let ipV4Fetches = FetchCount()
+    let ipV6Fetches = FetchCount()
+    let collector = DeviceIPCollector(
+      ipV4Fetch: {
+        await ipV4Fetches.increment()
+        return ["ipV4": "8.8.8.8", "ipV4ObservedAt": "2026-09-15T20:43:00Z"]
+      },
+      ipV6Fetch: {
+        await ipV6Fetches.increment()
+        return [:]
+      },
+      now: { now }
+    )
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    setMMPFlag(false, on: dependencyContainer)
+    setAppsflyerId(on: dependencyContainer)
+    let device = ["ipAddress": "2001:db8::1", "ipAddressObservedAt": "2026-09-15T20:40:00Z"]
+    deviceHelper.enrichment = Enrichment(user: JSON([:]), device: JSON(device))
+    await collector.record(device)
+
+    await deviceHelper.startIPCollectionIfEnabled()?.value
+    let template = await deviceHelper.getTemplateDevice()
+
+    #expect(await ipV4Fetches.count == 1)
+    #expect(await ipV6Fetches.count == 0)
+    #expect(template["ipV4"] as? String == "8.8.8.8")
+    #expect(template["ipV4ObservedAt"] as? String == "2026-09-15T20:43:00Z")
+    #expect(template["ipV6"] == nil)
+    #expect(template["ipV6ObservedAt"] == nil)
+  }
+
+  /// Setting an AppsFlyer ID starts the IPv4 lookup straight away, rather than
+  /// waiting for the next time the device attributes are built.
+  @Test func settingAppsflyerId_startsIPv4Lookup() async {
+    let (lookups, lookupStarted) = AsyncStream<Void>.makeStream()
+    let collector = DeviceIPCollector(
+      ipV4Fetch: {
+        lookupStarted.yield()
+        return [:]
+      },
+      ipV6Fetch: { [:] }
+    )
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    dependencyContainer.storage.delete(IntegrationAttributes.self)
+    let fetcher = AttributionFetcher(
+      storage: dependencyContainer.storage,
+      deviceHelper: deviceHelper,
+      webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
+      vendorIdProvider: { "vendor-1" },
+      attStatusProvider: { 3 },
+      idfaProvider: { nil },
+      syncUserAttributes: { _ in }
+    )
+    defer { fetcher.cancelPendingOperations() }
+    await collector.record(["ipAddress": "2001:db8::1", "ipAddressObservedAt": Date().isoString])
+
+    fetcher.mergeIntegrationAttributes(attributes: ["appsflyerId": "af-1"])
+    // Ends the wait, failing the test, if the lookup never starts.
+    let timeout = Task {
+      try? await Task.sleep(nanoseconds: 5_000_000_000)
+      lookupStarted.finish()
+    }
+    defer { timeout.cancel() }
+
+    var iterator = lookups.makeAsyncIterator()
+    #expect(await iterator.next() != nil)
+  }
+
+  /// With the MMP on, an AppsFlyer ID doesn't narrow collection: both lookups
+  /// run and both addresses are exposed.
+  @Test func templateDevice_withMMPAndAppsflyerId_collectsBothFamilies() async {
+    let now = Date(timeIntervalSince1970: 1_789_505_000)
+    let ipV4Fetches = FetchCount()
+    let ipV6Fetches = FetchCount()
+    let collector = DeviceIPCollector(
+      ipV4Fetch: {
+        await ipV4Fetches.increment()
+        return ["ipV4": "8.8.8.8", "ipV4ObservedAt": "2026-09-15T20:43:00Z"]
+      },
+      ipV6Fetch: {
+        await ipV6Fetches.increment()
+        return ["ipV6": "2001:db8::1", "ipV6ObservedAt": "2026-09-15T20:43:00Z"]
+      },
+      now: { now }
+    )
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    setMMPFlag(true, on: dependencyContainer)
+    setAppsflyerId(on: dependencyContainer)
+
+    await deviceHelper.startIPCollectionIfEnabled()?.value
+    let template = await deviceHelper.getTemplateDevice()
+
+    #expect(await ipV4Fetches.count == 1)
+    #expect(await ipV6Fetches.count == 1)
+    #expect(template["ipV4"] as? String == "8.8.8.8")
+    #expect(template["ipV6"] as? String == "2001:db8::1")
+  }
+
+  // MARK: - MMP install match addresses
+
+  private func makeCountingCollector(_ fetches: FetchCount, onFetch: @escaping () -> Void = {}) -> DeviceIPCollector {
+    return DeviceIPCollector(
+      ipV4Fetch: {
+        await fetches.increment()
+        onFetch()
+        return ["ipV4": "8.8.8.8", "ipV4ObservedAt": "2026-09-15T20:43:00Z"]
+      },
+      ipV6Fetch: {
+        await fetches.increment()
+        return ["ipV6": "2001:db8::2", "ipV6ObservedAt": "2026-09-15T20:43:00Z"]
+      },
+      now: { Date(timeIntervalSince1970: 1_789_505_000) }
+    )
+  }
+
+  /// The match waits for the lookups and carries both families.
+  @Test func mmpMatchAddresses_withMMPOn_returnsBothFamilies() async {
+    let fetches = FetchCount()
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: makeCountingCollector(fetches)
+    )
+    setMMPFlag(true, on: dependencyContainer)
+
+    let addresses = await deviceHelper.ipAttributesForMMPMatch()
+
+    #expect(addresses["ipV4"] == "8.8.8.8")
+    #expect(addresses["ipV6"] == "2001:db8::2")
+    #expect(addresses["ipV6ObservedAt"] == "2026-09-15T20:43:00Z")
+    #expect(await fetches.count == 2)
+  }
+
+  /// AppsFlyer alone doesn't put addresses on the MMP match.
+  @Test func mmpMatchAddresses_withMMPOff_returnsNothing() async {
+    let fetches = FetchCount()
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: makeCountingCollector(fetches)
+    )
+    setMMPFlag(false, on: dependencyContainer)
+    setAppsflyerId(on: dependencyContainer)
+
+    #expect(await deviceHelper.ipAttributesForMMPMatch().isEmpty)
+    #expect(await fetches.count == 0)
+  }
+
+  /// `configState` can briefly lag the store while another thread is still
+  /// publishing. The gate reads the store, so the MMP being turned off counts
+  /// straight away.
+  @Test func mmpMatchAddresses_whenPublishedStateLagsTheStore_followsTheStore() async {
+    let fetches = FetchCount()
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: makeCountingCollector(fetches)
+    )
+    setMMPFlag(false, on: dependencyContainer)
+    // Stands in for a publication that hasn't caught up yet.
+    dependencyContainer.configManager.configState.send(.retrieved(makeConfig(mmpEnabled: true)))
+
+    #expect(await deviceHelper.ipAttributesForMMPMatch().isEmpty)
+    #expect(await fetches.count == 0)
+  }
+
+  @Test func mmpMatchAddresses_withEventTrackingOff_returnsNothing() async {
+    let fetches = FetchCount()
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: makeCountingCollector(fetches)
+    )
+    dependencyContainer.configManager.options.eventTrackingBehavior = .none
+    setMMPFlag(true, on: dependencyContainer)
+
+    #expect(await deviceHelper.ipAttributesForMMPMatch().isEmpty)
+    #expect(await fetches.count == 0)
+  }
+
+  private final class ContainerBox: @unchecked Sendable {
+    var container: DependencyContainer?
+  }
+
+  /// Turning tracking off while the lookups run keeps the addresses off the match.
+  @Test func mmpMatchAddresses_whenTrackingTurnsOffDuringTheWait_returnsNothing() async {
+    let fetches = FetchCount()
+    let box = ContainerBox()
+    let collector = makeCountingCollector(fetches) {
+      box.container?.configManager.options.eventTrackingBehavior = .none
+    }
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    box.container = dependencyContainer
+    setMMPFlag(true, on: dependencyContainer)
+
+    #expect(await deviceHelper.ipAttributesForMMPMatch().isEmpty)
+    #expect(await fetches.count == 2)
+  }
+
+  /// Turning tracking off while the lookups run stops the match request
+  /// itself, not just its addresses.
+  @Test func mmpMatchRequest_whenTrackingTurnsOffDuringTheWait_isNotSent() async {
+    let fetches = FetchCount()
+    let box = ContainerBox()
+    let collector = makeCountingCollector(fetches) {
+      box.container?.configManager.options.eventTrackingBehavior = .none
+    }
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    box.container = dependencyContainer
+    // Other parts of the container hold `unowned` references to the device
+    // helper it made, so keep that one alive while the request uses this one.
+    let originalDeviceHelper: DeviceHelper = dependencyContainer.deviceHelper
+    defer { withExtendedLifetime(originalDeviceHelper) {} }
+    dependencyContainer.deviceHelper = deviceHelper
+    setMMPFlag(true, on: dependencyContainer)
+
+    await #expect(throws: MMPMatchError.trackingDisabled) {
+      _ = try await dependencyContainer.network.matchMMPInstall(
+        idfa: nil,
+        advertiserTrackingEnabled: false,
+        applicationTrackingEnabled: true
+      )
+    }
+    // Tracking was on when the request started, so it did wait for the lookups.
+    #expect(await fetches.count == 2)
+  }
+
+  private func makeMatchRequest(attStatus: Int?) -> MMPMatchRequest {
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(gate: Gate(true))
+    deviceHelper.attStatusProvider = { attStatus }
+    return dependencyContainer.network.makeMMPMatchRequest(
+      idfa: nil,
+      advertiserTrackingEnabled: false,
+      applicationTrackingEnabled: true,
+      appUserId: nil,
+      vendorId: "vendor-1",
+      deviceHelper: deviceHelper,
+      metadata: [:],
+      ipAttributes: [:]
+    )
+  }
+
+  private func sentBody(of request: MMPMatchRequest) throws -> [String: Any] {
+    let endpoint = Endpoint.matchMMPInstall(request: request)
+    let data = try #require(endpoint.components?.bodyData)
+    return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+  }
+
+  /// `advertiserTrackingEnabled` is false both before the user is asked and
+  /// after they refuse, so the match request also carries the ATT status.
+  @Test(arguments: [0, 1, 2, 3])
+  func mmpMatchRequest_carriesTheATTStatus(status: Int) throws {
+    let request = makeMatchRequest(attStatus: status)
+
+    #expect(request.attStatus == String(status))
+    #expect(try sentBody(of: request)["attStatus"] as? String == String(status))
+  }
+
+  /// With no ATT status to read, the request leaves it out.
+  @Test func mmpMatchRequest_withNoATTStatus_leavesItOut() throws {
+    let request = makeMatchRequest(attStatus: nil)
+
+    #expect(request.attStatus == nil)
+    #expect(try sentBody(of: request).keys.contains("attStatus") == false)
+  }
+
+  /// The lookups only serve install attribution, which the `.none` opt-out
+  /// skips, so nothing is looked up or exposed even with the MMP on and an
+  /// AppsFlyer ID set.
+  @Test func templateDevice_withEventTrackingOff_skipsIPCollection() async {
+    let now = Date(timeIntervalSince1970: 1_789_505_000)
+    let fetches = FetchCount()
+    let collector = DeviceIPCollector(
+      ipV4Fetch: {
+        await fetches.increment()
+        return ["ipV4": "8.8.8.8", "ipV4ObservedAt": "2026-09-15T20:43:00Z"]
+      },
+      ipV6Fetch: {
+        await fetches.increment()
+        return ["ipV6": "2001:db8::2", "ipV6ObservedAt": "2026-09-15T20:43:00Z"]
+      },
+      now: { now }
+    )
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    dependencyContainer.configManager.options.eventTrackingBehavior = .none
+    setMMPFlag(true, on: dependencyContainer)
+    setAppsflyerId(on: dependencyContainer)
+    deviceHelper.enrichment = makeIPEnrichment()
+
+    #expect(deviceHelper.startIPCollectionIfEnabled() == nil)
+    let template = await deviceHelper.getTemplateDevice()
+
+    #expect(template["ipV4"] == nil)
+    #expect(template["ipV6"] == nil)
+    #expect(template["ipV6ObservedAt"] == nil)
+    #expect(await fetches.count == 0)
+  }
+
+  /// On an IPv4 network the enrichment already shows the IPv4 address, so an
+  /// AppsFlyer app doesn't look it up.
+  @Test func templateDevice_withAppsflyerIdOnIPv4_skipsLookup() async {
+    let now = Date(timeIntervalSince1970: 1_789_505_000)
+    let ipV4Fetches = FetchCount()
+    let collector = DeviceIPCollector(
+      ipV4Fetch: {
+        await ipV4Fetches.increment()
+        return [:]
+      },
+      ipV6Fetch: { [:] },
+      now: { now }
+    )
+    let (deviceHelper, dependencyContainer) = makeDeviceHelper(
+      gate: Gate(true),
+      ipCollector: collector
+    )
+    setMMPFlag(false, on: dependencyContainer)
+    setAppsflyerId(on: dependencyContainer)
+    deviceHelper.enrichment = Enrichment(
+      user: JSON([:]),
+      device: JSON(["ipAddress": "1.1.1.1", "ipAddressObservedAt": "2026-09-15T20:40:00Z"])
+    )
+
+    let template = await deviceHelper.getTemplateDevice()
+
+    #expect(template["ipV4"] as? String == "1.1.1.1")
+    #expect(template["ipV6"] == nil)
+    #expect(await ipV4Fetches.count == 0)
+    // A lookup would have been started, so this one wouldn't be skipped.
+    #expect(await collector.refreshIfNeeded(families: [4]) != nil)
   }
 
   private func expectedLiveValues() async -> (

@@ -11,6 +11,8 @@ import Foundation
 final class FakePermissionHandler: PermissionHandling {
   var permissionToReturn: PermissionStatus = .granted
   var requestedPermissions: [PermissionType] = []
+  /// Runs while the request is in flight, e.g. to change what the user answered.
+  var onRequest: ((PermissionType) -> Void)?
 
   func hasPermission(_ permission: PermissionType) async -> PermissionStatus {
     return permissionToReturn
@@ -18,6 +20,7 @@ final class FakePermissionHandler: PermissionHandling {
 
   func requestPermission(_ permission: PermissionType) async -> PermissionStatus {
     requestedPermissions.append(permission)
+    onRequest?(permission)
     return permissionToReturn
   }
 }
@@ -25,18 +28,19 @@ final class FakePermissionHandler: PermissionHandling {
 final class FakeWebView: SWWebView {
   var willHandleJs = false
   var evaluatedScripts: [String] = []
+  /// Set to have scripts finish as they would on a page. Called with each
+  /// script once its completion handler has run.
+  var afterScriptCompletes: ((String) -> Void)?
 
-  #if compiler(>=6.0)
   override func evaluateJavaScript(_ javaScriptString: String, completionHandler: (@MainActor (Any?, (any Error)?) -> Void)? = nil) {
     willHandleJs = true
     evaluatedScripts.append(javaScriptString)
+    guard let afterScriptCompletes, let completionHandler else {
+      return
+    }
+    completionHandler(nil, nil)
+    afterScriptCompletes(javaScriptString)
   }
-  #else
-  override func evaluateJavaScript(_ javaScriptString: String, completionHandler: ((Any?, (any Error)?) -> Void)? = nil) {
-    willHandleJs = true
-    evaluatedScripts.append(javaScriptString)
-  }
-  #endif
 }
 
 final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
@@ -44,12 +48,18 @@ final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
   var didPresentSafariInApp = false
   var didOpenDeepLink = false
   var deepLinkShouldDismiss: Bool?
+  var teleportWatch: TeleportReturnCover.Watch?
+  var didDrawWaitingScreen = false
+  var didOpenAsTeleport = false
   var didPresentSafariExternal = false
   var didRequestReview = false
   var didOpenPaymentSheet = false
   var stripeCheckoutSubmit: (checkoutContextId: String, productId: String)?
   var stripeCheckoutComplete: (checkoutContextId: String, productId: String)?
+  var stripeCheckoutCompleteShouldDismiss: Bool?
   var stripeCheckoutAbandon: (checkoutContextId: String, productId: String)?
+  var customStoreCheckouts: [CustomStoreCheckout] = []
+  var openedTeleports: [PendingTeleportState] = []
 
   var request: PresentationRequest?
 
@@ -62,6 +72,10 @@ final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
   var loadingState: SuperwallKit.PaywallLoadingState = .loadingURL
 
   var isActive = false
+
+  var templateInterfaceStyle: String?
+
+  var pageRestartCount = 0
 
   init(
     paywallInfo: SuperwallKit.PaywallInfo,
@@ -84,8 +98,27 @@ final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
     didPresentSafariInApp = true
   }
 
-  func presentSafariExternal(_ url: URL) {
+  func startTeleportWatch(_ watch: TeleportReturnCover.Watch) {
+    teleportWatch = watch
+  }
+
+  func endTeleportWatch() {
+    teleportWatch = nil
+  }
+
+  func teleportDidOpen(_ teleport: PendingTeleportState) {
+    openedTeleports.append(teleport)
+  }
+
+  var startedCheckouts: [String] = []
+  func handleStripeCheckoutStart(checkoutContextId: String) {
+    startedCheckouts.append(checkoutContextId)
+  }
+
+  func presentSafariExternal(_ url: URL, drawsWaitingScreen: Bool, isTeleport: Bool) {
     didPresentSafariExternal = true
+    didDrawWaitingScreen = drawsWaitingScreen
+    didOpenAsTeleport = isTeleport
   }
 
   func requestReview(type: ReviewType) {
@@ -102,14 +135,48 @@ final class PaywallMessageHandlerDelegateMock: PaywallMessageHandlerDelegate {
 
   func handleStripeCheckoutComplete(
     checkoutContextId: String,
-    productId: String
+    productId: String,
+    shouldDismiss: Bool?
   ) {
     stripeCheckoutComplete = (checkoutContextId, productId)
+    stripeCheckoutCompleteShouldDismiss = shouldDismiss
   }
 
   func handleStripeCheckoutAbandon(checkoutContextId: String, productId: String) {
     stripeCheckoutAbandon = (checkoutContextId, productId)
   }
 
-  func revealWebViewBehindSpinner() {}
+  func handleCustomStoreCheckout(_ checkout: CustomStoreCheckout) {
+    customStoreCheckouts.append(checkout)
+  }
+
+  var didRevealWebViewBehindSpinner = false
+
+  func webContentDidLoad() {
+    if loadingState == .manualLoading {
+      didRevealWebViewBehindSpinner = true
+    } else {
+      loadingState = .ready
+    }
+  }
+
+  func paywallJSVersionReceived(_ version: String?) {
+    paywall.paywalljsVersion = version
+  }
+
+  func webViewLoadEnded(at date: Date) {
+    paywall.webviewLoadingInfo.endAt = date
+  }
+
+  func webViewLoadFailed(at date: Date) {
+    paywall.webviewLoadingInfo.failAt = date
+  }
+}
+
+extension PaywallMessageHandlerDelegateMock: SWWebViewDelegate {
+  func webViewDidFail() {}
+
+  func webViewPageDidRestart() {
+    pageRestartCount += 1
+  }
 }

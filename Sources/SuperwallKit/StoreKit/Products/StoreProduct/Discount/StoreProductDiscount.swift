@@ -19,7 +19,6 @@ import StoreKit
 public typealias SK1ProductDiscount = SKProductDiscount
 
 /// TypeAlias to StoreKit 2's Discount type, called `StoreKit.Product.SubscriptionOffer`
-@available(iOS 15.0, tvOS 15.0, watchOS 8.0, *)
 public typealias SK2ProductDiscount = StoreKit.Product.SubscriptionOffer
 
 /// Type that wraps `StoreKit.Product.SubscriptionOffer` and `SKProductDiscount`
@@ -130,13 +129,15 @@ extension StoreProductDiscount {
     case .day:
       switch subscriptionPeriod.unit {
       case .day: return 1
-      case .week: return Decimal(365) / Decimal(52)
+      // A week is exactly 7 days.
+      case .week: return 7
       case .month: return Decimal(365) / Decimal(12)
       case .year: return 365
       }
     case .week:
       switch subscriptionPeriod.unit {
-      case .day: return Decimal(52) / Decimal(365)
+      // A day is exactly 1/7 of a week.
+      case .day: return Decimal(1) / Decimal(7)
       case .week: return 1
       case .month: return Decimal(52) / Decimal(12)
       case .year: return 52
@@ -194,7 +195,6 @@ extension StoreProductDiscount {
     self.init(discount)
   }
 
-  @available(iOS 15.0, tvOS 15.0, watchOS 8.0, *)
   convenience init?(sk2Discount: SK2ProductDiscount, currencyCode: String?) {
     guard
       let discount = SK2StoreProductDiscount(
@@ -226,7 +226,6 @@ extension StoreProductDiscount {
   }
 
   /// Returns the `SK2ProductDiscount` if this `StoreProductDiscount` represents a `Product.SubscriptionOffer`.
-  @available(iOS 15.0, tvOS 15.0, watchOS 8.0, *)
   public var sk2Discount: SK2ProductDiscount? {
     return (self.discount as? SK2StoreProductDiscount)?.underlyingSK2Discount
   }
@@ -244,7 +243,6 @@ extension StoreProductDiscount.DiscountType {
     }
   }
 
-  @available(iOS 15.0, tvOS 15.0, watchOS 8.0, *)
   static func from(sk2Discount: SK2ProductDiscount) -> Self? {
     switch sk2Discount.type {
     case SK2ProductDiscount.OfferType.introductory:

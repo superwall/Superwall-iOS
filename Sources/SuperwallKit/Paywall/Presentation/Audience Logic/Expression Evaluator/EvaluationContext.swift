@@ -7,102 +7,124 @@
 // swiftlint:disable function_body_length
 
 import Foundation
-import Superscript
+internal import Superscript
 
 final class EvaluationContext: HostContext {
   let storage: Storage
 
-  init(storage: Storage) {
+  /// The placement the audience filter is being checked for, if there is one.
+  let placement: PlacementData?
+
+  init(
+    storage: Storage,
+    placement: PlacementData?
+  ) {
     self.storage = storage
+    self.placement = placement
   }
 
   func computedProperty(name: String, args: String, callback: ResultCallback) {
-    evaluateProperty(name: name, args: args, callback: callback)
+    callback.onResult(result: value(ofProperty: name, args: args))
   }
 
   func deviceProperty(name: String, args: String, callback: ResultCallback) {
-    evaluateProperty(name: name, args: args, callback: callback)
+    callback.onResult(result: value(ofProperty: name, args: args))
   }
 
-  private func evaluateProperty(name: String, args: String, callback: ResultCallback) {
-    Task {
-      guard
-        let type = ComputedPropertyRequestType.allCases.first(where: { $0.description == name })
-      else {
-        callback.onResult(result: "")
-        return
-      }
-      guard let argsData = args.data(using: .utf8) else {
-        callback.onResult(result: "")
-        return
-      }
+  /// The property's value as JSON, or an empty string if it has none.
+  ///
+  /// The evaluator holds the thread it was called on until it has the answer, so
+  /// this answers on that thread and never from a `Task`. Evaluations run on Swift
+  /// concurrency's threads, and there are only as many of those as the device has
+  /// cores. With each one held by an evaluation, a task would have none left to
+  /// run on, and every evaluation would wait forever along with all the app's
+  /// other async work.
+  func value(ofProperty name: String, args: String) -> String {
+    guard
+      let type = ComputedPropertyRequestType.allCases.first(where: { $0.description == name }),
+      let argsData = args.data(using: .utf8),
+      let passableValues = try? JSONDecoder().decode([PassableValue].self, from: argsData),
+      case let .string(placementName)? = passableValues.first
+    else {
+      return ""
+    }
 
-      let decoder = JSONDecoder()
-      guard let passableValues = try? decoder.decode([PassableValue].self, from: argsData) else {
-        callback.onResult(result: "")
-        return
-      }
-
-      guard let firstPassableValue = passableValues.first else {
-        callback.onResult(result: "")
-        return
-      }
-      guard case let .string(name) = firstPassableValue else {
-        callback.onResult(result: "")
-        return
-      }
-
-      let request = ComputedPropertyRequest(
+    // The placement being checked has already been saved, so a count includes it
+    // without adding one. Passing it on means the time since that same placement
+    // is measured from the one before it.
+    var number = storage.coreDataManager.getComputedPropertySincePlacementAndWait(
+      placement,
+      request: ComputedPropertyRequest(
         type: type,
-        placementName: name
+        placementName: placementName
       )
+    )
+    if number == nil, placement?.name == placementName {
+      // Only a time since can be missing. The first time a placement happens
+      // there's none before it, so it's measured from itself.
+      number = 0
+    }
 
-      let number: Int?
-      if type.isPlacementCount {
-        let interval: TriggerAudienceOccurrence.Interval
-        switch type {
-        case .placementsInHour:
-          interval = .minutes(60)
-        case .placementsInDay:
-          interval = .minutes(60 * 24)
-        case .placementsInWeek:
-          interval = .minutes(60 * 24 * 7)
-        case .placementsInMonth:
-          interval = .minutes(60 * 24 * 7 * 30)
-        case .placementsSinceInstall:
-          interval = .infinity
-        default:
-          interval = .minutes(0)
-        }
+    guard
+      let number = number,
+      let jsonData = try? JSONEncoder().encode(toPassableValue(from: number)),
+      let jsonString = String(data: jsonData, encoding: .utf8)
+    else {
+      return ""
+    }
+    return jsonString
+  }
 
-        // We don't add one here because the placement data is saved before
-        // we do the count.
-        number = await storage.coreDataManager.countPlacement(name, interval: interval)
-      } else {
-        number = await storage.coreDataManager.getComputedPropertySincePlacement(
-          PlacementData(
-            name: name,
-            parameters: [:],
-            createdAt: Date()
-          ),
-          request: request
-        )
-      }
+  /// How far back a placement count goes.
+  enum PlacementCountWindow: Equatable {
+    /// Counts the placements from this date onwards.
+    case since(Date)
 
-      guard let number = number else {
-        callback.onResult(result: "")
-        return
-      }
+    /// Counts every placement.
+    case allTime
 
-      guard let jsonData = try? JSONEncoder().encode(toPassableValue(from: number)) else {
-        callback.onResult(result: "")
-        return
+    var startDate: Date? {
+      switch self {
+      case .since(let date):
+        return date
+      case .allTime:
+        return nil
       }
-      guard let jsonString = String(data: jsonData, encoding: .utf8) else {
-        callback.onResult(result: "")
-        return
-      }
-      callback.onResult(result: jsonString)
+    }
+  }
+
+  /// The window a placement count covers, ending at `now`, or `nil` if `type`
+  /// isn't a placement count.
+  ///
+  /// A month is one calendar month back from `now`, so it's 28 to 31 days long.
+  /// It's counted on the Gregorian calendar whichever calendar the device uses,
+  /// so that a month is the same length for everyone.
+  static func placementCountWindow(
+    for type: ComputedPropertyRequestType,
+    now: Date = Date(),
+    calendar: Calendar = Calendar(identifier: .gregorian)
+  ) -> PlacementCountWindow? {
+    let hour: TimeInterval = 60 * 60
+    let day = 24 * hour
+
+    switch type {
+    case .placementsInHour:
+      return .since(now.addingTimeInterval(-hour))
+    case .placementsInDay:
+      return .since(now.addingTimeInterval(-day))
+    case .placementsInWeek:
+      return .since(now.addingTimeInterval(-7 * day))
+    case .placementsInMonth:
+      let monthAgo = calendar.date(byAdding: .month, value: -1, to: now)
+      return .since(monthAgo ?? now.addingTimeInterval(-30 * day))
+    case .placementsSinceInstall:
+      return .allTime
+    case .minutesSince,
+      .hoursSince,
+      .daysSince,
+      .monthsSince,
+      .yearsSince:
+      return nil
     }
   }
 }
@@ -114,11 +136,25 @@ extension Dictionary where Key == String, Value == Any {
   }
 }
 
+// swiftlint:disable:next cyclomatic_complexity
 func toPassableValue(from anyValue: Any) -> PassableValue {
   if let number = anyValue as? NSNumber {
     // Check if it is a boolean
     if CFGetTypeID(number) == CFBooleanGetTypeID() {
       return .bool(number.boolValue)
+    }
+    if CFNumberIsFloatType(number) {
+      let value = double(from: number)
+      if !value.isFinite {
+        // JSON can't hold NaN or infinity, so the values for the audience filter
+        // couldn't be encoded and no filter would match.
+        return .null
+      }
+      if Int(exactly: value) == nil {
+        // It has a fraction or is too large for an `Int`. A `Float` or `CGFloat`
+        // matches none of the cases below, and would be cut down to an `Int`.
+        return .float(value)
+      }
     }
     // If not a boolean, let the switch handle the rest
   }
@@ -144,14 +180,14 @@ func toPassableValue(from anyValue: Any) -> PassableValue {
   case let value as [Any]:
     return .list(value.map { toPassableValue(from: $0) })
   case let value as JSON:
-    if let int = value.int {
-      return .int(int)
-    } else if let uint = value.uInt64 {
-      return .uint(uint)
-    } else if let float = value.double {
-      return .float(float)
-    } else if let bool = value.bool {
-      return .bool(bool)
+    // SwiftyJSON's `int` isn't used: it gives a value for every number and bool,
+    // cutting off a fraction and wrapping a number too large for an `Int`.
+    if value.type == .null {
+      return .null
+    } else if value.type == .number {
+      return passableNumber(value.numberValue)
+    } else if value.type == .bool {
+      return .bool(value.boolValue)
     } else if let string = value.string {
       return .string(string)
     } else if let array = value.array {
@@ -183,4 +219,38 @@ func toPassableValue(from anyValue: Any) -> PassableValue {
   default:
     return toPassableValue(from: JSON(anyValue))
   }
+}
+
+/// A number read from JSON: an integer when it's whole and fits an `Int` or a `UInt64`,
+/// otherwise a float.
+/// NaN and infinity become null.
+private func passableNumber(_ number: NSNumber) -> PassableValue {
+  if CFNumberIsFloatType(number) {
+    let value = double(from: number)
+    if !value.isFinite {
+      return .null
+    }
+    if let int = Int(exactly: value) {
+      return .int(int)
+    }
+    return .float(value)
+  }
+  if let int = Int(exactly: number) {
+    return .int(int)
+  }
+  if let uint = UInt64(exactly: number) {
+    return .uint(uint)
+  }
+  // A negative number too large for an `Int`, which happens where an `Int` is 32 bits.
+  return .float(number.doubleValue)
+}
+
+/// The number as a `Double`. A 32-bit float goes through its shortest text form, so
+/// `Float(9.99)` is `9.99` and not `9.989999771118164`, the nearest `Double` to what it stores.
+private func double(from number: NSNumber) -> Double {
+  let type = CFNumberGetType(number)
+  if type == .float32Type || type == .floatType {
+    return Double("\(number.floatValue)") ?? number.doubleValue
+  }
+  return number.doubleValue
 }

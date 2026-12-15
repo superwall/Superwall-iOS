@@ -5,16 +5,16 @@
 //  Created by Jordan Morgan on 20/08/2026.
 //
 
+#if canImport(WebKit)
 import SwiftUI
 
-@available(iOS 15.0, *)
 struct FeedbackSurveyView: View {
   @ObservedObject var viewModel: CustomerCenterViewModel
   @Environment(\.customerCenterStrings) private var strings
   @State private var answering: String?
 
   var body: some View {
-    NavigationView {
+    CustomerCenterNavigationContainer {
       List {
         if let survey = viewModel.pendingSurvey?.survey {
           ForEach(survey.options, id: \.id) { option in
@@ -30,17 +30,17 @@ struct FeedbackSurveyView: View {
           }
         }
       }
-      .listStyle(.insetGrouped)
+      .customerCenterListStyle()
       .navigationTitle(surveyTitle)
-      .navigationBarTitleDisplayMode(.inline)
+      .customerCenterInlineTitle()
       .toolbar {
-        ToolbarItem(placement: .navigationBarTrailing) {
+        ToolbarItem(placement: .customerCenterDismissal) {
           Button(strings.string("customer_center_cancel")) { viewModel.cancelSurvey() }
             .accessibilityIdentifier("customer_center.survey.cancel")
         }
       }
     }
-    .navigationViewStyle(.stack)
+    .customerCenterSheetFrame()
     .interactiveDismissDisabled(answering != nil)
   }
 
@@ -75,3 +75,4 @@ struct FeedbackSurveyView: View {
     }
   }
 }
+#endif

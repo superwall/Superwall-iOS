@@ -8,22 +8,20 @@
 import CoreData
 @testable import SuperwallKit
 
-@available(iOS 14.0, *)
 final class CoreDataManagerMock: CoreDataManager {
   let internalDataStack: CoreDataStack
 
-  override init(coreDataStack: CoreDataStack = CoreDataStack()) {
+  override init(
+    coreDataStack: CoreDataStack = CoreDataStack(),
+    lifecycle: AppLifecycle = .live
+  ) {
     self.internalDataStack = coreDataStack
-    super.init(coreDataStack: coreDataStack)
+    super.init(coreDataStack: coreDataStack, lifecycle: lifecycle)
   }
 
   func countAllEvents() async -> Int {
     let fetchRequest = ManagedEventData.fetchRequest()
 
-    return await withCheckedContinuation { continuation in
-      internalDataStack.count(for: fetchRequest) { count in
-        continuation.resume(returning: count)
-      }
-    }
+    return await internalDataStack.count(for: fetchRequest)
   }
 }

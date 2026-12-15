@@ -27,6 +27,11 @@ struct MMPMatchRequest: Encodable {
   let idfv: String?
   let advertiserTrackingEnabled: Bool
   let applicationTrackingEnabled: Bool
+  /// The ATT status as a numeric string, as in the `attStatus` device attribute.
+  /// `advertiserTrackingEnabled` is false both before the user is asked and after
+  /// they refuse, so this is what tells the two apart. Left out where there's no
+  /// status to read.
+  let attStatus: String?
   let appVersion: String
   let sdkVersion: String
   let osVersion: String
@@ -40,6 +45,46 @@ struct MMPMatchRequest: Encodable {
   let bundleId: String
   let clientTimestamp: String
   let metadata: [String: String]
+  /// The device's public addresses, as seen by the enrichment lookups. The
+  /// match request itself only arrives over one of them.
+  let ipV4: String?
+  let ipV4ObservedAt: String?
+  let ipV6: String?
+  let ipV6ObservedAt: String?
+}
+
+extension MMPMatchRequest {
+  /// A copy without the IP addresses, for logging.
+  func withoutIPAddresses() -> MMPMatchRequest {
+    return MMPMatchRequest(
+      platform: platform,
+      appUserId: appUserId,
+      deviceId: deviceId,
+      vendorId: vendorId,
+      idfa: idfa,
+      idfv: idfv,
+      advertiserTrackingEnabled: advertiserTrackingEnabled,
+      applicationTrackingEnabled: applicationTrackingEnabled,
+      attStatus: attStatus,
+      appVersion: appVersion,
+      sdkVersion: sdkVersion,
+      osVersion: osVersion,
+      deviceModel: deviceModel,
+      deviceLocale: deviceLocale,
+      deviceLanguageCode: deviceLanguageCode,
+      timezoneOffsetSeconds: timezoneOffsetSeconds,
+      screenWidth: screenWidth,
+      screenHeight: screenHeight,
+      devicePixelRatio: devicePixelRatio,
+      bundleId: bundleId,
+      clientTimestamp: clientTimestamp,
+      metadata: metadata,
+      ipV4: nil,
+      ipV4ObservedAt: nil,
+      ipV6: nil,
+      ipV6ObservedAt: nil
+    )
+  }
 }
 
 struct MMPMatchResponse: Decodable {

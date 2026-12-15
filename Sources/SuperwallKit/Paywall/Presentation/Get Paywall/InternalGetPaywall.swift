@@ -5,18 +5,25 @@
 //  Created by Yusuf Tör on 02/05/2023.
 //
 
+#if canImport(WebKit)
 import Foundation
 import Combine
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 
 extension Superwall {
   struct PaywallComponents {
     let viewController: PaywallViewController
     /// The paywall resolved for the request, including its experiment.
     let paywall: Paywall
-    let presenter: UIViewController?
+    let presenter: PlatformViewController?
     let audienceOutcome: AudienceFilterEvaluationOutcome
     let debugInfo: [String: Any]
+    /// The request, stamped with when its audience was evaluated.
+    let request: PresentationRequest
   }
 
   /// Gets a paywall to present, publishing ``PaywallState`` objects that provide updates on the lifecycle of the paywall.
@@ -34,7 +41,7 @@ extension Superwall {
       let paywallComponents = try await getPaywallComponents(request, publisher)
 
       await paywallComponents.viewController.set(
-        request: request,
+        request: paywallComponents.request,
         paywall: paywallComponents.paywall,
         paywallStatePublisher: publisher,
         unsavedOccurrence: paywallComponents.audienceOutcome.unsavedOccurrence
@@ -47,3 +54,4 @@ extension Superwall {
     }
   }
 }
+#endif

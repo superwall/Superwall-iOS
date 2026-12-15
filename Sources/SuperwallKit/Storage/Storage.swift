@@ -49,6 +49,10 @@ class Storage {
   }
   private var _didTrackFirstSession = false
 
+  /// Whether a first-session deep link has been stored. Kept in memory so
+  /// later deep links don't read the disk.
+  private var _didRecordFirstSessionDeepLink = false
+
   /// Indicates whether static config hasn't been called before.
   ///
   /// Users upgrading from older SDK versions will not have called static config.
@@ -82,10 +86,9 @@ class Storage {
   init(
     factory: DeviceHelperFactory & HasExternalPurchaseControllerFactory,
     cache: Cache = .makeDefault(),
-    coreDataManager: CoreDataManager = CoreDataManager()
+    coreDataManager: CoreDataManager? = nil
   ) {
     self.cache = cache
-    self.coreDataManager = coreDataManager
     self.factory = factory
 
     // Migration must run before any reads from cache, including the reads
@@ -93,7 +96,12 @@ class Storage {
     // Without this, users upgrading from SDK v3 (data store v2) could get
     // a new alias ID assigned before V2Migrator moves their data from
     // Documents to Application Support.
-    migrateData()
+    //
+    // It must also run before the Core Data store is opened, so that
+    // V5Migrator can move the store while nothing is using it.
+    Storage.migrateData(cache: cache)
+
+    self.coreDataManager = coreDataManager ?? CoreDataManager()
 
     self._didTrackFirstSeen = self.cache.read(DidTrackFirstSeen.self) == true
 
@@ -103,6 +111,8 @@ class Storage {
     } else {
       self._didTrackFirstSession = self.cache.read(DidTrackFirstSession.self) == true
     }
+
+    self._didRecordFirstSessionDeepLink = self.cache.read(FirstSessionDeepLinkURL.self) != nil
   }
 
   func configure(apiKey: String) {
@@ -125,7 +135,7 @@ class Storage {
     }
   }
 
-  private func migrateData() {
+  private static func migrateData(cache: Cache) {
     let version = cache.read(Version.self) ?? cache.read(Version.self, fromDirectory: .appSpecificDocuments) ?? .v1
     FileManagerMigrator.migrate(
       fromVersion: version,
@@ -305,10 +315,10 @@ class Storage {
     self.assignments = newAssignments
   }
 
-  /// Updates a specific assignment on disk
+  /// Saves a confirmed assignment, unless the user no longer holds it (after a reset or identify).
   func updateAssignment(_ newAssignment: Assignment) {
     var assignments = getAssignments()
-
+    guard assignments.contains(where: { $0 === newAssignment }) else { return }
     assignments.update(with: newAssignment)
 
     save(assignments, forType: Assignments.self)
@@ -348,5 +358,44 @@ class Storage {
 
   func delete<Key: Storable>(_ keyType: Key.Type) where Key.Value: Encodable {
     return cache.delete(keyType)
+  }
+}
+
+// MARK: - First Session Deep Link
+extension Storage {
+  /// Records the first deep link received during the first app session.
+  ///
+  /// App Store custom product pages can each specify a deep link that's
+  /// delivered on the first app open after install. Only the first deep link
+  /// of the first app session is recorded, and it's kept across identity
+  /// resets because it describes the install.
+  ///
+  /// - Parameters:
+  ///   - original: The deep link as the app received it.
+  ///   - resolved: The deep link mapped from a Superwall app-link, if it was one.
+  /// - Returns: `true` if this call recorded the URL, `false` if the first
+  ///   app session has already ended or a deep link was already recorded.
+  func recordFirstSessionDeepLink(
+    original: URL,
+    resolved: URL
+  ) -> Bool {
+    queue.sync {
+      if _didTrackFirstSession {
+        return false
+      }
+      if _didRecordFirstSessionDeepLink {
+        return false
+      }
+      save(resolved.absoluteString, forType: FirstSessionDeepLinkURL.self)
+      save(
+        EnrichmentDeepLink(
+          originalUrl: original.absoluteString,
+          resolvedUrl: resolved.absoluteString
+        ),
+        forType: FirstSessionDeepLinkLookup.self
+      )
+      _didRecordFirstSessionDeepLink = true
+      return true
+    }
   }
 }

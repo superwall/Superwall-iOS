@@ -15,8 +15,22 @@ extension Superwall {
   ///   - event: The event you want to track.
 	@discardableResult
   func track(_ event: Trackable) async -> TrackingResult {
+    return await track(event, onDelivery: nil)
+  }
+
+  /// Tracks an event like ``track(_:)``.
+  ///
+  /// - Parameters:
+  ///   - event: The event you want to track.
+  ///   - onDelivery: Called with each step in sending the event to Superwall,
+  ///     if it was queued for sending.
+  @discardableResult
+  func track(
+    _ event: Trackable,
+    onDelivery: PlacementsQueue.DeliveryHandler?
+  ) async -> TrackingResult {
     // Get parameters to be sent to the delegate and stored in an event.
-    let eventCreatedAt = Date()
+    let eventCreatedAt = (event as? TrackablePrivateEvent)?.occurredAt ?? Date()
     let parameters = await TrackingLogic.processParameters(
       fromTrackableEvent: event,
       appSessionId: dependencyContainer.appSessionManager.appSession.id
@@ -52,17 +66,34 @@ extension Superwall {
 
     let verbosePlacements = existingDisableVerboseEvents ?? previousDisableVerboseEvents
 
+    var isQueuedForSending = false
     if TrackingLogic.isNotDisabledVerbosePlacement(
       event,
       disableVerbosePlacements: verbosePlacements,
       isSandbox: dependencyContainer.makeIsSandbox()
     ) {
-      await dependencyContainer.placementsQueue.enqueue(
+      isQueuedForSending = await dependencyContainer.placementsQueue.enqueue(
         data: eventData.jsonData,
-        from: event
+        from: event,
+        onDelivery: onDelivery
       )
     }
-    dependencyContainer.storage.coreDataManager.savePlacementData(eventData)
+    // Stored events only feed audience filters, which private events can't be part of.
+    if !(event is TrackablePrivateEvent) {
+      dependencyContainer.storage.coreDataManager.savePlacementData(eventData)
+    }
+
+    // Only what actually goes to the server counts as sent. The queue learns of a
+    // tracking-behavior change asynchronously, so check the options too.
+    if isQueuedForSending,
+      dependencyContainer.configManager.options.eventTrackingBehavior != .none,
+      let deviceAttributes = event as? InternalSuperwallEvent.DeviceAttributes {
+      dependencyContainer.deviceHelper.recordPublishedDeviceAttributes(
+        deviceAttributes.deviceAttributes
+      )
+      // Catch a consent change that landed while these attributes were being built.
+      reconcileAdConsentAfterPublish()
+    }
 
     if event.canImplicitlyTriggerPaywall {
       Task.detached { [weak self] in
@@ -73,10 +104,7 @@ extension Superwall {
       }
 		}
 
-    let result = TrackingResult(
-      data: eventData,
-      parameters: parameters
-    )
+    let result = TrackingResult(data: eventData, parameters: parameters, isQueuedForSending: isQueuedForSending)
 		return result
   }
 
@@ -90,6 +118,7 @@ extension Superwall {
     forPlacement placement: Trackable,
     withData placementData: PlacementData
   ) async {
+    #if canImport(WebKit)
     // Queue the work behind any register call already in flight and return,
     // so implicit triggers and `register` calls don't present over each other.
     registerTaskCoordinator.enqueue { [weak self] in
@@ -98,8 +127,12 @@ extension Superwall {
         withData: placementData
       )
     }
+    #else
+    // watchOS and tvOS can't show paywalls, so implicit triggers do nothing.
+    #endif
   }
 
+  #if canImport(WebKit)
   @MainActor
   private func internallyHandleImplicitTrigger(
     forPlacement placement: Trackable,
@@ -148,4 +181,5 @@ extension Superwall {
 
     await internallyPresent(request, statePublisher)
   }
+  #endif
 }
