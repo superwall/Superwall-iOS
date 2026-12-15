@@ -28,10 +28,18 @@ final class FakePermissionHandler: PermissionHandling {
 final class FakeWebView: SWWebView {
   var willHandleJs = false
   var evaluatedScripts: [String] = []
+  /// Set to have scripts finish as they would on a page. Called with each
+  /// script once its completion handler has run.
+  var afterScriptCompletes: ((String) -> Void)?
 
   override func evaluateJavaScript(_ javaScriptString: String, completionHandler: (@MainActor (Any?, (any Error)?) -> Void)? = nil) {
     willHandleJs = true
     evaluatedScripts.append(javaScriptString)
+    guard let afterScriptCompletes, let completionHandler else {
+      return
+    }
+    completionHandler(nil, nil)
+    afterScriptCompletes(javaScriptString)
   }
 }
 

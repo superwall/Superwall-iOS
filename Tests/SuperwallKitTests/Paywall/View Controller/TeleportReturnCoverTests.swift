@@ -21,7 +21,11 @@ struct TeleportReturnCoverTests {
     /// This fixture's own center, so no other test's cover hears its notifications.
     let notificationCenter = NotificationCenter()
 
-    init(timing: TeleportReturnCover.Timing, isSettled: Bool = false) {
+    init(
+      timing: TeleportReturnCover.Timing,
+      isSettled: Bool = false,
+      configure: (inout TeleportReturnCover.Environment) -> Void = { _ in }
+    ) {
       window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
       view = UIView(frame: window.bounds)
       webView = WKWebView(frame: window.bounds)
@@ -36,6 +40,7 @@ struct TeleportReturnCoverTests {
       environment.endBackgroundTask = { _ in }
       environment.backgroundTimeRemaining = { 30 }
       environment.notificationCenter = notificationCenter
+      configure(&environment)
       cover = TeleportReturnCover(
         view: view,
         webView: webView,
@@ -136,7 +141,7 @@ struct TeleportReturnCoverTests {
     "The page functions are called by their teleport names, or their checkout names on older pages",
     arguments: [
       ("showTeleportWaitingScreen", "handleTeleportReturn"),
-      ("showCheckoutWaitingScreen", "hideCheckoutWaitingScreen"),
+      ("showCheckoutWaitingScreen", "hideCheckoutWaitingScreen")
     ]
   )
   func pageFunctions(show: String, handleReturn: String) async throws {
@@ -206,19 +211,23 @@ struct TeleportReturnCoverTests {
   }
 
   @Test("A still from an earlier leave timing out does not take down a later leave's still")
-  func testEarlierStillTimeoutKeepsLaterStill() async {
-    var timing = Self.fastTiming
-    timing.stillTimeout = 200_000_000
-    let fixture = Fixture(timing: timing)
+  func testEarlierStillTimeoutKeepsLaterStill() async throws {
+    typealias Timeout = @MainActor () -> Void
+    var timeouts: [Timeout] = []
+    let fixture = Fixture(timing: Self.fastTiming) { environment in
+      environment.scheduleStillTimeout = { _, fire in timeouts.append(fire) }
+    }
+    for _ in 0..<2 {
+      await withCheckedContinuation { done in
+        fixture.cover.leave(drawingWaitingScreen: true) { done.resume() }
+      }
+    }
+    try #require(timeouts.count == 2)
+    let secondStill = try #require(fixture.view.subviews.last)
+    timeouts[0]()
+    #expect(fixture.view.subviews == [secondStill])
 
-    fixture.cover.leave(drawingWaitingScreen: true) {}
-    await sleep(0.1)
-    fixture.cover.leave(drawingWaitingScreen: true) {}
-    // Past the first leave's timeout, before the second's.
-    await sleep(0.18)
-    #expect(fixture.view.subviews.count == 1)
-
-    await sleep(0.2)
+    timeouts[1]()
     #expect(fixture.view.subviews.isEmpty)
   }
 
@@ -283,10 +292,12 @@ struct TeleportReturnCoverTests {
     #expect(shown as? Bool == false)
     #expect(returned as? Bool == false)
   }
+}
 
+private extension TeleportReturnCoverTests {
   /// A web view whose page has loaded. The blank page before it already reads as complete, so the
   /// wait is for an element only the loaded page has.
-  private func loadedWebView() async throws -> WKWebView {
+  func loadedWebView() async throws -> WKWebView {
     let webView = WKWebView()
     webView.loadHTMLString("<html><body id=\"loaded\"></body></html>", baseURL: nil)
     while try await webView.evaluateJavaScript(

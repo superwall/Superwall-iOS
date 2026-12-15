@@ -10,6 +10,7 @@ import Combine
 import Foundation
 import Testing
 import UIKit
+import WebKit
 @testable import SuperwallKit
 
 private let container = DependencyContainer()
@@ -1516,6 +1517,84 @@ struct PaywallViewControllerStoreTests {
     #expect(delegate.reported == [.ready, .manualLoading])
     #expect(viewController.loadingState == .manualLoading)
     viewController.delegate = nil
+  }
+
+  @Test("The visible paywall stays covered until WebKit renders the updated page", arguments: [false, true])
+  @MainActor
+  func revealOnReady(manualSpinner: Bool) async throws {
+    let controller = PresentingPaywallViewControllerMock.make(loadView: false)
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.rootViewController = controller
+    window.isHidden = false
+    defer { window.isHidden = true }
+    controller.updateLoading(.webViewLoadStarted)
+    controller.addShimmerView(onPresent: true)
+    window.layoutIfNeeded()
+    if manualSpinner { controller.updateLoading(.manualLoadingStarted) }
+
+    // Control the rendering callbacks in WebKit. Stopping after just the
+    // first callback would reveal the old pixels before the first paint.
+    let web = controller.webView
+    _ = try await web.callAsyncJavaScript(
+      """
+      window.testFrames = [];
+      window.requestAnimationFrame = callback => testFrames.push(callback);
+      """,
+      contentWorld: .defaultClient
+    )
+    #expect(controller.webView.alpha == 0)
+    controller.scheduleRevealFallback = { _ in }
+    controller.webContentDidLoad()
+    #expect(controller.webView.alpha == 0)
+    #expect(controller.shimmerView != nil)
+
+    let pending = try await web.callAsyncJavaScript(
+      "testFrames.shift()(); return testFrames.length",
+      contentWorld: .defaultClient
+    )
+    #expect(pending as? Int == 1)
+    #expect(web.alpha == 0)
+    _ = try await web.callAsyncJavaScript("testFrames.shift()()", contentWorld: .defaultClient)
+    for _ in 0..<500 {
+      if controller.shimmerView == nil { break }
+      #expect(web.transform.isIdentity)
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(controller.loadingState == (manualSpinner ? .manualLoading : .ready))
+    #expect(controller.webView.alpha == 1)
+    #expect(controller.shimmerView == nil)
+  }
+
+  @Test("Suspended frames cannot strand the shimmer or reveal a replacement page", arguments: [false, true])
+  @MainActor
+  func suspendedFrameRecovery(restart: Bool) async throws {
+    let controller = PresentingPaywallViewControllerMock.make(loadView: false)
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.rootViewController = controller
+    window.isHidden = false
+    defer { window.isHidden = true }
+    controller.updateLoading(.webViewLoadStarted)
+    controller.addShimmerView(onPresent: true)
+    _ = try await controller.webView.callAsyncJavaScript(
+      "window.requestAnimationFrame = callback => { window.suspended = callback }",
+      contentWorld: .defaultClient
+    )
+    var fallback: (@MainActor () -> Void)?
+    controller.scheduleRevealFallback = { fallback = $0 }
+    controller.webContentDidLoad()
+    if restart { controller.webViewPageDidRestart() }
+
+    let fire = try #require(fallback)
+    fire()
+    if !restart {
+      for _ in 0..<500 {
+        if controller.shimmerView == nil { break }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+    }
+    #expect(controller.loadingState == (restart ? .loadingURL : .ready))
+    #expect(controller.webView.alpha == (restart ? 0 : 1))
+    #expect((controller.shimmerView != nil) == restart)
   }
 
   @Test("The page loading while a spinner shows for something else keeps the spinner")

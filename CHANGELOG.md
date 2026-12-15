@@ -4,6 +4,12 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ## 4.20.1
 
+### Enhancements
+
+- Fades paywalls in over 100 ms once they've loaded, without the slide or the pause before it.
+- Lets paywalls that ask for them show localized prices sooner, when loaded from their configured URL.
+- Lets CLI paywalls leave room for the iPhone cutout from their first frame.
+
 ### Fixes
 
 - Fixes `Superwall.shared.entitlements.active` briefly lagging behind a new subscription status, and `entitlements.all` being empty for a moment after launch.
