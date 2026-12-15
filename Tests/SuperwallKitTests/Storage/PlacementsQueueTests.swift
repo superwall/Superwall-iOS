@@ -155,10 +155,15 @@ struct PlacementsQueueTests {
 
   @Test
   func eventIdentity_replacesHeadersThatNameAnotherUser() {
-    let identity = EventIdentity(appUserId: nil, aliasId: "alias_a")
+    let identity = EventIdentity(
+      appUserId: nil,
+      aliasId: "alias_a",
+      activeEntitlementIds: "pro"
+    )
     let headers = [
       "X-App-User-ID": "user_b",
       "X-Alias-ID": "alias_b",
+      "X-Entitlements": "",
       "X-Platform": "iOS"
     ]
 
@@ -166,16 +171,22 @@ struct PlacementsQueueTests {
 
     #expect(applied["X-App-User-ID"] == "")
     #expect(applied["X-Alias-ID"] == "alias_a")
+    #expect(applied["X-Entitlements"] == "pro")
     #expect(applied["X-Platform"] == "iOS")
   }
 
   @Test
   func eventIdentity_keepsHeadersForTheSameUser() {
     // Tracked while anonymous, sent after the same user identified.
-    let identity = EventIdentity(appUserId: nil, aliasId: "alias_a")
+    let identity = EventIdentity(
+      appUserId: nil,
+      aliasId: "alias_a",
+      activeEntitlementIds: ""
+    )
     let headers = [
       "X-App-User-ID": "user_a",
-      "X-Alias-ID": "alias_a"
+      "X-Alias-ID": "alias_a",
+      "X-Entitlements": "pro"
     ]
 
     #expect(identity.applied(to: headers) == headers)

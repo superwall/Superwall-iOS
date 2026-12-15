@@ -44,8 +44,11 @@ struct SuperwallRequestData {
 struct EventIdentity: Equatable {
   let appUserId: String?
   let aliasId: String
+  /// The IDs of the entitlements the user had, as the entitlements header
+  /// lists them.
+  var activeEntitlementIds: String?
 
-  /// Makes `headers` name this user, if they name a different one.
+  /// Makes `headers` describe this user, if they name a different one.
   ///
   /// An alias stays with its user until they're replaced, so headers with the
   /// same alias are left alone: they have the user's latest app user ID, which
@@ -57,6 +60,9 @@ struct EventIdentity: Equatable {
     var headers = headers
     headers["X-App-User-ID"] = appUserId ?? ""
     headers["X-Alias-ID"] = aliasId
+    if let activeEntitlementIds = activeEntitlementIds {
+      headers["X-Entitlements"] = activeEntitlementIds
+    }
     return headers
   }
 }

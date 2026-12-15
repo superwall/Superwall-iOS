@@ -32,7 +32,7 @@ extension Superwall {
     // Get parameters to be sent to the delegate and stored in an event.
     let eventCreatedAt = (event as? TrackablePrivateEvent)?.occurredAt ?? Date()
     // Read before anything waits, so it's the user the event happened for.
-    let eventIdentity = dependencyContainer.identityManager.eventIdentity
+    let eventIdentity = dependencyContainer.makeEventIdentity()
     let parameters = await TrackingLogic.processParameters(
       fromTrackableEvent: event,
       appSessionId: dependencyContainer.appSessionManager.appSession.id
