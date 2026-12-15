@@ -91,8 +91,10 @@ final class PaywallPriceHandler: NSObject, WKScriptMessageHandlerWithReply {
   func prices(for url: URL?, mainFrame: Bool) -> [String: String] {
     guard
       mainFrame, let url, url.scheme == "https",
+      let page = Self.page(of: url),
       let paywall = currentPaywall(),
-      url == paywall.url || paywall.urlConfig.endpoints.contains(where: { $0.url == url })
+      Self.page(of: paywall.url) == page
+        || paywall.urlConfig.endpoints.contains(where: { Self.page(of: $0.url) == page })
     else { return [:] }
 
     var prices: [String: String] = [:]
@@ -102,6 +104,27 @@ final class PaywallPriceHandler: NSObject, WKScriptMessageHandlerWithReply {
       }
     }
     return prices
+  }
+
+  /// The page a URL points at, so a configured URL still matches when WebKit
+  /// reports it written differently: WebKit lowercases the scheme and host,
+  /// drops the default port and gives an empty path a `/`. The fragment is
+  /// dropped too, since it doesn't change which page it is. The path and query
+  /// are kept as they are, since they can name a different page.
+  private static func page(of url: URL) -> String? {
+    guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
+      return nil
+    }
+    parts.scheme = parts.scheme?.lowercased()
+    parts.host = parts.host?.lowercased()
+    if parts.port == 443 {
+      parts.port = nil
+    }
+    if parts.path.isEmpty {
+      parts.path = "/"
+    }
+    parts.fragment = nil
+    return parts.string
   }
 }
 #endif
