@@ -60,6 +60,8 @@ enum EntitlementTransactionType {
 struct ResolvedSubscriptionStatus: Sendable {
   let state: LatestSubscription.State?
   let willRenew: Bool
+
+  /// The offer the transaction that was asked about was bought with.
   let offerType: LatestSubscription.OfferType?
 
   /// When the billing grace period ends, if StoreKit reports one.
@@ -541,7 +543,6 @@ enum EntitlementProcessor {
         }
 
         sources[index].groupStatus = status
-        sources[index].offerType = status.offerType
 
         // The status is about the product the group's subscription is on now.
         // After a move to a product in the same group that doesn't unlock this
@@ -589,6 +590,16 @@ enum EntitlementProcessor {
           .inBillingRetryPeriod,
           nil:
           break
+        }
+
+        // The status has the offer of the transaction it was asked about. A
+        // source that grants nothing is described by its most recent purchase,
+        // which can be a refunded one with an offer of its own.
+        let describingTransaction = sources[index].representative
+        if describingTransaction.transactionId == statusTransaction.transactionId {
+          sources[index].offerType = status.offerType
+        } else {
+          sources[index].offerType = describingTransaction.offerType
         }
 
         if describesThisSource,
