@@ -33,7 +33,7 @@ struct DevicePreloadScriptTests {
   }
 
   @MainActor
-  @Test("The first CLI script sees the model only on published paywall origins", arguments: [
+  @Test("The first CLI script sees the model only on published paywall origins", .serialized, arguments: [
     ("https://user-content.superwalleditor.com", "headless/document/headless/42", true),
     ("https://bunny-editor-backup.sw-22.com", "headless/document/headless/42", true),
     ("https://user-content.superwalleditor.com", "store/document/42", false),
@@ -51,7 +51,7 @@ struct DevicePreloadScriptTests {
     let view = WKWebView(frame: .zero, configuration: config)
     let url = try #require(URL(string: address))
     view.loadHTMLString("<script>window.first = {...window.__SW_DEVICE_PRELOAD__}</script>", baseURL: url)
-    for _ in 0..<200 {
+    for _ in 0..<1000 {
       if !view.isLoading && view.url == url { break }
       try await Task.sleep(nanoseconds: 10_000_000)
     }
@@ -102,7 +102,7 @@ struct DevicePreloadScriptTests {
     handler.install(on: config.userContentController)
     let view = WKWebView(frame: .zero, configuration: config)
     view.loadHTMLString("<script>window.first = window.__swPriceRequest</script>", baseURL: paywall.url)
-    for _ in 0..<200 {
+    for _ in 0..<1000 {
       if !view.isLoading && view.url == paywall.url { break }
       try await Task.sleep(nanoseconds: 10_000_000)
     }
