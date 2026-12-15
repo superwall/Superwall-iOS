@@ -125,6 +125,52 @@ struct PlacementsQueueTests {
   }
 
   @Test
+  func flush_keepsTheEntitlementsWhenAnEventWithoutThemIsQueuedLast() async throws {
+    let setup = makeQueue(behavior: .all)
+    let withEntitlements = EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "pro")
+    // Named by the identity, which doesn't read the user's entitlements.
+    let withoutEntitlements = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+
+    for identity in [withEntitlements, withoutEntitlements] {
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        identity: identity
+      )
+    }
+    await setup.queue.flushInternal()
+
+    let requests = try await setup.network.sentEventRequests(atLeast: 1)
+    #expect(requests.count == 1)
+    #expect(requests.first?.events.events.count == 2)
+    #expect(requests.first?.identity == withEntitlements)
+  }
+
+  @Test
+  func completedIdentity_takesTheEntitlementsOfTheSameUser() {
+    let named = EventIdentity(appUserId: nil, aliasId: "alias_a")
+    let current = EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "pro")
+
+    #expect(named.completed(from: current) == current)
+  }
+
+  @Test
+  func completedIdentity_staysAsNamedOnceTheUserWasReplaced() {
+    let named = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    let current = EventIdentity(appUserId: nil, aliasId: "alias_b", activeEntitlementIds: "pro")
+
+    #expect(named.completed(from: current) == named)
+  }
+
+  @Test
+  func completedIdentity_keepsTheEntitlementsItWasReadWith() {
+    let named = EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "")
+    let current = EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "pro")
+
+    #expect(named.completed(from: current) == named)
+  }
+
+  @Test
   func flush_keepsTheAppUserIdWhenAnAnonymousEventIsQueuedLast() async throws {
     let setup = makeQueue(behavior: .all)
     let identified = EventIdentity(appUserId: "user_a", aliasId: "alias_a")

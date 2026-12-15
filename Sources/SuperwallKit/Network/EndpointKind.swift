@@ -68,6 +68,20 @@ struct EventIdentity: Equatable {
     }
   }
 
+  /// The user an event names, with the entitlements they have.
+  ///
+  /// An event that names its user from inside the identity can't read their
+  /// entitlements there. While that user is still `current`, they're the
+  /// current ones. Once another user has replaced them, they're not known,
+  /// and a request keeps the entitlements it was made with.
+  func completed(from current: EventIdentity) -> EventIdentity {
+    if activeEntitlementIds == nil,
+      aliasId == current.aliasId {
+      return current
+    }
+    return self
+  }
+
   /// Makes `headers` describe this user, if they name a different one.
   ///
   /// An alias stays with its user until they're replaced, so headers with the

@@ -2955,6 +2955,76 @@ struct TrackingTests {
     #expect(request?.identity == previousUser)
   }
 
+  @Test func userAttributes_areSentAsTheUserTheyBelongTo() async throws {
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(options: SuperwallOptions(), factory: dependencyContainer)
+    dependencyContainer.network = network
+    dependencyContainer.placementsQueue = PlacementsQueue(
+      network: network,
+      configManager: dependencyContainer.configManager
+    )
+    let superwall = Superwall(dependencyContainer: dependencyContainer)
+    // Not the user the SDK has now, as when they've been replaced since.
+    let previousUser = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+
+    await superwall.track(
+      InternalSuperwallEvent.UserAttributes(
+        appInstalledAtString: "now",
+        identity: previousUser,
+        audienceFilterParams: ["name": "previous"]
+      )
+    )
+    await superwall.track(InternalSuperwallEvent.IdentityAlias(identity: previousUser))
+    await dependencyContainer.placementsQueue.flushInternal()
+
+    for name in ["user_attributes", "identity_alias"] {
+      var request: (events: EventsRequest, identity: EventIdentity?)?
+      let deadline = Date().addingTimeInterval(10)
+      while request == nil, Date() < deadline {
+        request = try await network.sentEventRequests(atLeast: 0).first {
+          $0.events.events.contains { $0["event_name"].stringValue == name }
+        }
+        try await Task.sleep(nanoseconds: 1_000_000)
+      }
+      #expect(request != nil, "\(name) wasn't sent")
+      #expect(request?.identity == previousUser)
+    }
+  }
+
+  @Test func userAttributes_ofTheCurrentUserAreSentWithTheirEntitlements() async throws {
+    let dependencyContainer = DependencyContainer()
+    let network = NetworkMock(options: SuperwallOptions(), factory: dependencyContainer)
+    dependencyContainer.network = network
+    dependencyContainer.placementsQueue = PlacementsQueue(
+      network: network,
+      configManager: dependencyContainer.configManager
+    )
+    let superwall = Superwall(dependencyContainer: dependencyContainer)
+    let currentUser = dependencyContainer.makeEventIdentity()
+    #expect(currentUser.activeEntitlementIds != nil)
+
+    await superwall.track(
+      InternalSuperwallEvent.UserAttributes(
+        appInstalledAtString: "now",
+        // As the identity names the user: without their entitlements.
+        identity: EventIdentity(appUserId: currentUser.appUserId, aliasId: currentUser.aliasId),
+        audienceFilterParams: [:]
+      )
+    )
+    await dependencyContainer.placementsQueue.flushInternal()
+
+    var request: (events: EventsRequest, identity: EventIdentity?)?
+    let deadline = Date().addingTimeInterval(10)
+    while request == nil, Date() < deadline {
+      request = try await network.sentEventRequests(atLeast: 0).first {
+        $0.events.events.contains { $0["event_name"].stringValue == "user_attributes" }
+      }
+      try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    #expect(request != nil)
+    #expect(request?.identity == currentUser)
+  }
+
   @Test func experimentAssignments_missingValues() async {
     let result = await Superwall.shared.track(
       InternalSuperwallEvent.ExperimentAssignments(
