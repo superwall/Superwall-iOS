@@ -94,6 +94,12 @@ final class TestModeManager: TestModeContext {
     store.read { $0.reason }
   }
 
+  /// The session test mode is in, or `nil` while it's off. It's a new one each
+  /// time test mode turns on.
+  var sessionId: UUID? {
+    store.read { $0.session?.id }
+  }
+
   /// Products fetched from the `/v1/products` endpoint for test mode use.
   var products: [SuperwallProduct] {
     store.read { $0.session?.products ?? [] }

@@ -80,6 +80,11 @@ final class TestModeTransactionHandler {
         return .cancelled
       }
       await testModeManager.finishPublishing()
+      // Test mode turned off while the purchase was being sent to the rest of
+      // the SDK, so the tester doesn't have what they bought.
+      if testModeManager.sessionId != change.after.session?.id {
+        return .cancelled
+      }
 
       // Track free trial start if free trial is shown (respecting override)
       if showFreeTrial {
@@ -142,6 +147,11 @@ final class TestModeTransactionHandler {
         return .failed(nil)
       }
       await testModeManager.finishPublishing()
+      // Test mode turned off while the restore was being sent to the rest of
+      // the SDK, so the tester doesn't have what they restored.
+      if testModeManager.sessionId != change.after.session?.id {
+        return .failed(nil)
+      }
 
       // Only count as restored if there are active entitlements
       let hasActive = entitlements.contains { $0.isActive }

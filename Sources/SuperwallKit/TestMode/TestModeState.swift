@@ -40,6 +40,10 @@ struct TestModeState {
 
 /// What the tester has set up while test mode is on.
 struct TestModeSession {
+  /// Tells this session from one started after test mode turned off and on
+  /// again.
+  let id = UUID()
+
   /// Products fetched from the `/v1/products` endpoint for test mode use.
   var products: [SuperwallProduct] = []
 
