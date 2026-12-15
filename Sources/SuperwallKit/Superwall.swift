@@ -831,7 +831,8 @@ public final class Superwall: NSObject, ObservableObject {
   /// This tracks ``SuperwallEvent/confirmAllAssignments`` in the delegate.
   ///
   /// Note that the assignments may be different when a placement is registered due to changes
-  /// in user, placement, or device parameters used in audience filters.
+  /// in user, placement, or device parameters used in audience filters. Audience filters can
+  /// check the placement name, but not the custom params you pass when registering a placement.
   ///
   /// - Returns: An array of ``Assignment`` objects.
   public func confirmAllAssignments() async -> [Assignment] {
@@ -847,10 +848,8 @@ public final class Superwall: NSObject, ObservableObject {
     var assignments = dependencyContainer.storage.getAssignments()
 
     for trigger in triggers {
-      let eventData = PlacementData(
-        name: trigger.placementName,
-        parameters: [:],
-        createdAt: Date()
+      let eventData = TrackingLogic.placementDataForConfirmingAssignments(
+        ofPlacementNamed: trigger.placementName
       )
 
       let presentationRequest = dependencyContainer.makePresentationRequest(
@@ -872,7 +871,8 @@ public final class Superwall: NSObject, ObservableObject {
   /// This tracks ``SuperwallEvent/confirmAllAssignments`` in the delegate.
   ///
   /// Note that the assignments may be different when a placement is registered due to changes
-  /// in user, placement, or device parameters used in audience filters.
+  /// in user, placement, or device parameters used in audience filters. Audience filters can
+  /// check the placement name, but not the custom params you pass when registering a placement.
   ///
   /// - Parameter completion: A completion block that accepts an array of ``Assignment`` objects.
   public func confirmAllAssignments(completion: (([Assignment]) -> Void)? = nil) {

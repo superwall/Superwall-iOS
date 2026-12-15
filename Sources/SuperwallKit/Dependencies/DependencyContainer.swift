@@ -571,7 +571,7 @@ extension DependencyContainer: ApiFactory {
       "X-Static-Config-Build-Id": configManager.config?.buildId ?? "",
       "X-Current-Time": Date().isoString,
       "X-Retry-Count": "\(configManager.configRetryCount)",
-      "X-Entitlements": entitlementsInfo.active.map { $0.id }.joined(separator: ","),
+      "X-Entitlements": activeEntitlementIds,
       "Content-Type": "application/json"
     ]
     return headers
@@ -579,6 +579,19 @@ extension DependencyContainer: ApiFactory {
 
   func makeDefaultComponents(host: EndpointHost) -> ApiHostConfig {
     return api.getConfig(host: host)
+  }
+
+  private var activeEntitlementIds: String {
+    return entitlementsInfo.active.map { $0.id }.joined(separator: ",")
+  }
+
+  /// The user that events tracked now belong to, with the entitlements they
+  /// have.
+  func makeEventIdentity() -> EventIdentity {
+    return EventIdentity.read(
+      user: { identityManager.eventIdentity },
+      activeEntitlementIds: { activeEntitlementIds }
+    )
   }
 }
 

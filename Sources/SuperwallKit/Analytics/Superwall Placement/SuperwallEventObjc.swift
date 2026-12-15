@@ -280,6 +280,11 @@ public enum SuperwallEventObjc: Int, CaseIterable {
   /// When a return link brings the user back to the app from a teleported web flow.
   case teleportReturn
 
+  /// When the user's variant for each experiment in the configuration is chosen: each time the
+  /// configuration loads, when the user resets, and when the variants saved for an identified
+  /// user replace the ones chosen on the device.
+  case experimentAssignments
+
   public init(event: SuperwallEvent) {
     self = event.backingData.objcEvent
   }
@@ -460,6 +465,8 @@ public enum SuperwallEventObjc: Int, CaseIterable {
       return "teleport_open"
     case .teleportReturn:
       return "teleport_return"
+    case .experimentAssignments:
+      return "experiment_assignments"
     }
   }
 }

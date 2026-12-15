@@ -76,6 +76,165 @@ struct PlacementsQueueTests {
     #expect(setup.network.sentEvents.count == 1)
   }
 
+  // MARK: - Identity
+
+  @Test
+  func flush_sendsEachUsersEventsInTheirOwnRequest() async throws {
+    let setup = makeQueue(behavior: .all)
+    let firstUser = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    let secondUser = EventIdentity(appUserId: nil, aliasId: "alias_b")
+
+    for (name, identity) in [("a1", firstUser), ("a2", firstUser), ("b1", secondUser)] {
+      await setup.queue.enqueue(
+        data: JSON(["event_name": name]),
+        from: InternalSuperwallEvent.AppOpen(),
+        identity: identity
+      )
+    }
+    await setup.queue.flushInternal()
+
+    let requests = try await setup.network.sentEventRequests(atLeast: 2)
+      .map { (names: $0.events.events.map { $0["event_name"].stringValue }, identity: $0.identity) }
+      .sorted { $0.names.count > $1.names.count }
+    #expect(requests.count == 2)
+    #expect(requests.first?.names == ["a1", "a2"])
+    #expect(requests.first?.identity == firstUser)
+    #expect(requests.last?.names == ["b1"])
+    #expect(requests.last?.identity == secondUser)
+  }
+
+  @Test
+  func flush_sendsWithTheAppUserIdSetAfterAnEventWasQueued() async throws {
+    let setup = makeQueue(behavior: .all)
+    let anonymous = EventIdentity(appUserId: nil, aliasId: "alias_a")
+    let identified = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+
+    for identity in [anonymous, identified] {
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        identity: identity
+      )
+    }
+    await setup.queue.flushInternal()
+
+    let requests = try await setup.network.sentEventRequests(atLeast: 1)
+    #expect(requests.count == 1)
+    #expect(requests.first?.events.events.count == 2)
+    #expect(requests.first?.identity == identified)
+  }
+
+  @Test
+  func flush_keepsTheAppUserIdWhenAnAnonymousEventIsQueuedLast() async throws {
+    let setup = makeQueue(behavior: .all)
+    let identified = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    // Tracked before `identify`, but it reached the queue after an event tracked after it.
+    let anonymous = EventIdentity(appUserId: nil, aliasId: "alias_a")
+
+    for identity in [identified, anonymous] {
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        identity: identity
+      )
+    }
+    await setup.queue.flushInternal()
+
+    let requests = try await setup.network.sentEventRequests(atLeast: 1)
+    #expect(requests.count == 1)
+    #expect(requests.first?.events.events.count == 2)
+    #expect(requests.first?.identity == identified)
+    // Sent after a reset, the request still names the identified user.
+    let headers = try #require(requests.first?.identity?.applied(to: [
+      "X-App-User-ID": "",
+      "X-Alias-ID": "alias_b"
+    ]))
+    #expect(headers["X-App-User-ID"] == "user_a")
+    #expect(headers["X-Alias-ID"] == "alias_a")
+  }
+
+  @Test
+  func eventIdentity_readsBothAgainWhenTheUserIsReplacedMeanwhile() {
+    let firstUser = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    let secondUser = EventIdentity(appUserId: nil, aliasId: "alias_b")
+    var currentUser = firstUser
+    var entitlementReads = 0
+
+    let identity = EventIdentity.read(
+      user: { currentUser },
+      activeEntitlementIds: {
+        entitlementReads += 1
+        if entitlementReads == 1 {
+          // The user is replaced while the first user's entitlements are read.
+          currentUser = secondUser
+          return "pro"
+        }
+        return ""
+      }
+    )
+
+    #expect(entitlementReads == 2)
+    #expect(identity.aliasId == "alias_b")
+    #expect(identity.appUserId == nil)
+    #expect(identity.activeEntitlementIds == "")
+  }
+
+  @Test
+  func eventIdentity_readsOnceWhenTheUserStaysTheSame() {
+    let user = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    var entitlementReads = 0
+
+    let identity = EventIdentity.read(
+      user: { user },
+      activeEntitlementIds: {
+        entitlementReads += 1
+        return "pro"
+      }
+    )
+
+    #expect(entitlementReads == 1)
+    #expect(identity == EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "pro"))
+  }
+
+  @Test
+  func eventIdentity_replacesHeadersThatNameAnotherUser() {
+    let identity = EventIdentity(
+      appUserId: nil,
+      aliasId: "alias_a",
+      activeEntitlementIds: "pro"
+    )
+    let headers = [
+      "X-App-User-ID": "user_b",
+      "X-Alias-ID": "alias_b",
+      "X-Entitlements": "",
+      "X-Platform": "iOS"
+    ]
+
+    let applied = identity.applied(to: headers)
+
+    #expect(applied["X-App-User-ID"] == "")
+    #expect(applied["X-Alias-ID"] == "alias_a")
+    #expect(applied["X-Entitlements"] == "pro")
+    #expect(applied["X-Platform"] == "iOS")
+  }
+
+  @Test
+  func eventIdentity_keepsHeadersForTheSameUser() {
+    // Tracked while anonymous, sent after the same user identified.
+    let identity = EventIdentity(
+      appUserId: nil,
+      aliasId: "alias_a",
+      activeEntitlementIds: ""
+    )
+    let headers = [
+      "X-App-User-ID": "user_a",
+      "X-Alias-ID": "alias_a",
+      "X-Entitlements": "pro"
+    ]
+
+    #expect(identity.applied(to: headers) == headers)
+  }
+
   // MARK: - Delivery
 
   private final class DeliveryRecorder: @unchecked Sendable {
