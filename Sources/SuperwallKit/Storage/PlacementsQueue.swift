@@ -188,8 +188,16 @@ actor PlacementsQueue {
       // An alias gets its app user ID once, so an event that has one has the
       // latest. Events don't always reach the queue in the order they were
       // tracked, so it isn't always the last event.
-      let identity = eventsToSend.last { $0.identity?.appUserId != nil }?.identity
+      var identity = eventsToSend.last { $0.identity?.appUserId != nil }?.identity
         ?? eventsToSend.last?.identity
+      // Not every event has the user's entitlements, so they come from the
+      // latest one that does.
+      if identity?.activeEntitlementIds == nil {
+        identity?.activeEntitlementIds = eventsToSend
+          .last { $0.identity?.activeEntitlementIds != nil }?
+          .identity?
+          .activeEntitlementIds
+      }
       for handler in handlers {
         handler?(.started)
       }

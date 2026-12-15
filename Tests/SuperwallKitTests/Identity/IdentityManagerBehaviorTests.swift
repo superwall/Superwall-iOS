@@ -103,7 +103,9 @@ private struct Harness {
   init(
     storage: StorageMock = StorageMock(),
     publishConfig: Bool = true,
-    notifyUserChange: (([String: Any]) -> Void)? = nil
+    notifyUserChange: (([String: Any]) -> Void)? = nil,
+    // Kept off the shared instance, which the default would track to.
+    track: @escaping (Trackable) async -> Void = { _ in }
   ) {
     let dependencyContainer = DependencyContainer()
     let configManager = AssignmentsSpyConfigManager(
@@ -126,8 +128,7 @@ private struct Harness {
       sdkContext: AppSdkContext(configManager: configManager),
       webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
       notifyUserChange: notifyUserChange,
-      // Kept off the shared instance, which the default would track to.
-      track: { _ in }
+      track: track
     )
     if publishConfig {
       configManager.store.update(ConfigUpdate.retrieved(config(enableUserIdSeed: false)))
@@ -136,6 +137,30 @@ private struct Harness {
 
   var appInstalledAtString: String {
     dependencyContainer.deviceHelper.appInstalledAtString
+  }
+}
+
+/// Keeps the events the identity asks to have tracked.
+private final class TrackedIdentityEvents: @unchecked Sendable {
+  private let lock = NSLock()
+  private var events: [Trackable] = []
+
+  func record(_ event: Trackable) {
+    lock.lock()
+    events.append(event)
+    lock.unlock()
+  }
+
+  var userAttributes: [InternalSuperwallEvent.UserAttributes] {
+    lock.lock()
+    defer { lock.unlock() }
+    return events.compactMap { $0 as? InternalSuperwallEvent.UserAttributes }
+  }
+
+  var identityAliases: [InternalSuperwallEvent.IdentityAlias] {
+    lock.lock()
+    defer { lock.unlock() }
+    return events.compactMap { $0 as? InternalSuperwallEvent.IdentityAlias }
   }
 }
 
@@ -548,6 +573,32 @@ struct IdentityManagerBehaviorTests {
     #expect(attributes["seed"] as? Int == identityManager.seed)
     #expect(harness.storage.get(AliasId.self) == identityManager.aliasId)
     #expect(harness.storage.get(Seed.self) == identityManager.seed)
+  }
+
+  @Test("Events tracked before the user is replaced name the user they belong to")
+  func trackedEventsNameTheirUser() async {
+    let tracked = TrackedIdentityEvents()
+    let harness = Harness(track: { tracked.record($0) })
+    defer { withExtendedLifetime(harness) {} }
+    let identityManager = harness.identityManager
+    identityManager.identify(userId: "user-1", options: nil)
+    let identifiedUser = identityManager.eventIdentity
+    identityManager.mergeUserAttributes(["custom": "value"])
+
+    // Replaces the user before any of the events above have been tracked.
+    identityManager.reset()
+
+    // One for the identify, one for the merge and one for the reset.
+    #expect(await eventually { tracked.userAttributes.count == 3 && tracked.identityAliases.count == 1 })
+    #expect(tracked.identityAliases.first?.identity == identifiedUser)
+    let users = tracked.userAttributes.map { $0.identity }
+    #expect(users.filter { $0 == identifiedUser }.count == 2)
+    #expect(users.filter { $0 == identityManager.eventIdentity }.count == 1)
+    // Each event's attributes hold the ids of the user it names.
+    for event in tracked.userAttributes {
+      #expect(event.identity?.aliasId == event.audienceFilterParams["aliasId"] as? String)
+      #expect(event.identity?.appUserId == event.audienceFilterParams["appUserId"] as? String)
+    }
   }
 
   @Test("reset hands over to the reset handler, then saves and becomes ready")

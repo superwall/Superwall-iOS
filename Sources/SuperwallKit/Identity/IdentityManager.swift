@@ -297,15 +297,21 @@ extension IdentityManager {
     resetHandler?.identityDidReset()
   }
 
+  // Both events name their user here, with the identity still locked, since
+  // another user may have replaced them by the time they're tracked.
+
   func trackIdentityAlias() {
+    let event = InternalSuperwallEvent.IdentityAlias(identity: eventIdentity)
     sideEffect { [trackHandler] in
-      await trackHandler(InternalSuperwallEvent.IdentityAlias())
+      await trackHandler(event)
     }
   }
 
   func trackUserAttributes(_ attributes: [String: Any]) {
+    let state = store.state
     let event = InternalSuperwallEvent.UserAttributes(
-      appInstalledAtString: store.state.appInstalledAtString,
+      appInstalledAtString: state.appInstalledAtString,
+      identity: EventIdentity(appUserId: state.appUserId, aliasId: state.aliasId),
       audienceFilterParams: attributes
     )
     sideEffect { [trackHandler] in

@@ -593,6 +593,13 @@ extension DependencyContainer: ApiFactory, EventIdentityFactory {
       activeEntitlementIds: { activeEntitlementIds }
     )
   }
+
+  /// The user `event` belongs to: the one it names, or else the one it's
+  /// tracked for now.
+  func makeEventIdentity(for event: Trackable) -> EventIdentity {
+    let current = makeEventIdentity()
+    return event.identity?.completed(from: current) ?? current
+  }
 }
 
 // MARK: - Audience Filter Params

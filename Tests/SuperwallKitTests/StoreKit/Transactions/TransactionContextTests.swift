@@ -238,7 +238,7 @@ struct AppTransactionContextTests {
       await redeemer.redeemAfterPurchase()
     }
 
-    await context.track(InternalSuperwallEvent.IdentityAlias())
+    await context.track(InternalSuperwallEvent.IdentityAlias(identity: nil))
 
     #expect(redeemer.count == 1)
   }

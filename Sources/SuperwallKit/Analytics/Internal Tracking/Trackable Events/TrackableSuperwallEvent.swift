@@ -97,6 +97,8 @@ enum InternalSuperwallEvent {
 
   struct UserAttributes: TrackableSuperwallEvent {
     let appInstalledAtString: String
+    /// The user the attributes belong to.
+    var identity: EventIdentity?
     var superwallEvent: SuperwallEvent {
       return .userAttributes(audienceFilterParams)
     }
@@ -151,6 +153,8 @@ enum InternalSuperwallEvent {
   }
 
   struct IdentityAlias: TrackableSuperwallEvent {
+    /// The user who was identified.
+    let identity: EventIdentity?
     let superwallEvent: SuperwallEvent = .identityAlias
     var audienceFilterParams: [String: Any] = [:]
     func getSuperwallParameters() async -> [String: Any] { [:] }
