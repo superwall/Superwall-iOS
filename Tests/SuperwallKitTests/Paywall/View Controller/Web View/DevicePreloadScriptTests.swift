@@ -119,12 +119,16 @@ struct DevicePreloadScriptTests {
   private final class SpellingReader: NSObject, WKNavigationDelegate {
     var onURL: ((URL?) -> Void)?
 
+    func report(_ url: URL?) {
+      onURL?(url)
+      onURL = nil
+    }
+
     func webView(
       _ webView: WKWebView,
       decidePolicyFor navigationAction: WKNavigationAction
     ) async -> WKNavigationActionPolicy {
-      onURL?(navigationAction.request.url)
-      onURL = nil
+      report(navigationAction.request.url)
       return .cancel
     }
   }
@@ -137,6 +141,11 @@ struct DevicePreloadScriptTests {
     let reported: URL? = await withCheckedContinuation { continuation in
       reader.onURL = { continuation.resume(returning: $0) }
       view.load(URLRequest(url: url))
+      Task { @MainActor in
+        // Give up, so a web view that never asks fails the test instead of hanging it.
+        try? await Task.sleep(nanoseconds: 10_000_000_000)
+        reader.report(nil)
+      }
     }
     withExtendedLifetime(view) {}
     return reported
@@ -154,16 +163,17 @@ struct DevicePreloadScriptTests {
   }
 
   @MainActor
-  @Test("A configured page gets prices however WebKit spells its URL", .serialized, arguments: [
-    "https://EXAMPLE.test/paywall?plan=a",
-    "https://example.test:443/paywall?plan=a",
-    "https://example.test",
-    "https://example.test/paywall?plan=a#top"
+  @Test("A configured page gets prices when WebKit spells its URL differently", .serialized, arguments: [
+    ("https://EXAMPLE.test/paywall?plan=a", "https://example.test/paywall?plan=a"),
+    ("https://example.test:443/paywall?plan=a", "https://example.test/paywall?plan=a"),
+    ("https://example.test", "https://example.test/"),
+    ("https://example.test/paywall?plan=a#top", "https://example.test/paywall?plan=a#top")
   ])
-  func pricesMatchWebKitsSpelling(configured: String) async throws {
+  func pricesMatchWebKitsSpelling(configured: String, webKits: String) async throws {
     let paywall = try pricedPaywall(at: configured)
     let handler = PaywallPriceHandler { paywall }
     let reported = try #require(await webKitSpelling(of: paywall.url))
+    #expect(reported.absoluteString == webKits)
     #expect(handler.prices(for: reported, mainFrame: true)["primary.price"] == "12,99 €")
   }
 

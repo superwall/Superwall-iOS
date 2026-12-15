@@ -106,10 +106,11 @@ final class PaywallPriceHandler: NSObject, WKScriptMessageHandlerWithReply {
     return prices
   }
 
-  /// The page a URL points at, written the way WebKit reports it: a lowercase
-  /// scheme and host, no default port, `/` for an empty path and no fragment.
-  /// A configured URL written another way is still the same page. The path
-  /// and query are kept as they are, since they can name a different page.
+  /// The page a URL points at, so a configured URL still matches when WebKit
+  /// reports it written differently: WebKit lowercases the scheme and host,
+  /// drops the default port and gives an empty path a `/`. The fragment is
+  /// dropped too, since it doesn't change which page it is. The path and query
+  /// are kept as they are, since they can name a different page.
   private static func page(of url: URL) -> String? {
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
       return nil
