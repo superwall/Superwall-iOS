@@ -123,6 +123,33 @@ private final class SlowEmptyTransactionsProvider: AllTransactionsProviderType, 
   }
 }
 
+/// A factory that's only asked whether purchases are observed.
+private final class UnusedObserverModeFactory: OptionsFactory,
+  PurchasedTransactionsFactory,
+  TransactionManagerFactory {
+  func makeSuperwallOptions() -> SuperwallOptions {
+    let options = SuperwallOptions()
+    options.shouldObservePurchases = true
+    return options
+  }
+
+  func makePurchasingCoordinator() -> PurchasingCoordinator {
+    fatalError("Not used")
+  }
+
+  func purchase(product: StoreProduct) async -> PurchaseResult {
+    fatalError("Not used")
+  }
+
+  func restorePurchases() async -> RestorationResult {
+    fatalError("Not used")
+  }
+
+  func makeTransactionManager() -> TransactionManager {
+    fatalError("Not used")
+  }
+}
+
 private func makeTracker(
   storage: ObserverModeStorage = ObserverModeStorage(),
   provider: AllTransactionsProviderType = SlowEmptyTransactionsProvider(),
@@ -504,7 +531,8 @@ struct ObserverModeTrackerTests {
   @Test("200 concurrent updates are saved in the order they were applied")
   func savesInOrder() async {
     let storage = ObserverModeStorage()
-    let (tracker, _) = makeTracker(storage: storage)
+    let (tracker, container) = makeTracker(storage: storage)
+    defer { withExtendedLifetime(container) {} }
 
     await withTaskGroup(of: Void.self) { group in
       for id in 0..<200 {
@@ -522,6 +550,32 @@ struct ObserverModeTrackerTests {
     }
     #expect(saves.last == Set((0..<200).map { UInt64($0) }))
     #expect(tracker.state.handledTransactionIds == saves.last)
+  }
+
+  @Test("the tracker doesn't keep its factory alive, and does nothing once it's gone")
+  func doesNotKeepFactoryAlive() async throws {
+    var factory: UnusedObserverModeFactory? = UnusedObserverModeFactory()
+    weak var releasedFactory = factory
+    let storage = ObserverModeStorage()
+    let tracker = ObserverModeTracker(
+      storage: storage,
+      allTransactionsProvider: SlowEmptyTransactionsProvider(),
+      // swiftlint:disable:next force_unwrapping
+      factory: factory!
+    )
+    #expect(tracker.observesPurchases)
+
+    factory = nil
+
+    // Stops here if it's still alive, since the calls below would reach it.
+    try #require(releasedFactory == nil)
+    #expect(!tracker.observesPurchases)
+    #expect(!tracker.isPurchaseInProgress)
+    tracker.startObserving(productId: "monthly")
+    tracker.trackObservedPurchase(
+      ObservedTransaction(id: 1, productId: "monthly", isPurchase: true, startedOffer: false)
+    )
+    await tracker.operations.flush()
   }
 
   @Test("a purchase in progress is seen without waiting")
@@ -542,7 +596,8 @@ struct ObserverModeTrackerTests {
   func recordsLegacyTransactionsOnce() async {
     let provider = SlowEmptyTransactionsProvider()
     let storage = ObserverModeStorage(transactionIds: [7])
-    let (tracker, _) = makeTracker(storage: storage, provider: provider)
+    let (tracker, container) = makeTracker(storage: storage, provider: provider)
+    defer { withExtendedLifetime(container) {} }
 
     tracker.cacheLegacyTransactions()
     tracker.cacheLegacyTransactions()
@@ -558,7 +613,8 @@ struct ObserverModeTrackerTests {
   func detectionsDontOverlap() async {
     let provider = SlowEmptyTransactionsProvider()
     let storage = ObserverModeStorage(transactionIds: [1], didCacheLegacyTransactions: true)
-    let (tracker, _) = makeTracker(storage: storage, provider: provider)
+    let (tracker, container) = makeTracker(storage: storage, provider: provider)
+    defer { withExtendedLifetime(container) {} }
 
     await withTaskGroup(of: Void.self) { group in
       for _ in 0..<20 {
@@ -947,10 +1003,11 @@ struct ObserverModeRegressionTests {
   @Test("a purchase finished during a fetch that found nothing stays handled")
   func clearKeepsTransactionsHandledDuringFetch() async {
     let provider = HeldEmptyTransactionsProvider()
-    let (tracker, _) = makeTracker(
+    let (tracker, container) = makeTracker(
       storage: ObserverModeStorage(transactionIds: [1], didCacheLegacyTransactions: true),
       provider: provider
     )
+    defer { withExtendedLifetime(container) {} }
 
     provider.holdNextFetch()
     let detection = Task {

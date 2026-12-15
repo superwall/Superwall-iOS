@@ -23,7 +23,9 @@ final class ObserverModeTracker: ObserverModeContext, @unchecked Sendable {
   /// Runs the async steps one at a time, in order.
   let operations = SerialTaskCoordinator()
   let allTransactionsProvider: AllTransactionsProviderType
-  let factory: Factory
+  // Weak, since the factory owns this tracker through the purchase manager.
+  // Queued work can outlive the factory, and then does nothing.
+  private weak var factory: Factory?
   private let storage: Storage
 
   init(
@@ -94,11 +96,11 @@ final class ObserverModeTracker: ObserverModeContext, @unchecked Sendable {
   // MARK: - ObserverModeContext
 
   var observesPurchases: Bool {
-    factory.makeSuperwallOptions().shouldObservePurchases
+    factory?.makeSuperwallOptions().shouldObservePurchases ?? false
   }
 
   var isPurchaseInProgress: Bool {
-    factory.makePurchasingCoordinator().hasPurchaseInProgress
+    factory?.makePurchasingCoordinator().hasPurchaseInProgress ?? false
   }
 
   func save(_ state: ObserverModeState) {
@@ -109,13 +111,13 @@ final class ObserverModeTracker: ObserverModeContext, @unchecked Sendable {
 
   func startObserving(productId: String) {
     operations.enqueue { [weak self] in
-      await self?.factory.makeTransactionManager().observeSK1Transaction(for: productId)
+      await self?.factory?.makeTransactionManager().observeSK1Transaction(for: productId)
     }
   }
 
   func trackObservedPurchase(_ transaction: ObservedTransaction) {
     operations.enqueue { [weak self] in
-      await self?.factory.makeTransactionManager().logObservedPurchase(
+      await self?.factory?.makeTransactionManager().logObservedPurchase(
         ofProductId: transaction.productId,
         startedOffer: transaction.startedOffer
       )
