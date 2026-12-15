@@ -27,6 +27,58 @@ struct CustomURLSessionLoggingTests {
     #expect(logged.contains("2026-09-15T20:43:00Z"))
   }
 
+  /// An events batch as the queue sends it: a push token event alongside an
+  /// unrelated event that has its own `address` parameter.
+  private func eventsRequestWithPushToken() -> EventsRequest {
+    let tokenEvent = PlacementData(
+      name: PrivateSuperwallEvent.NotificationToken.name,
+      parameters: JSON(
+        NotificationTokenPayload(
+          address: "deadbeefcafef00d",
+          apnsEnvironment: .production,
+          apnsTopic: "com.example.app",
+          authorizationOptions: 7,
+          permissionStatus: .authorized,
+          enabled: true,
+          appVersion: "2.3.4",
+          sdkVersion: "4.18.4"
+        ).parameters
+      ),
+      createdAt: Date()
+    )
+    let otherEvent = PlacementData(
+      name: "custom_placement",
+      parameters: JSON(["address": "1 Infinite Loop"]),
+      createdAt: Date()
+    )
+    return EventsRequest(events: [tokenEvent.jsonData, otherEvent.jsonData])
+  }
+
+  /// Request logs reach the app's logging delegate, so an events batch is
+  /// logged without the push token event's parameters but with everything
+  /// else.
+  @Test func redactsPushTokensFromLoggedEventBodies() throws {
+    let body = try EndpointKinds.Superwall.jsonEncoder.encode(eventsRequestWithPushToken())
+    #expect(String(data: body, encoding: .utf8)?.contains("deadbeefcafef00d") == true)
+
+    let logged = CustomURLSession.loggableBody(body)
+
+    #expect(!logged.contains("deadbeefcafef00d"))
+    #expect(!logged.contains("com.example.app"))
+    #expect(logged.contains(#""event_name":"notification_token""#))
+    // An `address` on any other event is not a push token.
+    #expect(logged.contains(#""address":"1 Infinite Loop""#))
+  }
+
+  /// The `/events` failure log reaches the logging delegate too.
+  @Test func eventsFailureLogHasNoPushToken() {
+    let logged = String(describing: eventsRequestWithPushToken().redactedForLogs)
+
+    #expect(!logged.contains("deadbeefcafef00d"))
+    #expect(logged.contains("notification_token"))
+    #expect(logged.contains("1 Infinite Loop"))
+  }
+
   /// The SDK list is only for Superwall, so its hashes stay out of the logs, both
   /// when the request starts and when it fails.
   @Test func redactsPrivateEventsFromLoggedBodies() throws {

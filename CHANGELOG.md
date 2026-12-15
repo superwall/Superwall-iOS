@@ -9,6 +9,9 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 - Fades paywalls in over 100 ms once they've loaded, without the slide or the pause before it.
 - Lets paywalls that ask for them show localized prices sooner, when loaded from their configured URL.
 - Lets CLI paywalls leave room for the iPhone cutout from their first frame.
+- Adds `Superwall.setPushToken(_:)` so Superwall can send push notifications to the device. Call it from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`; the SDK doesn't swizzle or ask for notification permission itself.
+- Adds `Superwall.optOutOfNotifications()` and `Superwall.optInToNotifications()` to stop and resume Superwall push notifications on the device.
+- Adds `Superwall.handleNotificationResponse(_:)` to count opens of the notifications Superwall sends. Call it from `userNotificationCenter(_:didReceive:)`.
 
 ### Fixes
 

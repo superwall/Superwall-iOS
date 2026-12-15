@@ -72,8 +72,11 @@ final class NetworkMock: Network {
     return try getPaywallResult.get()
   }
 
-  override func sendEvents(events: EventsRequest) async {
+  var sendEventsResult: EventsDelivery = .delivered(rejectedIndexes: [])
+
+  override func sendEvents(events: EventsRequest) async -> EventsDelivery {
     sentEvents.append(events)
+    return sendEventsResult
   }
 
   override func sendSessionEvents(_ session: SessionEventsRequest) async {

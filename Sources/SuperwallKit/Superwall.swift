@@ -105,6 +105,11 @@ public final class Superwall: NSObject, ObservableObject {
         if newValue != .none && (newValue != oldValue || newValue != .all) {
           await republishDeviceAttributes(onlyIfAdConsentChanged: false)
         }
+        // Sends a token event the queue dropped while tracking was off or that
+        // was emptied from it just now. With tracking off, only an opt-out of
+        // notifications that Superwall hasn't had is sent, so this has to come
+        // after the queue has the new behavior and has dropped the rest.
+        dependencyContainer.notificationTokenManager.refresh()
       }
 
       #if canImport(WebKit)
@@ -644,6 +649,11 @@ public final class Superwall: NSObject, ObservableObject {
     listenToConfig()
     listenToSubscriptionStatus()
     listenToCustomerInfo()
+    dependencyContainer.notificationTokenManager.listen(
+      configState: dependencyContainer.configManager.configState,
+      hasIdentity: dependencyContainer.identityManager.hasIdentity
+    )
+    NotificationCallRouter.shared.attach(dependencyContainer.notificationTokenManager)
   }
 
   func listenToConfig() {

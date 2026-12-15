@@ -76,6 +76,183 @@ struct PlacementsQueueTests {
     #expect(setup.network.sentEvents.count == 1)
   }
 
+  // MARK: - Delivery
+
+  private final class DeliveryRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _steps: [EventUploadStep] = []
+    var steps: [EventUploadStep] { lock.withLock { _steps } }
+    func record(_ step: EventUploadStep) { lock.withLock { _steps.append(step) } }
+
+    /// The event's steps once its last one is in. The queue reports that from
+    /// a task of its own, so this waits for it rather than for a fixed time.
+    func finishedSteps() async throws -> [EventUploadStep] {
+      let deadline = Date().addingTimeInterval(10)
+      while Date() < deadline {
+        let steps = self.steps
+        if case .finished = steps.last {
+          return steps
+        }
+        try await Task.sleep(nanoseconds: 1_000_000)
+      }
+      return steps
+    }
+  }
+
+  @Test
+  func delivery_reportsTheUploadResult() async throws {
+    for succeeds in [true, false] {
+      let setup = makeQueue(behavior: .all)
+      setup.network.sendEventsResult = succeeds ? .delivered(rejectedIndexes: []) : .failed
+      let recorder = DeliveryRecorder()
+
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        onDelivery: { recorder.record($0) }
+      )
+      await setup.queue.flushInternal()
+      // It's reported as handed to the network before the upload ends.
+      #expect(recorder.steps.first == .started)
+
+      let steps = try await recorder.finishedSteps()
+      #expect(steps == [.started, .finished(succeeds ? .delivered : .failed)])
+    }
+  }
+
+  @Test
+  func delivery_responsesThatDoNotSayWhatWasTakenCountAsFailed() throws {
+    func delivery(_ json: String) throws -> EventsDelivery {
+      try JSONDecoder.fromSnakeCase.decode(EventsResponse.self, from: Data(json.utf8)).delivery
+    }
+
+    #expect(try delivery(#"{"status": "ok"}"#) == .delivered(rejectedIndexes: []))
+    #expect(
+      try delivery(#"{"status": "partialSuccess", "invalid_indexes": [1]}"#) == .delivered(rejectedIndexes: [1])
+    )
+    // A partial success that doesn't say which events were turned down.
+    #expect(try delivery(#"{"status": "partialSuccess"}"#) == .failed)
+    // A status this version of the SDK doesn't know.
+    #expect(try delivery(#"{"status": "accepted"}"#) == .failed)
+    #expect(try delivery(#"{"status": "accepted", "invalid_indexes": []}"#) == .failed)
+  }
+
+  @Test
+  func delivery_rejectedEventsReportRejection() async throws {
+    let setup = makeQueue(behavior: .all)
+    setup.network.sendEventsResult = .delivered(rejectedIndexes: [1])
+    let first = DeliveryRecorder()
+    let second = DeliveryRecorder()
+    let third = DeliveryRecorder()
+
+    // An event without a handler still takes up an index.
+    await setup.queue.enqueue(data: stubJSON, from: InternalSuperwallEvent.AppOpen())
+    for recorder in [first, second, third] {
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        onDelivery: { recorder.record($0) }
+      )
+    }
+    await setup.queue.flushInternal()
+
+    #expect(try await first.finishedSteps() == [.started, .finished(.rejected)])
+    #expect(try await second.finishedSteps() == [.started, .finished(.delivered)])
+    #expect(try await third.finishedSteps() == [.started, .finished(.delivered)])
+  }
+
+  @Test
+  func delivery_discardedEventsReportFailure() async throws {
+    let setup = makeQueue(behavior: .all)
+    let recorder = DeliveryRecorder()
+
+    await setup.queue.enqueue(
+      data: stubJSON,
+      from: InternalSuperwallEvent.AppOpen(),
+      onDelivery: { recorder.record($0) }
+    )
+    await setup.queue.setTrackingBehavior(.superwallOnly)
+
+    // Dropped without ever being handed to the network.
+    #expect(recorder.steps == [.finished(.failed)])
+    #expect(setup.network.sentEvents.isEmpty)
+  }
+
+  // MARK: - Events sent with tracking off
+
+  /// An opt-out token event. `isOwed` is whether Superwall already has the
+  /// token opted in, which is what lets it go with tracking off.
+  private func optOutEvent(isOwed: Bool) -> PrivateSuperwallEvent.NotificationToken {
+    PrivateSuperwallEvent.NotificationToken(
+      payload: NotificationTokenPayload(
+        address: "deadbeef",
+        apnsEnvironment: .production,
+        apnsTopic: "com.example.app",
+        authorizationOptions: 7,
+        permissionStatus: .authorized,
+        enabled: false,
+        appVersion: "2.3.4",
+        sdkVersion: "4.19.2"
+      ),
+      isSentWhenTrackingIsOff: isOwed
+    )
+  }
+
+  @Test
+  func none_stillSendsANotificationOptOut() async throws {
+    let setup = makeQueue(behavior: .none)
+
+    let recorder = DeliveryRecorder()
+    let unknownToken = await setup.queue.enqueue(data: stubJSON, from: optOutEvent(isOwed: false))
+    let optOut = await setup.queue.enqueue(
+      data: stubJSON,
+      from: optOutEvent(isOwed: true),
+      onDelivery: { recorder.record($0) }
+    )
+    await setup.queue.flushInternal()
+
+    #expect(try await recorder.finishedSteps() == [.started, .finished(.delivered)])
+    #expect(unknownToken == false)
+    #expect(optOut == true)
+    #expect(setup.network.sentEvents.count == 1)
+    #expect(setup.network.sentEvents.first?.events.count == 1)
+  }
+
+  @Test
+  func none_setTrackingBehaviorKeepsAQueuedNotificationOptOut() async throws {
+    let setup = makeQueue(behavior: .all)
+    let dropped = DeliveryRecorder()
+    let unknownToken = DeliveryRecorder()
+    let kept = DeliveryRecorder()
+
+    await setup.queue.enqueue(
+      data: stubJSON,
+      from: InternalSuperwallEvent.AppOpen(),
+      onDelivery: { dropped.record($0) }
+    )
+    // An opt-out carrying a token Superwall hasn't had is dropped too.
+    await setup.queue.enqueue(
+      data: stubJSON,
+      from: optOutEvent(isOwed: false),
+      onDelivery: { unknownToken.record($0) }
+    )
+    await setup.queue.enqueue(
+      data: stubJSON,
+      from: optOutEvent(isOwed: true),
+      onDelivery: { kept.record($0) }
+    )
+    await setup.queue.setTrackingBehavior(.none)
+    #expect(dropped.steps == [.finished(.failed)])
+    #expect(unknownToken.steps == [.finished(.failed)])
+    #expect(kept.steps.isEmpty)
+
+    await setup.queue.flushInternal()
+
+    #expect(try await kept.finishedSteps() == [.started, .finished(.delivered)])
+    #expect(setup.network.sentEvents.count == 1)
+    #expect(setup.network.sentEvents.first?.events.count == 1)
+  }
+
   // MARK: - EventTrackingBehavior.superwallOnly
 
   @Test
