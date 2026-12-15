@@ -13,16 +13,17 @@ extension Superwall {
   /// Registers the device's APNs token with Superwall, so Superwall can send
   /// it push notifications.
   ///
-  /// Call this from your app delegate whenever the system hands you a token,
-  /// after you've configured Superwall. It's safe to call on every launch: an
-  /// unchanged token isn't sent again.
+  /// Call this from your app delegate whenever the system hands you a token.
+  /// It's safe to call on every launch: an unchanged token isn't sent again.
+  /// A token passed in before you've configured Superwall is kept until you
+  /// do.
   ///
   /// ```swift
   /// func application(
   ///   _ application: UIApplication,
   ///   didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
   /// ) {
-  ///   Superwall.shared.setPushToken(deviceToken)
+  ///   Superwall.setPushToken(deviceToken)
   /// }
   /// ```
   ///
@@ -38,7 +39,7 @@ extension Superwall {
   /// - Parameter deviceToken: The token from
   ///   `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
   @objc(setPushToken:)
-  public func setPushToken(_ deviceToken: Data) {
+  public static func setPushToken(_ deviceToken: Data) {
     NotificationCallRouter.shared.setPushToken(deviceToken)
   }
 
@@ -49,10 +50,10 @@ extension Superwall {
   /// system's notification permission.
   ///
   /// Superwall is told about the opt-out even while
-  /// ``eventTrackingBehavior`` is ``EventTrackingBehavior/none``, if it has
-  /// the device's token from before.
+  /// ``eventTrackingBehavior`` is ``EventTrackingBehavior/none``, if the
+  /// device's token was sent to it before.
   @objc
-  public func optOutOfNotifications() {
+  public static func optOutOfNotifications() {
     NotificationCallRouter.shared.setEnabled(false)
   }
 
@@ -62,7 +63,7 @@ extension Superwall {
   /// Devices are opted in by default, so you only need this to undo an
   /// opt-out.
   @objc
-  public func optInToNotifications() {
+  public static func optInToNotifications() {
     NotificationCallRouter.shared.setEnabled(true)
   }
 
@@ -71,16 +72,17 @@ extension Superwall {
   /// Tells Superwall the user opened a notification, so it can measure the
   /// notifications it sends.
   ///
-  /// Call this from your `UNUserNotificationCenterDelegate`, after you've
-  /// configured Superwall. Notifications that Superwall didn't send are
-  /// ignored, so you can pass every response in:
+  /// Call this from your `UNUserNotificationCenterDelegate`. Notifications
+  /// that Superwall didn't send are ignored, so you can pass every response
+  /// in. One passed in before you've configured Superwall is kept until you
+  /// do:
   ///
   /// ```swift
   /// func userNotificationCenter(
   ///   _ center: UNUserNotificationCenter,
   ///   didReceive response: UNNotificationResponse
   /// ) async {
-  ///   Superwall.shared.handleNotificationResponse(response)
+  ///   Superwall.handleNotificationResponse(response)
   /// }
   /// ```
   ///
@@ -89,7 +91,7 @@ extension Superwall {
   ///
   /// - Parameter response: The user's response to the notification.
   @objc(handleNotificationResponse:)
-  public func handleNotificationResponse(_ response: UNNotificationResponse) {
+  public static func handleNotificationResponse(_ response: UNNotificationResponse) {
     if response.actionIdentifier == UNNotificationDismissActionIdentifier {
       return
     }

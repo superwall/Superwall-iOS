@@ -72,7 +72,7 @@ class Network {
       )
       switch result.status {
       case .ok:
-        return .delivered(rejectedIndexes: [])
+        break
       case .partialSuccess:
         Logger.debug(
           logLevel: .warn,
@@ -80,8 +80,14 @@ class Network {
           message: "Request had partial success: /events",
           info: ["payload": result.invalidIndexes as Any]
         )
-        return .delivered(rejectedIndexes: Set(result.invalidIndexes ?? []))
+      case .unknown:
+        Logger.debug(
+          logLevel: .warn,
+          scope: .network,
+          message: "Request had an unknown status: /events"
+        )
       }
+      return result.delivery
     } catch {
       Logger.debug(
         logLevel: .error,
@@ -357,7 +363,8 @@ class Network {
       switch result.status {
       case .ok:
         break
-      case .partialSuccess:
+      case .partialSuccess,
+        .unknown:
         Logger.debug(
           logLevel: .warn,
           scope: .network,

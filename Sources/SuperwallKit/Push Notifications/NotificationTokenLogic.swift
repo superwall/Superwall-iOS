@@ -62,16 +62,23 @@ extension NotificationSettingsSnapshot {
 }
 
 /// The contents of a `notification_token` event.
-struct NotificationTokenPayload: Equatable {
+struct NotificationTokenPayload: Codable, Equatable {
   /// The lowercase hex of the APNs device token.
   let address: String
   let apnsEnvironment: ApnsEnvironment
   let apnsTopic: String
   let authorizationOptions: Int
   let permissionStatus: NotificationPermissionStatus
-  let enabled: Bool
+  var enabled: Bool
   let appVersion: String
   let sdkVersion: String
+
+  /// The same event with the device opted out.
+  var optedOut: NotificationTokenPayload {
+    var payload = self
+    payload.enabled = false
+    return payload
+  }
 
   /// The event's parameters, keyed exactly as the server reads them.
   var parameters: [String: Any] {

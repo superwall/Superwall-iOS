@@ -80,9 +80,23 @@ struct PlacementsQueueTests {
 
   private final class DeliveryRecorder: @unchecked Sendable {
     private let lock = NSLock()
-    private var _results: [Bool] = []
-    var results: [Bool] { lock.withLock { _results } }
-    func record(_ result: Bool) { lock.withLock { _results.append(result) } }
+    private var _steps: [EventUploadStep] = []
+    var steps: [EventUploadStep] { lock.withLock { _steps } }
+    func record(_ step: EventUploadStep) { lock.withLock { _steps.append(step) } }
+
+    /// The event's steps once its last one is in. The queue reports that from
+    /// a task of its own, so this waits for it rather than for a fixed time.
+    func finishedSteps() async throws -> [EventUploadStep] {
+      let deadline = Date().addingTimeInterval(10)
+      while Date() < deadline {
+        let steps = self.steps
+        if case .finished = steps.last {
+          return steps
+        }
+        try await Task.sleep(nanoseconds: 1_000_000)
+      }
+      return steps
+    }
   }
 
   @Test
@@ -98,14 +112,33 @@ struct PlacementsQueueTests {
         onDelivery: { recorder.record($0) }
       )
       await setup.queue.flushInternal()
-      try await Task.sleep(nanoseconds: 100_000_000)
+      // It's reported as handed to the network before the upload ends.
+      #expect(recorder.steps.first == .started)
 
-      #expect(recorder.results == [succeeds])
+      let steps = try await recorder.finishedSteps()
+      #expect(steps == [.started, .finished(succeeds ? .delivered : .failed)])
     }
   }
 
   @Test
-  func delivery_rejectedEventsReportFailure() async throws {
+  func delivery_responsesThatDoNotSayWhatWasTakenCountAsFailed() throws {
+    func delivery(_ json: String) throws -> EventsDelivery {
+      try JSONDecoder.fromSnakeCase.decode(EventsResponse.self, from: Data(json.utf8)).delivery
+    }
+
+    #expect(try delivery(#"{"status": "ok"}"#) == .delivered(rejectedIndexes: []))
+    #expect(
+      try delivery(#"{"status": "partialSuccess", "invalid_indexes": [1]}"#) == .delivered(rejectedIndexes: [1])
+    )
+    // A partial success that doesn't say which events were turned down.
+    #expect(try delivery(#"{"status": "partialSuccess"}"#) == .failed)
+    // A status this version of the SDK doesn't know.
+    #expect(try delivery(#"{"status": "accepted"}"#) == .failed)
+    #expect(try delivery(#"{"status": "accepted", "invalid_indexes": []}"#) == .failed)
+  }
+
+  @Test
+  func delivery_rejectedEventsReportRejection() async throws {
     let setup = makeQueue(behavior: .all)
     setup.network.sendEventsResult = .delivered(rejectedIndexes: [1])
     let first = DeliveryRecorder()
@@ -122,11 +155,10 @@ struct PlacementsQueueTests {
       )
     }
     await setup.queue.flushInternal()
-    try await Task.sleep(nanoseconds: 100_000_000)
 
-    #expect(first.results == [false])
-    #expect(second.results == [true])
-    #expect(third.results == [true])
+    #expect(try await first.finishedSteps() == [.started, .finished(.rejected)])
+    #expect(try await second.finishedSteps() == [.started, .finished(.delivered)])
+    #expect(try await third.finishedSteps() == [.started, .finished(.delivered)])
   }
 
   @Test
@@ -141,7 +173,8 @@ struct PlacementsQueueTests {
     )
     await setup.queue.setTrackingBehavior(.superwallOnly)
 
-    #expect(recorder.results == [false])
+    // Dropped without ever being handed to the network.
+    #expect(recorder.steps == [.finished(.failed)])
     #expect(setup.network.sentEvents.isEmpty)
   }
 
@@ -169,11 +202,16 @@ struct PlacementsQueueTests {
   func none_stillSendsANotificationOptOut() async throws {
     let setup = makeQueue(behavior: .none)
 
+    let recorder = DeliveryRecorder()
     let unknownToken = await setup.queue.enqueue(data: stubJSON, from: optOutEvent(isOwed: false))
-    let optOut = await setup.queue.enqueue(data: stubJSON, from: optOutEvent(isOwed: true))
+    let optOut = await setup.queue.enqueue(
+      data: stubJSON,
+      from: optOutEvent(isOwed: true),
+      onDelivery: { recorder.record($0) }
+    )
     await setup.queue.flushInternal()
-    try await Task.sleep(nanoseconds: 100_000_000)
 
+    #expect(try await recorder.finishedSteps() == [.started, .finished(.delivered)])
     #expect(unknownToken == false)
     #expect(optOut == true)
     #expect(setup.network.sentEvents.count == 1)
@@ -204,14 +242,13 @@ struct PlacementsQueueTests {
       onDelivery: { kept.record($0) }
     )
     await setup.queue.setTrackingBehavior(.none)
-    #expect(dropped.results == [false])
-    #expect(unknownToken.results == [false])
-    #expect(kept.results.isEmpty)
+    #expect(dropped.steps == [.finished(.failed)])
+    #expect(unknownToken.steps == [.finished(.failed)])
+    #expect(kept.steps.isEmpty)
 
     await setup.queue.flushInternal()
-    try await Task.sleep(nanoseconds: 100_000_000)
 
-    #expect(kept.results == [true])
+    #expect(try await kept.finishedSteps() == [.started, .finished(.delivered)])
     #expect(setup.network.sentEvents.count == 1)
     #expect(setup.network.sentEvents.first?.events.count == 1)
   }

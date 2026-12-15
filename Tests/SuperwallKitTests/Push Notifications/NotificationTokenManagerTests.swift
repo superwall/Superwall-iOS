@@ -30,10 +30,23 @@ private final class Harness: @unchecked Sendable {
   var settingsReads = 0
   /// Whether the queue accepts the events it's given.
   var isQueueAccepting = true
-  /// Whether queued events reach Superwall straight away. When `false`, the
-  /// delivery handlers wait in `pendingDeliveries`.
+  /// Whether queued events reach Superwall straight away. When `false`, they
+  /// wait in `pendingDeliveries` without their upload having started.
   var deliversImmediately = true
   var pendingDeliveries: [PlacementsQueue.DeliveryHandler] = []
+  var deviceId = "device-1"
+
+  /// Uploads the oldest waiting event, which ends as `result`.
+  func uploadNext(_ result: EventUploadResult) {
+    let handler = pendingDeliveries.removeFirst()
+    handler(.started)
+    handler(.finished(result))
+  }
+
+  /// Drops the oldest waiting event from the queue before it's uploaded.
+  func dropNext() {
+    pendingDeliveries.removeFirst()(.finished(.failed))
+  }
 
   private var _tracked: [Trackable] = []
   var tracked: [Trackable] {
@@ -55,9 +68,9 @@ private final class Harness: @unchecked Sendable {
     self.storage = storage
   }
 
-  func makeManager() -> NotificationTokenManager {
+  func makeManager(storage: StorageMock? = nil) -> NotificationTokenManager {
     return NotificationTokenManager(
-      storage: storage,
+      storage: storage ?? self.storage,
       notificationSettings: { [unowned self] in
         self.settingsReads += 1
         return self.settings
@@ -66,13 +79,15 @@ private final class Harness: @unchecked Sendable {
       isFeatureEnabled: { [unowned self] in self.featureEnabled },
       isTrackingAllowed: { [unowned self] in self.trackingAllowed },
       identity: { [unowned self] in self.identity },
+      deviceId: { [unowned self] in self.deviceId },
       track: { [unowned self] event, onDelivery in
         self.lock.withLock { self._tracked.append(event) }
         if !self.isQueueAccepting {
           return false
         }
         if self.deliversImmediately {
-          onDelivery(true)
+          onDelivery(.started)
+          onDelivery(.finished(.delivered))
         } else {
           self.pendingDeliveries.append(onDelivery)
         }
@@ -345,7 +360,7 @@ struct NotificationTokenManagerTests {
     harness.featureEnabled = true
     configState.send(.retrieved(config))
 
-    try await Task.sleep(nanoseconds: 100_000_000)
+    // The sink queues the refresh as the value is sent.
     await manager.waitUntilIdle()
     #expect(harness.tokenEvents.count == 1)
   }
@@ -399,7 +414,7 @@ struct NotificationTokenManagerTests {
     #expect(harness.tokenEvents.count == 1)
 
     // The upload fails, or the queue is emptied by a tracking change.
-    harness.pendingDeliveries.removeFirst()(false)
+    harness.dropNext()
     #expect(harness.storage.get(NotificationTokenLastSentStorage.self) == nil)
 
     harness.deliversImmediately = true
@@ -423,8 +438,8 @@ struct NotificationTokenManagerTests {
     #expect(harness.tokenEvents.map { $0.payload.enabled } == [true, false, true, false])
 
     // They land in order; only the last one is recorded as sent.
-    for deliver in harness.pendingDeliveries {
-      deliver(true)
+    while !harness.pendingDeliveries.isEmpty {
+      harness.uploadNext(.delivered)
     }
     manager.refresh()
     await manager.waitUntilIdle()
@@ -453,18 +468,17 @@ struct NotificationTokenManagerTests {
 
     manager.setPushToken(token)
     await manager.waitUntilIdle()
-    harness.pendingDeliveries.removeFirst()(true)
+    harness.uploadNext(.delivered)
 
-    // Opt out, in and out again; the first opt-out lands but the last is rejected.
+    // Opt out, in and out again; the first opt-out lands but the last one's
+    // upload fails.
     manager.setEnabled(false)
     manager.setEnabled(true)
     manager.setEnabled(false)
     await manager.waitUntilIdle()
-    let deliveries = harness.pendingDeliveries
-    harness.pendingDeliveries = []
-    deliveries[0](true)
-    deliveries[1](true)
-    deliveries[2](false)
+    harness.uploadNext(.delivered)
+    harness.uploadNext(.delivered)
+    harness.uploadNext(.failed)
     #expect(harness.storage.get(NotificationTokenLastSentStorage.self) == nil)
 
     harness.deliversImmediately = true
@@ -486,8 +500,8 @@ struct NotificationTokenManagerTests {
     manager.setEnabled(true)
     manager.setEnabled(false)
     await manager.waitUntilIdle()
-    harness.pendingDeliveries[0](true)
-    harness.pendingDeliveries[1](false)
+    harness.uploadNext(.delivered)
+    harness.uploadNext(.failed)
 
     harness.deliversImmediately = true
     manager.refresh()
@@ -560,6 +574,118 @@ struct NotificationTokenManagerTests {
     #expect(harness.tokenEvents.first?.isSentWhenTrackingIsOff == false)
   }
 
+  @Test func optOut_queuedWithTrackingOn_isReplacedIfTrackingIsTurnedOffFirst() async {
+    let harness = Harness()
+    let manager = harness.makeManager()
+    manager.setPushToken(token)
+    await manager.waitUntilIdle()
+
+    // The user turns notifications off in Settings and the app opts out. With
+    // tracking on, the opt-out carries the new permission.
+    harness.deliversImmediately = false
+    harness.settings = NotificationSettingsSnapshot(authorizationStatus: .denied)
+    manager.setEnabled(false)
+    await manager.waitUntilIdle()
+    #expect(harness.tokenEvents.last?.payload.permissionStatus == .denied)
+    #expect(harness.tokenEvents.last?.isSentWhenTrackingIsOff == false)
+
+    // Tracking is turned off before it's uploaded: the queue drops it, and
+    // the refresh that follows sends one that says nothing but the opt-out.
+    harness.trackingAllowed = false
+    harness.dropNext()
+    harness.deliversImmediately = true
+    manager.refresh()
+    await manager.waitUntilIdle()
+
+    #expect(harness.tokenEvents.map { $0.payload.enabled } == [true, false, false])
+    #expect(harness.tokenEvents.last?.payload.permissionStatus == .authorized)
+    #expect(harness.tokenEvents.last?.isSentWhenTrackingIsOff == true)
+  }
+
+  @Test func optOut_whileTrackingIsOff_carriesWhatTheOptInDid() async {
+    let harness = Harness()
+    let manager = harness.makeManager()
+    manager.setPushToken(token)
+    await manager.waitUntilIdle()
+    let optIn = harness.tokenEvents[0].payload
+
+    // With tracking off the user turns notifications off in Settings, then
+    // the app opts out.
+    harness.trackingAllowed = false
+    harness.settings = NotificationSettingsSnapshot(authorizationStatus: .denied)
+    manager.setEnabled(false)
+    await manager.waitUntilIdle()
+
+    #expect(harness.tokenEvents.count == 2)
+    #expect(harness.tokenEvents[1].payload == optIn.optedOut)
+    #expect(harness.tokenEvents[1].isSentWhenTrackingIsOff == true)
+
+    // Tracking comes back on, so what changed meanwhile is sent.
+    harness.trackingAllowed = true
+    manager.refresh()
+    await manager.waitUntilIdle()
+    #expect(harness.tokenEvents.count == 3)
+    #expect(harness.tokenEvents[2].payload.permissionStatus == .denied)
+    #expect(harness.tokenEvents[2].payload.enabled == false)
+  }
+
+  @Test func optOut_whileTrackingIsOff_isSentIfTheOptInWasNeverHeardBackFrom() async {
+    let harness = Harness()
+    harness.deliversImmediately = false
+    let manager = harness.makeManager()
+    manager.setPushToken(token)
+    await manager.waitUntilIdle()
+
+    // The opt-in is handed to the network and the app quits before the
+    // response arrives. It may have reached Superwall.
+    harness.pendingDeliveries.removeFirst()(.started)
+
+    harness.deliversImmediately = true
+    harness.trackingAllowed = false
+    let relaunched = harness.makeManager()
+    relaunched.setEnabled(false)
+    await relaunched.waitUntilIdle()
+
+    #expect(harness.tokenEvents.map { $0.payload.enabled } == [true, false])
+    #expect(harness.tokenEvents.last?.isSentWhenTrackingIsOff == true)
+    #expect(harness.storage.get(NotificationTokenStateStorage.self)?.uploadedOptIn == nil)
+  }
+
+  @Test func optOut_whileTrackingIsOff_isSentIfTheOptInUploadFailed() async {
+    let harness = Harness()
+    harness.deliversImmediately = false
+    let manager = harness.makeManager()
+    manager.setPushToken(token)
+    await manager.waitUntilIdle()
+
+    // The request went out and its response never came back or couldn't be
+    // read, so Superwall may have the token.
+    harness.uploadNext(.failed)
+
+    harness.deliversImmediately = true
+    harness.trackingAllowed = false
+    manager.setEnabled(false)
+    await manager.waitUntilIdle()
+
+    #expect(harness.tokenEvents.map { $0.payload.enabled } == [true, false])
+  }
+
+  @Test func optOut_whileTrackingIsOff_isNotSentIfTheOptInWasDroppedBeforeUpload() async {
+    let harness = Harness()
+    harness.deliversImmediately = false
+    let manager = harness.makeManager()
+    manager.setPushToken(token)
+    await manager.waitUntilIdle()
+
+    // Tracking is turned off before the opt-in leaves the queue.
+    harness.dropNext()
+    harness.trackingAllowed = false
+    manager.setEnabled(false)
+    await manager.waitUntilIdle()
+
+    #expect(harness.tokenEvents.map { $0.payload.enabled } == [true])
+  }
+
   @Test func optOut_whileTrackingIsOff_isNotSentForANewToken() async {
     let harness = Harness()
     let manager = harness.makeManager()
@@ -575,28 +701,31 @@ struct NotificationTokenManagerTests {
     #expect(harness.tokenEvents.count == 1)
   }
 
-  @Test func optOut_whileTheOptInIsUploading_isSentOnceItLands() async {
+  @Test func optOut_whileTheOptInIsUploading_isSentStraightAway() async {
     let harness = Harness()
     harness.deliversImmediately = false
     let manager = harness.makeManager()
     manager.setPushToken(token)
     await manager.waitUntilIdle()
+    let optIn = harness.pendingDeliveries.removeFirst()
+    optIn(.started)
 
     // Tracking is turned off and the app opts out while the opt-in is being
-    // uploaded. Superwall doesn't have the token yet, so the opt-out waits.
+    // uploaded. It may land, so the opt-out follows it.
     harness.trackingAllowed = false
     manager.setEnabled(false)
     await manager.waitUntilIdle()
-    #expect(harness.tokenEvents.map { $0.payload.enabled } == [true])
-
-    // The opt-in lands, so the opt-out follows it without another trigger.
-    harness.deliversImmediately = true
-    harness.pendingDeliveries.removeFirst()(true)
-    await manager.waitUntilIdle()
-
     #expect(harness.tokenEvents.map { $0.payload.enabled } == [true, false])
     #expect(harness.tokenEvents.last?.isSentWhenTrackingIsOff == true)
-    #expect(harness.storage.get(NotificationTokenStateStorage.self)?.addressEnabledAtSuperwall == nil)
+
+    // Both land, the older one last.
+    harness.uploadNext(.delivered)
+    optIn(.finished(.delivered))
+    #expect(harness.storage.get(NotificationTokenStateStorage.self)?.uploadedOptIn == nil)
+
+    manager.refresh()
+    await manager.waitUntilIdle()
+    #expect(harness.tokenEvents.count == 2)
   }
 
   @Test func optOut_thatFailedToSend_isSentOnceTrackingIsOff() async {
@@ -609,7 +738,7 @@ struct NotificationTokenManagerTests {
     harness.deliversImmediately = false
     manager.setEnabled(false)
     await manager.waitUntilIdle()
-    harness.pendingDeliveries.removeFirst()(false)
+    harness.dropNext()
 
     harness.trackingAllowed = false
     harness.deliversImmediately = true
@@ -617,7 +746,7 @@ struct NotificationTokenManagerTests {
     await manager.waitUntilIdle()
 
     #expect(harness.tokenEvents.map { $0.payload.enabled } == [true, false, false])
-    #expect(harness.storage.get(NotificationTokenStateStorage.self)?.addressEnabledAtSuperwall == nil)
+    #expect(harness.storage.get(NotificationTokenStateStorage.self)?.uploadedOptIn == nil)
   }
 
   @Test func optIn_whileTrackingIsOff_waitsForTracking() async {
@@ -647,11 +776,9 @@ struct NotificationTokenManagerTests {
     manager.setPushToken(token)
     manager.setEnabled(false)
     await manager.waitUntilIdle()
-    let deliveries = harness.pendingDeliveries
-    harness.pendingDeliveries = []
-    deliveries[0](true)
-    deliveries[1](false)
-    #expect(harness.storage.get(NotificationTokenStateStorage.self)?.addressEnabledAtSuperwall == "deadbeef0001")
+    harness.uploadNext(.delivered)
+    harness.uploadNext(.failed)
+    #expect(harness.storage.get(NotificationTokenStateStorage.self)?.uploadedOptIn?.address == "deadbeef0001")
 
     // So the opt-out still goes out with tracking off.
     harness.trackingAllowed = false
@@ -659,6 +786,140 @@ struct NotificationTokenManagerTests {
     manager.refresh()
     await manager.waitUntilIdle()
     #expect(harness.tokenEvents.map { $0.payload.enabled } == [true, false, false])
+  }
+
+  // MARK: - Rejected events
+
+  @Test func rejectedEvent_isNotSentAgainUntilTheHeartbeat() async {
+    let harness = Harness()
+    harness.deliversImmediately = false
+    let manager = harness.makeManager()
+    manager.setPushToken(token)
+    await manager.waitUntilIdle()
+    harness.uploadNext(.rejected)
+
+    // Every refresh would be turned down the same way.
+    manager.refresh()
+    manager.refresh()
+    await manager.waitUntilIdle()
+    #expect(harness.tokenEvents.count == 1)
+
+    // A changed state is worth sending.
+    manager.setEnabled(false)
+    await manager.waitUntilIdle()
+    #expect(harness.tokenEvents.count == 2)
+    harness.uploadNext(.rejected)
+
+    harness.now = harness.now.addingTimeInterval(24 * 60 * 60)
+    manager.refresh()
+    await manager.waitUntilIdle()
+    #expect(harness.tokenEvents.count == 3)
+  }
+
+  // MARK: - Event times
+
+  @Test func eachTokenEvent_isCreatedLaterThanTheLast() async {
+    let harness = Harness()
+    let manager = harness.makeManager()
+    manager.setPushToken(token)
+    await manager.waitUntilIdle()
+
+    // The device's clock was ahead and has been put right, then the app opts
+    // out in a new launch.
+    harness.now = harness.now.addingTimeInterval(-60 * 60)
+    let relaunched = harness.makeManager()
+    relaunched.setEnabled(false)
+    relaunched.setEnabled(true)
+    await relaunched.waitUntilIdle()
+
+    let times = harness.tokenEvents.compactMap { $0.occurredAt }
+    #expect(times.count == 3)
+    #expect(times[0] < times[1])
+    #expect(times[1] < times[2])
+    // They're still apart at the millisecond they're sent to.
+    #expect(Set(times.map { $0.isoString }).count == 3)
+  }
+
+  // MARK: - Another device
+
+  @Test func tokenFromARestoredBackup_isNotSent() async {
+    let harness = Harness()
+    let oldDevice = harness.makeManager()
+    oldDevice.setPushToken(token)
+    oldDevice.setEnabled(false)
+    await oldDevice.waitUntilIdle()
+    #expect(harness.tokenEvents.count == 2)
+
+    // The backup is restored onto a new device, which hasn't been given a
+    // token yet.
+    harness.deviceId = "device-2"
+    harness.now = harness.now.addingTimeInterval(25 * 60 * 60)
+    let newDevice = harness.makeManager()
+    newDevice.refresh()
+    await newDevice.waitUntilIdle()
+
+    #expect(harness.tokenEvents.count == 2)
+    let saved = harness.storage.get(NotificationTokenStateStorage.self)
+    #expect(saved?.address == nil)
+    #expect(saved?.uploadedOptIn == nil)
+    #expect(harness.storage.get(NotificationTokenLastSentStorage.self) == nil)
+
+    // The new device's token is sent with the opt-out, which is kept.
+    newDevice.setPushToken(Data([0x01, 0x02]))
+    await newDevice.waitUntilIdle()
+    #expect(harness.tokenEvents.count == 3)
+    #expect(harness.tokenEvents.last?.payload.address == "0102")
+    #expect(harness.tokenEvents.last?.payload.enabled == false)
+    #expect(harness.storage.get(NotificationTokenStateStorage.self)?.deviceId == "device-2")
+  }
+
+  @Test func tokenFromARestoredBackup_isNotOptedOutWithTrackingOff() async {
+    let harness = Harness()
+    let oldDevice = harness.makeManager()
+    oldDevice.setPushToken(token)
+    await oldDevice.waitUntilIdle()
+
+    harness.deviceId = "device-2"
+    harness.trackingAllowed = false
+    let newDevice = harness.makeManager()
+    newDevice.setEnabled(false)
+    await newDevice.waitUntilIdle()
+
+    #expect(harness.tokenEvents.count == 1)
+  }
+
+  @Test func token_isKeptWhileTheVendorIdIsNotKnown() async {
+    let harness = Harness()
+    let first = harness.makeManager()
+    first.setPushToken(token)
+    await first.waitUntilIdle()
+
+    // Launched before the device's first unlock, when there's no vendor ID.
+    harness.deviceId = ""
+    harness.now = harness.now.addingTimeInterval(25 * 60 * 60)
+    let relaunched = harness.makeManager()
+    relaunched.refresh()
+    await relaunched.waitUntilIdle()
+
+    #expect(harness.tokenEvents.map { $0.payload.address } == ["deadbeef0001", "deadbeef0001"])
+  }
+
+  // MARK: - Storage
+
+  @Test func workQueuedAfterStorageIsGone_doesNothing() async {
+    let harness = Harness()
+    var storage: StorageMock? = StorageMock(cache: CacheMock())
+    weak var weakStorage = storage
+    let manager = harness.makeManager(storage: storage)
+    storage = nil
+    #expect(weakStorage == nil)
+
+    manager.setPushToken(token)
+    manager.setEnabled(false)
+    manager.trackOpen(userInfo: ["sw": ["sendId": "send_1"]])
+    await manager.waitUntilIdle()
+
+    #expect(harness.tracked.isEmpty)
   }
 
   // MARK: - Opens
@@ -775,6 +1036,23 @@ struct NotificationTokenManagerTests {
     #expect(harness.tokenEvents.map { $0.payload.enabled } == [false])
     #expect(harness.opens.map { $0.sendId } == ["send_1"])
     #expect(harness.opens.first?.occurredAt == openedAt)
+  }
+
+  @Test func opensBeforeConfigure_keepTheNewestUpToTheLimit() async {
+    let harness = Harness()
+    let router = NotificationCallRouter()
+    let limit = NotificationReportingState.maxHeldOpens
+
+    for index in 0...limit {
+      router.trackOpen(.init(sendId: "\(index)", contactPointId: nil, openedAt: harness.now))
+    }
+    let manager = harness.makeManager()
+    router.attach(manager)
+    await manager.waitUntilIdle()
+
+    #expect(harness.opens.count == limit)
+    #expect(harness.opens.first?.sendId == "1")
+    #expect(harness.opens.last?.sendId == "\(limit)")
   }
 
   @Test func callsAfterConfigure_goStraightToTheManager() async {

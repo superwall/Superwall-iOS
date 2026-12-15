@@ -12,9 +12,10 @@ import Combine
 ///
 /// **Note**: this currently has a limit of 500 events per flush.
 actor PlacementsQueue {
-  /// Called once with whether the event reached Superwall. Events dropped from
-  /// the queue before they're sent count as not reaching it.
-  typealias DeliveryHandler = @Sendable (Bool) -> Void
+  /// Called with each step in sending the event: when its upload starts, and
+  /// once with how it ended. Events dropped from the queue before they're sent
+  /// end as failed without starting.
+  typealias DeliveryHandler = @Sendable (EventUploadStep) -> Void
 
   private struct QueuedEvent {
     let data: JSON
@@ -118,7 +119,7 @@ actor PlacementsQueue {
     let discarded = elements.filter { !$0.isSentWhenTrackingIsOff }
     elements.removeAll { !$0.isSentWhenTrackingIsOff }
     for event in discarded {
-      event.onDelivery?(false)
+      event.onDelivery?(.finished(.failed))
     }
   }
 
@@ -162,10 +163,13 @@ actor PlacementsQueue {
       // Send to network
       let events = EventsRequest(events: eventsToSend.map { $0.data })
       let handlers = eventsToSend.map { $0.onDelivery }
+      for handler in handlers {
+        handler?(.started)
+      }
       Task { [network] in
         let delivery = await network.sendEvents(events: events)
         for (index, handler) in handlers.enumerated() {
-          handler?(delivery.isDelivered(at: index))
+          handler?(.finished(delivery.result(at: index)))
         }
       }
     }

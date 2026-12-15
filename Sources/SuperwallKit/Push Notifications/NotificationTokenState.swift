@@ -21,12 +21,23 @@ struct NotificationTokenState: Codable, Equatable {
   var apnsTopic: String?
   var authorizationOptions: Int?
   var permissionStatus: NotificationPermissionStatus?
-  /// The token Superwall believes it can send to: the address in the newest
-  /// token event known to have reached it, if that event opted the device in.
-  var addressEnabledAtSuperwall: String?
+  /// The vendor ID of the device `address` was issued to, if it was known. A
+  /// backup restored onto another device brings the saved registration with
+  /// it, and the token in it isn't that device's.
+  var deviceId: String?
+  /// The newest opt-in whose upload began. Superwall may be able to send to
+  /// its token, whether or not the upload was heard back from, until an
+  /// opt-out of that token sent after it lands.
+  var uploadedOptIn: NotificationTokenPayload?
+  /// The `created_at` of the newest token event. Superwall keeps the token
+  /// event with the latest one and drops a tie, so each event is given a
+  /// later time than the last, whatever the device's clock says.
+  var lastEventCreatedAt: Date?
 }
 
-/// The last `notification_token` event that was sent.
+/// The last `notification_token` event Superwall answered for: one that reached
+/// it, or one it turned down, which isn't worth sending again until the state
+/// changes or a day has passed.
 struct NotificationTokenLastSent: Codable, Equatable {
   /// A hash of the event's parameters and the identity it was sent for.
   let fingerprint: String
@@ -50,11 +61,15 @@ struct NotificationReportingState: Equatable {
   /// The most opens kept while config hasn't arrived.
   static let maxHeldOpens = 50
 
+  /// The least time between two token events' `created_at`. It's sent to the
+  /// millisecond, so this keeps them apart however each is rounded.
+  static let minimumEventGap: TimeInterval = 0.002
+
   /// Whether what earlier launches saved has been read from storage.
   private(set) var isLoaded = false
   /// The device's registration. Saved to storage.
   private(set) var registration = NotificationTokenState()
-  /// The last token event that reached Superwall, unless another has been
+  /// The last token event Superwall answered for, unless another has been
   /// queued since. Saved to storage.
   private(set) var lastSent: NotificationTokenLastSent?
   /// The latest token event queued but not yet delivered. Superwall ends up
@@ -62,8 +77,8 @@ struct NotificationReportingState: Equatable {
   private(set) var pendingEvent: PendingEvent?
   /// The number given to the last token event queued.
   private(set) var lastEventNumber = 0
-  /// The number of the newest token event known to have reached Superwall.
-  private(set) var lastDeliveredNumber = 0
+  /// The number of the newest opt-in whose upload began this launch.
+  private(set) var lastUploadedOptInNumber = 0
   /// Opens waiting for config to say whether notifications are on, oldest
   /// first. Saved to storage.
   private(set) var heldOpens: [PrivateSuperwallEvents.NotificationOpen] = []
@@ -71,31 +86,38 @@ struct NotificationReportingState: Equatable {
 
 /// The ways ``NotificationReportingState`` can change.
 enum NotificationReportingUpdate: Reducer {
-  /// What earlier launches saved was read from storage.
+  /// What earlier launches saved was read from storage. `deviceId` is this
+  /// device's vendor ID, if it's known: a token saved for another device is
+  /// forgotten, along with what was sent for it.
   case loaded(
     registration: NotificationTokenState?,
     lastSent: NotificationTokenLastSent?,
-    heldOpens: [PrivateSuperwallEvents.NotificationOpen]
+    heldOpens: [PrivateSuperwallEvents.NotificationOpen],
+    deviceId: String?
   )
-  /// The app passed in the device's token.
-  case tokenReceived(address: String)
+  /// The app passed in the device's token. `deviceId` is the device's vendor
+  /// ID, if it's known.
+  case tokenReceived(address: String, deviceId: String?)
   /// The app opted the device out of Superwall notifications.
   case optedOut
   /// The app opted the device back in.
   case optedIn
   /// The system's notification settings were read for a token event.
   case settingsRead(NotificationTokenPayload)
-  /// A token event was queued. Superwall's state isn't known again until it
-  /// lands, so the last one sent is forgotten.
-  case eventQueued(fingerprint: String)
+  /// A token event was queued at `date`. Superwall's state isn't known again
+  /// until it lands, so the last one sent is forgotten.
+  case eventQueued(fingerprint: String, date: Date)
+  /// A token event was handed to the network.
+  case eventUploadStarted(number: Int, payload: NotificationTokenPayload)
   /// A token event's upload finished, or it was dropped before being sent.
   ///
   /// Only the latest event's result says what Superwall ends up with, so an
-  /// older one changes nothing but which token is enabled there.
+  /// older one changes nothing but whether Superwall may still have the
+  /// device opted in.
   case eventFinished(
     number: Int,
     payload: NotificationTokenPayload,
-    isDelivered: Bool,
+    result: EventUploadResult,
     date: Date
   )
   /// A notification was opened before config arrived.
@@ -109,17 +131,24 @@ enum NotificationReportingUpdate: Reducer {
 }
 
 extension NotificationReportingState {
-  /// The state after `update`. The only place the fields change.
+  /// The state after `update`. The only place the fields change, along with
+  /// the helpers below that it calls.
   func applying(_ update: NotificationReportingUpdate) -> NotificationReportingState {
     var state = self
     switch update {
-    case let .loaded(registration, lastSent, heldOpens):
+    case let .loaded(registration, lastSent, heldOpens, deviceId):
       state.isLoaded = true
       state.registration = registration ?? NotificationTokenState()
       state.lastSent = lastSent
       state.heldOpens = heldOpens
-    case .tokenReceived(let address):
+      if let deviceId = deviceId,
+        let savedDeviceId = state.registration.deviceId,
+        savedDeviceId != deviceId {
+        state.forgetToken()
+      }
+    case let .tokenReceived(address, deviceId):
       state.registration.address = address
+      state.registration.deviceId = deviceId
     case .optedOut:
       state.registration.enabled = false
     case .optedIn:
@@ -129,32 +158,16 @@ extension NotificationReportingState {
       state.registration.apnsTopic = payload.apnsTopic
       state.registration.authorizationOptions = payload.authorizationOptions
       state.registration.permissionStatus = payload.permissionStatus
-    case .eventQueued(let fingerprint):
-      state.lastEventNumber += 1
-      state.pendingEvent = PendingEvent(
-        number: state.lastEventNumber,
-        fingerprint: fingerprint
-      )
-      state.lastSent = nil
-    case let .eventFinished(number, payload, isDelivered, date):
-      if isDelivered,
-        number > state.lastDeliveredNumber {
-        state.lastDeliveredNumber = number
-        state.registration.addressEnabledAtSuperwall = payload.enabled ? payload.address : nil
+    case let .eventQueued(fingerprint, date):
+      state.queueEvent(fingerprint: fingerprint, at: date)
+    case let .eventUploadStarted(number, payload):
+      if payload.enabled,
+        number > state.lastUploadedOptInNumber {
+        state.lastUploadedOptInNumber = number
+        state.registration.uploadedOptIn = payload
       }
-      guard
-        let pendingEvent = state.pendingEvent,
-        pendingEvent.number == number
-      else {
-        break
-      }
-      state.pendingEvent = nil
-      if isDelivered {
-        state.lastSent = NotificationTokenLastSent(
-          fingerprint: pendingEvent.fingerprint,
-          sentAt: date
-        )
-      }
+    case let .eventFinished(number, payload, result, date):
+      state.finishEvent(number, payload: payload, result: result, at: date)
     case .openHeld(let open):
       state.heldOpens.append(open)
       let extra = state.heldOpens.count - Self.maxHeldOpens
@@ -167,27 +180,90 @@ extension NotificationReportingState {
     return state
   }
 
-  /// Whether a token event for `payload` may be sent while tracking is off:
-  /// only an opt-out of the token Superwall believes it can send to, which
-  /// tells it nothing it doesn't have.
-  func canSendWithTrackingOff(_ payload: NotificationTokenPayload) -> Bool {
-    if payload.enabled {
-      return false
+  /// Forgets the token and what was sent for it. The opt-out is the app's
+  /// choice, so it stays.
+  private mutating func forgetToken() {
+    registration.address = nil
+    registration.deviceId = nil
+    registration.uploadedOptIn = nil
+    registration.lastEventCreatedAt = nil
+    lastSent = nil
+  }
+
+  private mutating func queueEvent(
+    fingerprint: String,
+    at date: Date
+  ) {
+    lastEventNumber += 1
+    pendingEvent = PendingEvent(
+      number: lastEventNumber,
+      fingerprint: fingerprint
+    )
+    lastSent = nil
+    var createdAt = date
+    if let lastEventCreatedAt = registration.lastEventCreatedAt {
+      createdAt = max(date, lastEventCreatedAt.addingTimeInterval(Self.minimumEventGap))
     }
-    return registration.addressEnabledAtSuperwall == payload.address
+    registration.lastEventCreatedAt = createdAt
+  }
+
+  private mutating func finishEvent(
+    _ number: Int,
+    payload: NotificationTokenPayload,
+    result: EventUploadResult,
+    at date: Date
+  ) {
+    // An opt-in handed to the network after this opt-out is newer, so it
+    // stands.
+    if result == .delivered,
+      !payload.enabled,
+      number > lastUploadedOptInNumber,
+      registration.uploadedOptIn?.address == payload.address {
+      registration.uploadedOptIn = nil
+    }
+    guard
+      let pendingEvent = pendingEvent,
+      pendingEvent.number == number
+    else {
+      return
+    }
+    self.pendingEvent = nil
+    if result != .failed {
+      lastSent = NotificationTokenLastSent(
+        fingerprint: pendingEvent.fingerprint,
+        sentAt: date
+      )
+    }
+  }
+
+  /// What a token event reporting `payload` should carry, or `nil` if none may
+  /// be sent.
+  ///
+  /// With tracking off that's only an opt-out of the token Superwall may have
+  /// opted in, carrying what that opt-in did, so it tells Superwall nothing
+  /// but the opt-out.
+  func payloadToSend(
+    for payload: NotificationTokenPayload,
+    isTrackingAllowed: Bool
+  ) -> NotificationTokenPayload? {
+    if isTrackingAllowed {
+      return payload
+    }
+    guard
+      !payload.enabled,
+      let uploadedOptIn = registration.uploadedOptIn,
+      uploadedOptIn.address == payload.address
+    else {
+      return nil
+    }
+    return uploadedOptIn.optedOut
   }
 
   /// Whether a token event with `fingerprint` should be queued.
   func shouldQueueEvent(
-    for payload: NotificationTokenPayload,
     fingerprint: String,
-    isTrackingAllowed: Bool,
     now: Date
   ) -> Bool {
-    if !isTrackingAllowed,
-      !canSendWithTrackingOff(payload) {
-      return false
-    }
     if let pendingEvent = pendingEvent {
       // The same state is on its way. A different one would land after the
       // last one sent, so this has to follow it even if it matches that.
@@ -198,167 +274,5 @@ extension NotificationReportingState {
       lastSent: lastSent,
       now: now
     )
-  }
-}
-
-// MARK: - Actions
-
-/// Everything the manager's actions need. ``NotificationTokenManager``
-/// provides it in the SDK, and tests provide a fake.
-protocol NotificationTokenContext: AnyObject {
-  var store: NotificationTokenStore { get }
-
-  /// The current time.
-  var currentDate: Date { get }
-
-  /// Saves the registration. Called with the store locked, in the order the
-  /// changes were applied, so it mustn't wait.
-  func save(_ registration: NotificationTokenState)
-
-  /// Saves the last token event sent, or removes it when `nil`. Called with
-  /// the store locked, so it mustn't wait.
-  func save(lastSent: NotificationTokenLastSent?)
-
-  /// Saves the opens waiting for config. Called with the store locked, so it
-  /// mustn't wait.
-  func save(heldOpens: [PrivateSuperwallEvents.NotificationOpen])
-}
-
-/// Every change to what the manager keeps track of. Each runs with the store
-/// locked and saves what it changed.
-enum NotificationTokenAction: StoreAction {
-  /// What an action reports back, read in the same locked step as its change.
-  enum Outcome: Equatable {
-    case done
-    /// A token event was claimed and should be tracked. The number matches
-    /// its delivery result to it. `isSentWhenTrackingIsOff` says whether it
-    /// may still be uploaded if tracking is turned off before it is.
-    case sendEvent(number: Int, isSentWhenTrackingIsOff: Bool)
-    /// Superwall turned out to have the device opted in while the app has it
-    /// opted out and nothing is on its way, so the state should be reported
-    /// again.
-    case reportAgain
-    /// The opens that were held, oldest first.
-    case opens([PrivateSuperwallEvents.NotificationOpen])
-  }
-
-  /// Takes on what earlier launches saved.
-  case load(
-    registration: NotificationTokenState?,
-    lastSent: NotificationTokenLastSent?,
-    heldOpens: [PrivateSuperwallEvents.NotificationOpen]
-  )
-  /// Stores the device's token.
-  case receiveToken(address: String)
-  /// Opts the device in to or out of Superwall notifications.
-  case setEnabled(Bool)
-  /// Stores the settings read for a token event.
-  case recordSettings(NotificationTokenPayload)
-  /// Claims a token event for `payload` if one should be sent, returning
-  /// ``Outcome/sendEvent(number:)`` if so.
-  case queueEvent(
-    payload: NotificationTokenPayload,
-    fingerprint: String,
-    isTrackingAllowed: Bool
-  )
-  /// Records whether a token event reached Superwall. Returns
-  /// ``Outcome/reportAgain`` if that leaves an opt-out to send.
-  case finishEvent(
-    number: Int,
-    payload: NotificationTokenPayload,
-    isDelivered: Bool
-  )
-  /// Keeps an open until config arrives.
-  case holdOpen(PrivateSuperwallEvents.NotificationOpen)
-  /// Hands back the held opens and forgets them.
-  case takeHeldOpens
-
-  @discardableResult
-  func execute(in context: NotificationTokenContext) -> Outcome {
-    let store = context.store
-    let before = store.state
-    let outcome = apply(in: context, to: before)
-
-    // What `load` took on is what storage already holds.
-    if case .load = self {
-      return outcome
-    }
-    let after = store.state
-    if after.registration != before.registration {
-      context.save(after.registration)
-    }
-    if after.lastSent != before.lastSent {
-      context.save(lastSent: after.lastSent)
-    }
-    if after.heldOpens != before.heldOpens {
-      context.save(heldOpens: after.heldOpens)
-    }
-    return outcome
-  }
-
-  /// Makes the action's change to the store, whose state was `state`, and
-  /// returns what it reports back.
-  private func apply(
-    in context: NotificationTokenContext,
-    to state: NotificationReportingState
-  ) -> Outcome {
-    let store = context.store
-
-    switch self {
-    case let .load(registration, lastSent, heldOpens):
-      store.update(
-        NotificationReportingUpdate.loaded(
-          registration: registration,
-          lastSent: lastSent,
-          heldOpens: heldOpens
-        )
-      )
-    case .receiveToken(let address):
-      store.update(NotificationReportingUpdate.tokenReceived(address: address))
-    case .setEnabled(let isEnabled):
-      store.update(isEnabled ? NotificationReportingUpdate.optedIn : .optedOut)
-    case .recordSettings(let payload):
-      store.update(NotificationReportingUpdate.settingsRead(payload))
-    case let .queueEvent(payload, fingerprint, isTrackingAllowed):
-      let shouldQueue = state.shouldQueueEvent(
-        for: payload,
-        fingerprint: fingerprint,
-        isTrackingAllowed: isTrackingAllowed,
-        now: context.currentDate
-      )
-      if !shouldQueue {
-        return .done
-      }
-      store.update(NotificationReportingUpdate.eventQueued(fingerprint: fingerprint))
-      return .sendEvent(
-        number: store.state.lastEventNumber,
-        isSentWhenTrackingIsOff: state.canSendWithTrackingOff(payload)
-      )
-    case let .finishEvent(number, payload, isDelivered):
-      store.update(
-        NotificationReportingUpdate.eventFinished(
-          number: number,
-          payload: payload,
-          isDelivered: isDelivered,
-          date: context.currentDate
-        )
-      )
-      // An opt-out held back while tracking was off, because Superwall didn't
-      // have the token yet, can go now that this opt-in has landed.
-      let finished = store.state
-      if isDelivered,
-        payload.enabled,
-        !finished.registration.enabled,
-        finished.pendingEvent == nil,
-        finished.registration.addressEnabledAtSuperwall != nil {
-        return .reportAgain
-      }
-    case .holdOpen(let open):
-      store.update(NotificationReportingUpdate.openHeld(open))
-    case .takeHeldOpens:
-      store.update(NotificationReportingUpdate.heldOpensTaken)
-      return .opens(state.heldOpens)
-    }
-    return .done
   }
 }

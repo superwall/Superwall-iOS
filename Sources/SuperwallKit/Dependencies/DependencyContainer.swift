@@ -246,6 +246,7 @@ final class DependencyContainer {
           appUserId: identityManager?.appUserId
         )
       },
+      deviceId: { [weak deviceHelper] in deviceHelper?.vendorId ?? "" },
       track: { event, onDelivery in
         await Superwall.shared.track(event, onDelivery: onDelivery).isQueuedForSending
       },

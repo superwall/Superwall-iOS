@@ -104,7 +104,8 @@ public final class Superwall: NSObject, ObservableObject {
         }
         // Sends a token event the queue dropped while tracking was off or that
         // was emptied from it just now. With tracking off, only an opt-out of
-        // notifications that Superwall hasn't had is sent.
+        // notifications that Superwall hasn't had is sent, so this has to come
+        // after the queue has the new behavior and has dropped the rest.
         dependencyContainer.notificationTokenManager.refresh()
       }
 

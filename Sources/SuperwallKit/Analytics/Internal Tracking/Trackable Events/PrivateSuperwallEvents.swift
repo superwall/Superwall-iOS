@@ -25,8 +25,9 @@ protocol PrivateSuperwallEvent: Trackable {
   /// an opt-out of notifications. Defaults to `false`.
   var isSentWhenTrackingIsOff: Bool { get }
 
-  /// When what the event reports happened, if that's earlier than when it's
-  /// tracked. It becomes the event's `created_at`. Defaults to `nil`.
+  /// The event's `created_at`, when that isn't the time it's tracked: when what
+  /// it reports happened, or a time that orders it against others of its kind.
+  /// Defaults to `nil`.
   var occurredAt: Date? { get }
 }
 
@@ -58,15 +59,21 @@ enum PrivateSuperwallEvents {
     static let name = "notification_token"
 
     let payload: NotificationTokenPayload
-    /// `true` only for an opt-out of a token Superwall already has opted in:
-    /// it stops Superwall sending to the device and tells it nothing new.
+    /// Superwall keeps the token event with the latest `created_at`, so the
+    /// manager gives each one a later time than the last.
+    let occurredAt: Date?
+    /// `true` only for an opt-out of a token already sent to Superwall while
+    /// tracking was on, carrying what that event did: it stops Superwall
+    /// sending to the device and tells it nothing new.
     let isSentWhenTrackingIsOff: Bool
 
     init(
       payload: NotificationTokenPayload,
+      occurredAt: Date? = nil,
       isSentWhenTrackingIsOff: Bool = false
     ) {
       self.payload = payload
+      self.occurredAt = occurredAt
       self.isSentWhenTrackingIsOff = isSentWhenTrackingIsOff
     }
 

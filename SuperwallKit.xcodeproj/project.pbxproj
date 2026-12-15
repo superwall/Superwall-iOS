@@ -844,6 +844,7 @@
 		A19C88CEFF9A3E86D5539F07 /* PathTitleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E3B1F44CAFE4D7C94595BB /* PathTitleTests.swift */; };
 		A1B7D0B9A8A7DDDE8F100133 /* SuperwallKitMac.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A4377A2AD6D01146E87FCA39 /* SuperwallKitMac.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A1EE1654484802E9E08CC32E /* ManagedEventData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3F4F74393061C17CEB18F90 /* ManagedEventData.swift */; };
+		A21D5225EA97C79B47334B71 /* NotificationTokenAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD1CE3BF4A96B84BBC0764E /* NotificationTokenAction.swift */; };
 		A24B82BBB366A179047480BB /* LocationManagerProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80F46655FBF0A6425DA8EF4B /* LocationManagerProxy.swift */; };
 		A2552A50BFCB3C9D57D13F52 /* TemplateLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2E541F079BC78206BC44D6E /* TemplateLogic.swift */; };
 		A2591FA256332165D0B0AFAF /* SWProductSubscriptionPeriod.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B40F35B536F527B029D7BDE /* SWProductSubscriptionPeriod.swift */; };
@@ -1071,6 +1072,7 @@
 		C8AF889B11D62D55F36AF083 /* Encodable+Dictionary.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2E6016BF483A4C47FF7A7C0 /* Encodable+Dictionary.swift */; };
 		C8BCF3C0404622139D002893 /* PushTransitionLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC74F16DC5A17489E97061EA /* PushTransitionLogic.swift */; };
 		C90E075C3BEE92968BBC4E1B /* LocalizationConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67C4FC41FEE0B47EA402D738 /* LocalizationConfig.swift */; };
+		C92DBE78F80016EAD74BD338 /* NotificationTokenAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD1CE3BF4A96B84BBC0764E /* NotificationTokenAction.swift */; };
 		C933DA5FA7D85949064146AE /* CustomCallbackRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45B3BC4249A9E9BA8E99EC7C /* CustomCallbackRegistry.swift */; };
 		C95122F7082EE8540BA45039 /* SubscriptionStatusChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5813618E0E26698492BC7485 /* SubscriptionStatusChange.swift */; };
 		C96B9D5B5791BF3DD8768F71 /* PushTransitionDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 440ABDF6DAE2C15579B93DF1 /* PushTransitionDelegate.swift */; };
@@ -1424,6 +1426,7 @@
 		0AA7CDE50EF14C3B7E906763 /* ExpressionEvaluatorMock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpressionEvaluatorMock.swift; sourceTree = "<group>"; };
 		0B31ACE25727649F21DEEBAF /* AttributionPoster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttributionPoster.swift; sourceTree = "<group>"; };
 		0BB5EA091EF36CF9B5CC95B0 /* DesignReviewSnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignReviewSnapshots.swift; sourceTree = "<group>"; };
+		0BD1CE3BF4A96B84BBC0764E /* NotificationTokenAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationTokenAction.swift; sourceTree = "<group>"; };
 		0C0D4F9888B5827992153F5F /* TestModeModalViewController+TableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TestModeModalViewController+TableView.swift"; sourceTree = "<group>"; };
 		0C39015ED9E8F5D9F0F78F1E /* RawWebMessageHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RawWebMessageHandler.swift; sourceTree = "<group>"; };
 		0C8FD734F57A50B6EAFBF833 /* TestModeModalViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestModeModalViewController.swift; sourceTree = "<group>"; };
@@ -4123,6 +4126,7 @@
 			isa = PBXGroup;
 			children = (
 				ACBC90F64A83A44B54A3B4F4 /* NotificationCallRouter.swift */,
+				0BD1CE3BF4A96B84BBC0764E /* NotificationTokenAction.swift */,
 				D564B468503A77494155C912 /* NotificationTokenLogic.swift */,
 				3ED646CCF025E0921A0619C0 /* NotificationTokenManager.swift */,
 				43367424C9980C1CF341CD2D /* NotificationTokenState.swift */,
@@ -5304,6 +5308,7 @@
 				5FDC06195F49596C4232C5A8 /* NotificationCallRouter.swift in Sources */,
 				753FBF77D03B954DCE963A52 /* NotificationProtocols.swift in Sources */,
 				0B5A0C6EA2D1C98B32110FD9 /* NotificationScheduler.swift in Sources */,
+				C92DBE78F80016EAD74BD338 /* NotificationTokenAction.swift in Sources */,
 				1B54665E8463B06510EE7F8B /* NotificationTokenLogic.swift in Sources */,
 				DF9B88524D7525FEDC5BCC77 /* NotificationTokenManager.swift in Sources */,
 				A47ADC69759259A141BF656E /* NotificationTokenState.swift in Sources */,
@@ -5881,6 +5886,7 @@
 				9FCB8BF1C2B751E1DF788F43 /* NotificationCallRouter.swift in Sources */,
 				51A82DC7DBD01B5DBFA0D170 /* NotificationProtocols.swift in Sources */,
 				A84C36CEE43145B75928B476 /* NotificationScheduler.swift in Sources */,
+				A21D5225EA97C79B47334B71 /* NotificationTokenAction.swift in Sources */,
 				86182134616C69BFC4D135B0 /* NotificationTokenLogic.swift in Sources */,
 				B529C092AD42EC13D793C825 /* NotificationTokenManager.swift in Sources */,
 				8D61DEEE8865664657B0CDA8 /* NotificationTokenState.swift in Sources */,

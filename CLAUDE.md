@@ -173,7 +173,7 @@ the ATT status: `identifierForAdvertisers` already filters the all-zero id.
 
 `NotificationTokenManager` reports the APNs token and notification permission
 in a `notification_token` event, and opens in `notification_open`. The app passes
-the token in (`setPushToken(_:)`); the SDK never swizzles or registers itself.
+the token in (`Superwall.setPushToken(_:)`); the SDK never swizzles or registers itself.
 Both are `PrivateSuperwallEvent`s, not `SuperwallEvent`s: they go through the
 normal event queue but never reach the delegate, implicit triggers or the
 on-device placement store, because customers forward delegate events to their
@@ -190,21 +190,35 @@ day.
   `NotificationTokenAction`s. Everything asked of it runs on its
   `SerialTaskCoordinator`, which is also where storage is read, so the public
   calls never touch the disk or wait on the caller's thread.
-- A token event only counts as sent once its upload succeeds. The server keeps
-  the token event with the latest `created_at`, so a batch that lands late can't
-  undo a newer one; the SDK doesn't need to order uploads.
+- A token event only counts as sent once Superwall has answered for it. One it
+  turns down counts too, so it isn't sent again until the state changes or the
+  daily heartbeat. The server keeps the token event with the latest `created_at`
+  and drops a tie, so a batch that lands late can't undo a newer one and the SDK
+  doesn't need to order uploads. It does need each token event's `created_at`
+  to be later than the last one's, whatever the device's clock does
+  (`lastEventCreatedAt`).
 - While `eventTrackingBehavior` is `.none` the one thing sent is an opt-out, and
-  only for the token that the newest token event Superwall has opted in
-  (`addressEnabledAtSuperwall`). The manager sets `isSentWhenTrackingIsOff` on
-  that event alone, which lets it through the queue; an opt-out carrying a
-  token Superwall hasn't had is dropped like any other event. Don't use the
-  flag for anything that tells Superwall something new.
+  only for the token of the newest opt-in handed to the network
+  (`uploadedOptIn`). That's remembered from the moment the upload starts, not
+  when it's confirmed: the opt-in may have landed without the SDK hearing back.
+  It's forgotten once an opt-out of that token sent after it lands. The opt-out
+  carries what that opt-in carried, with `enabled` off, never freshly read
+  settings, and is the only event given `isSentWhenTrackingIsOff`. An opt-out
+  queued with tracking on is dropped with everything else if tracking is turned
+  off first, and the refresh after the queue has the new behavior sends that one
+  in its place. Don't use the flag for anything that tells Superwall something
+  new.
+- The registration is saved with the vendor ID of the device the token was
+  issued to. A backup restored onto another device brings the file with it, so
+  a token saved for a different vendor ID is forgotten on load (the opt-out
+  stays).
 - Opens that arrive before config are saved and sent, with the time of the tap,
   once config arrives, on a later launch if need be.
-- The public calls go through `NotificationCallRouter`, which keeps a token,
-  opt-out or open passed in before `Superwall.configure` and hands it to the
-  configured SDK's manager. Don't call the manager of `Superwall.shared`
-  directly from public API: before configure that's a throwaway instance.
+- The public calls are static and go through `NotificationCallRouter`, which
+  keeps a token, opt-out or open passed in before `Superwall.configure` and
+  hands it to the configured SDK's manager. Don't make them instance methods or
+  call the manager of `Superwall.shared` from them: before configure, `shared`
+  asserts in a debug build and is a throwaway instance in a release one.
 - The collector routes both events by name alone, so a customer placement called
   `notification_open` or `notification_token` is routed with them. That's for
   the collector to tell apart (`$is_standard_event`); rejecting the names in the

@@ -22,8 +22,8 @@ extension Superwall {
   ///
   /// - Parameters:
   ///   - event: The event you want to track.
-  ///   - onDelivery: Called with whether the event reached Superwall, if it
-  ///     was queued for sending.
+  ///   - onDelivery: Called with each step in sending the event to Superwall,
+  ///     if it was queued for sending.
   @discardableResult
   func track(
     _ event: Trackable,

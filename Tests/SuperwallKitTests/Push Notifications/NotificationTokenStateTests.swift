@@ -11,20 +11,31 @@ import Testing
 @testable import SuperwallKit
 
 private typealias Open = PrivateSuperwallEvents.NotificationOpen
+private typealias QueuedEvent = NotificationTokenAction.QueuedEvent
 
 private let now = Date(timeIntervalSince1970: 1_800_000_000)
+private let gap = NotificationReportingState.minimumEventGap
+private let identity = NotificationTokenManager.Identity(aliasId: "$SuperwallAlias:1", appUserId: nil)
 
-private func payload(enabled: Bool = true, address: String = "deadbeef") -> NotificationTokenPayload {
+private func payload(
+  enabled: Bool = true,
+  address: String = "deadbeef",
+  permissionStatus: NotificationPermissionStatus = .authorized
+) -> NotificationTokenPayload {
   NotificationTokenPayload(
     address: address,
     apnsEnvironment: .sandbox,
     apnsTopic: "com.example.app",
     authorizationOptions: 7,
-    permissionStatus: .authorized,
+    permissionStatus: permissionStatus,
     enabled: enabled,
     appVersion: "2.3.4",
     sdkVersion: "4.19.2"
   )
+}
+
+private func fingerprint(_ payload: NotificationTokenPayload) -> String {
+  NotificationTokenManager.fingerprint(of: payload, for: identity)
 }
 
 private func open(_ sendId: String) -> Open {
@@ -45,26 +56,71 @@ struct NotificationReportingUpdateTests {
     registration.enabled = false
     let lastSent = NotificationTokenLastSent(fingerprint: "f", sentAt: now)
 
-    let loaded = state(.loaded(registration: registration, lastSent: lastSent, heldOpens: [open("1")]))
+    let loaded = state(
+      .loaded(registration: registration, lastSent: lastSent, heldOpens: [open("1")], deviceId: "device")
+    )
     #expect(loaded.isLoaded)
     #expect(loaded.registration == registration)
     #expect(loaded.lastSent == lastSent)
     #expect(loaded.heldOpens == [open("1")])
 
-    let empty = state(.loaded(registration: nil, lastSent: nil, heldOpens: []))
+    let empty = state(.loaded(registration: nil, lastSent: nil, heldOpens: [], deviceId: nil))
     #expect(empty.isLoaded)
     #expect(empty.registration == NotificationTokenState())
   }
 
-  @Test("tokenReceived, optedOut and optedIn change only their own field")
+  @Test("loaded forgets a token saved for another device, but not the opt-out")
+  func loaded_anotherDevice() {
+    var registration = NotificationTokenState()
+    registration.address = "ab"
+    registration.enabled = false
+    registration.deviceId = "old device"
+    registration.uploadedOptIn = payload(address: "ab")
+    registration.lastEventCreatedAt = now
+    let lastSent = NotificationTokenLastSent(fingerprint: "f", sentAt: now)
+
+    let restored = state(
+      .loaded(registration: registration, lastSent: lastSent, heldOpens: [open("1")], deviceId: "new device")
+    )
+    var expected = NotificationTokenState()
+    expected.enabled = false
+    #expect(restored.registration == expected)
+    #expect(restored.lastSent == nil)
+    #expect(restored.heldOpens == [open("1")])
+
+    // The same device, or one whose vendor ID isn't known yet, keeps it.
+    for deviceId in ["old device", nil] {
+      let kept = state(
+        .loaded(registration: registration, lastSent: lastSent, heldOpens: [], deviceId: deviceId)
+      )
+      #expect(kept.registration == registration)
+      #expect(kept.lastSent == lastSent)
+    }
+
+    // So does a token saved while the vendor ID wasn't known.
+    registration.deviceId = nil
+    let unmarked = state(
+      .loaded(registration: registration, lastSent: lastSent, heldOpens: [], deviceId: "new device")
+    )
+    #expect(unmarked.registration == registration)
+  }
+
+  @Test("tokenReceived, optedOut and optedIn change only their own fields")
   func registrationChanges() {
-    let optedOut = state(.tokenReceived(address: "ab"), .optedOut)
+    let optedOut = state(.tokenReceived(address: "ab", deviceId: "device"), .optedOut)
     #expect(optedOut.registration.address == "ab")
+    #expect(optedOut.registration.deviceId == "device")
     #expect(optedOut.registration.enabled == false)
 
     let optedIn = optedOut.applying(.optedIn)
     #expect(optedIn.registration.address == "ab")
     #expect(optedIn.registration.enabled == true)
+
+    // A token received while the vendor ID isn't known isn't left marked as
+    // another device's.
+    let unmarked = optedIn.applying(.tokenReceived(address: "cd", deviceId: nil))
+    #expect(unmarked.registration.address == "cd")
+    #expect(unmarked.registration.deviceId == nil)
   }
 
   @Test("settingsRead stores the environment and permission, not the token or opt-out")
@@ -81,60 +137,129 @@ struct NotificationReportingUpdateTests {
   @Test("eventQueued numbers the event and forgets the last one sent")
   func eventQueued() {
     let sent = state(
-      .eventQueued(fingerprint: "a"),
-      .eventFinished(number: 1, payload: payload(enabled: true), isDelivered: true, date: now)
+      .eventQueued(fingerprint: "a", date: now),
+      .eventFinished(number: 1, payload: payload(enabled: true), result: .delivered, date: now)
     )
     #expect(sent.lastSent == NotificationTokenLastSent(fingerprint: "a", sentAt: now))
 
-    let queued = sent.applying(.eventQueued(fingerprint: "b"))
+    let queued = sent.applying(.eventQueued(fingerprint: "b", date: now.addingTimeInterval(60)))
     #expect(queued.pendingEvent == NotificationReportingState.PendingEvent(number: 2, fingerprint: "b"))
     #expect(queued.lastEventNumber == 2)
     #expect(queued.lastSent == nil)
+    #expect(queued.registration.lastEventCreatedAt == now.addingTimeInterval(60))
   }
 
-  @Test("eventFinished records the latest event as sent only if it was delivered")
+  @Test("eventQueued gives each event a later time than the last, whatever the clock says")
+  func eventQueued_createdAt() {
+    let first = state(.eventQueued(fingerprint: "a", date: now))
+    #expect(first.registration.lastEventCreatedAt == now)
+
+    // Queued in the same instant.
+    let sameInstant = first.applying(.eventQueued(fingerprint: "b", date: now))
+    #expect(sameInstant.registration.lastEventCreatedAt == now.addingTimeInterval(gap))
+
+    // The clock was ahead and has been put back an hour.
+    let clockPutBack = sameInstant.applying(
+      .eventQueued(fingerprint: "c", date: now.addingTimeInterval(-60 * 60))
+    )
+    #expect(clockPutBack.registration.lastEventCreatedAt == now.addingTimeInterval(2 * gap))
+
+    // The times stay apart once they're cut to the millisecond they're sent at.
+    let times = [first, sameInstant, clockPutBack].compactMap { $0.registration.lastEventCreatedAt?.isoString }
+    #expect(Set(times).count == 3)
+    #expect(times == times.sorted())
+  }
+
+  @Test("eventUploadStarted remembers the newest opt-in handed to the network")
+  func eventUploadStarted() {
+    let optOut = state(.eventUploadStarted(number: 1, payload: payload(enabled: false)))
+    #expect(optOut.registration.uploadedOptIn == nil)
+
+    let optIn = optOut.applying(.eventUploadStarted(number: 2, payload: payload(address: "ab")))
+    #expect(optIn.registration.uploadedOptIn == payload(address: "ab"))
+
+    let newer = optIn.applying(.eventUploadStarted(number: 3, payload: payload(address: "cd")))
+    #expect(newer.registration.uploadedOptIn == payload(address: "cd"))
+
+    // It's kept whether or not the upload is heard back from.
+    for result in [EventUploadResult.delivered, .rejected, .failed] {
+      let finished = newer.applying(
+        .eventFinished(number: 3, payload: payload(address: "cd"), result: result, date: now)
+      )
+      #expect(finished.registration.uploadedOptIn == payload(address: "cd"))
+    }
+  }
+
+  @Test("eventFinished records the latest event as sent unless its upload failed")
   func eventFinished() {
     let delivered = state(
-      .eventQueued(fingerprint: "a"),
-      .eventFinished(number: 1, payload: payload(enabled: true), isDelivered: true, date: now)
+      .eventQueued(fingerprint: "a", date: now),
+      .eventFinished(number: 1, payload: payload(), result: .delivered, date: now)
     )
     #expect(delivered.pendingEvent == nil)
     #expect(delivered.lastSent?.fingerprint == "a")
-    #expect(delivered.registration.addressEnabledAtSuperwall == "deadbeef")
 
     let failed = state(
-      .eventQueued(fingerprint: "a"),
-      .eventFinished(number: 1, payload: payload(enabled: true), isDelivered: false, date: now)
+      .eventQueued(fingerprint: "a", date: now),
+      .eventFinished(number: 1, payload: payload(), result: .failed, date: now)
     )
     #expect(failed.pendingEvent == nil)
     #expect(failed.lastSent == nil)
-    #expect(failed.registration.addressEnabledAtSuperwall == nil)
+
+    // One Superwall turned down isn't worth sending again as it is.
+    let rejected = state(
+      .eventQueued(fingerprint: "a", date: now),
+      .eventFinished(number: 1, payload: payload(), result: .rejected, date: now)
+    )
+    #expect(rejected.pendingEvent == nil)
+    #expect(rejected.lastSent == NotificationTokenLastSent(fingerprint: "a", sentAt: now))
   }
 
   @Test("eventFinished for an older event leaves the latest one pending")
   func eventFinished_olderEvent() {
     let result = state(
-      .eventQueued(fingerprint: "a"),
-      .eventQueued(fingerprint: "b"),
-      .eventFinished(number: 1, payload: payload(enabled: true), isDelivered: true, date: now)
+      .eventQueued(fingerprint: "a", date: now),
+      .eventQueued(fingerprint: "b", date: now),
+      .eventFinished(number: 1, payload: payload(), result: .delivered, date: now)
     )
     #expect(result.pendingEvent == NotificationReportingState.PendingEvent(number: 2, fingerprint: "b"))
     #expect(result.lastSent == nil)
-    // It still says Superwall can send to the token.
-    #expect(result.registration.addressEnabledAtSuperwall == "deadbeef")
   }
 
-  @Test("the newest delivered event decides which token is enabled at Superwall")
-  func eventFinished_enabledAtSuperwall() {
-    let optedOut = state(
-      .eventQueued(fingerprint: "a"),
-      .eventQueued(fingerprint: "b"),
-      .eventFinished(number: 2, payload: payload(enabled: false), isDelivered: true, date: now),
-      // The older opt-in reports back after the opt-out.
-      .eventFinished(number: 1, payload: payload(enabled: true), isDelivered: true, date: now)
+  @Test("only an opt-out of the same token, sent after the opt-in and delivered, forgets the opt-in")
+  func eventFinished_uploadedOptIn() {
+    let optedIn = state(.eventUploadStarted(number: 1, payload: payload()))
+
+    let optedOut = optedIn.applying(
+      .eventFinished(number: 2, payload: payload(enabled: false), result: .delivered, date: now)
     )
-    #expect(optedOut.registration.addressEnabledAtSuperwall == nil)
-    #expect(optedOut.lastSent?.fingerprint == "b")
+    #expect(optedOut.registration.uploadedOptIn == nil)
+
+    for result in [EventUploadResult.rejected, .failed] {
+      let notDelivered = optedIn.applying(
+        .eventFinished(number: 2, payload: payload(enabled: false), result: result, date: now)
+      )
+      #expect(notDelivered.registration.uploadedOptIn == payload())
+    }
+
+    let otherToken = optedIn.applying(
+      .eventFinished(number: 2, payload: payload(enabled: false, address: "new"), result: .delivered, date: now)
+    )
+    #expect(otherToken.registration.uploadedOptIn == payload())
+
+    // Opted out, then back in: the opt-out reports back after the opt-in was
+    // handed over, and Superwall keeps the opt-in.
+    let optedBackIn = state(
+      .eventUploadStarted(number: 2, payload: payload()),
+      .eventFinished(number: 1, payload: payload(enabled: false), result: .delivered, date: now)
+    )
+    #expect(optedBackIn.registration.uploadedOptIn == payload())
+
+    // The older opt-in reporting back after the opt-out changes nothing.
+    let lateOptIn = optedOut.applying(
+      .eventFinished(number: 1, payload: payload(), result: .delivered, date: now)
+    )
+    #expect(lateOptIn.registration.uploadedOptIn == nil)
   }
 
   @Test("openHeld keeps the newest opens up to the limit")
@@ -151,27 +276,64 @@ struct NotificationReportingUpdateTests {
   }
 }
 
+@Suite("NotificationReportingState.payloadToSend")
+struct NotificationPayloadToSendTests {
+  private let uploaded = state(.eventUploadStarted(number: 1, payload: payload()))
+
+  @Test("with tracking on the state is sent as it is")
+  func trackingOn() {
+    let denied = payload(enabled: false, permissionStatus: .denied)
+    #expect(NotificationReportingState().payloadToSend(for: denied, isTrackingAllowed: true) == denied)
+    #expect(uploaded.payloadToSend(for: payload(), isTrackingAllowed: true) == payload())
+  }
+
+  @Test("with tracking off only an opt-out of the token handed to Superwall is sent")
+  func trackingOff() {
+    #expect(uploaded.payloadToSend(for: payload(enabled: false), isTrackingAllowed: false) != nil)
+
+    // An opt-in tells Superwall something new.
+    #expect(uploaded.payloadToSend(for: payload(), isTrackingAllowed: false) == nil)
+
+    // Superwall never had the token.
+    #expect(
+      NotificationReportingState().payloadToSend(for: payload(enabled: false), isTrackingAllowed: false) == nil
+    )
+
+    // The device's token has changed to one Superwall hasn't had.
+    #expect(
+      uploaded.payloadToSend(for: payload(enabled: false, address: "new"), isTrackingAllowed: false) == nil
+    )
+
+    // Superwall already has the opt-out.
+    let optedOut = uploaded.applying(
+      .eventFinished(number: 2, payload: payload(enabled: false), result: .delivered, date: now)
+    )
+    #expect(optedOut.payloadToSend(for: payload(enabled: false), isTrackingAllowed: false) == nil)
+  }
+
+  @Test("the opt-out sent with tracking off carries what the opt-in did, not what was read since")
+  func trackingOff_carriesTheOptIn() {
+    // The user has turned notifications off in Settings since.
+    let current = payload(enabled: false, permissionStatus: .denied)
+    let toSend = uploaded.payloadToSend(for: current, isTrackingAllowed: false)
+
+    #expect(toSend == payload(enabled: false, permissionStatus: .authorized))
+  }
+}
+
 @Suite("NotificationReportingState.shouldQueueEvent")
 struct NotificationShouldQueueEventTests {
   private func shouldQueue(
     _ state: NotificationReportingState,
-    enabled: Bool = true,
-    address: String = "deadbeef",
     fingerprint: String = "a",
-    isTrackingAllowed: Bool = true,
     at date: Date = now
   ) -> Bool {
-    state.shouldQueueEvent(
-      for: payload(enabled: enabled, address: address),
-      fingerprint: fingerprint,
-      isTrackingAllowed: isTrackingAllowed,
-      now: date
-    )
+    state.shouldQueueEvent(fingerprint: fingerprint, now: date)
   }
 
   private let sentA = state(
-    .eventQueued(fingerprint: "a"),
-    .eventFinished(number: 1, payload: payload(enabled: true), isDelivered: true, date: now)
+    .eventQueued(fingerprint: "a", date: now),
+    .eventFinished(number: 1, payload: payload(), result: .delivered, date: now)
   )
 
   @Test("a state that was never sent is queued")
@@ -186,35 +348,23 @@ struct NotificationShouldQueueEventTests {
     #expect(shouldQueue(sentA, at: now.addingTimeInterval(NotificationTokenManager.heartbeatInterval)))
   }
 
+  @Test("a state Superwall turned down is queued again only after a day")
+  func rejected() {
+    let rejectedA = state(
+      .eventQueued(fingerprint: "a", date: now),
+      .eventFinished(number: 1, payload: payload(), result: .rejected, date: now)
+    )
+    #expect(shouldQueue(rejectedA) == false)
+    #expect(shouldQueue(rejectedA, fingerprint: "b"))
+    #expect(shouldQueue(rejectedA, at: now.addingTimeInterval(NotificationTokenManager.heartbeatInterval)))
+  }
+
   @Test("a state on its way isn't queued twice, but a different one follows it")
   func pending() {
-    let pendingB = sentA.applying(.eventQueued(fingerprint: "b"))
+    let pendingB = sentA.applying(.eventQueued(fingerprint: "b", date: now))
     #expect(shouldQueue(pendingB, fingerprint: "b") == false)
     // Back to the state last sent, which has to land after the pending one.
     #expect(shouldQueue(pendingB, fingerprint: "a"))
-  }
-
-  @Test("with tracking off only an opt-out Superwall hasn't had is queued")
-  func trackingOff() {
-    // Superwall has the device as enabled.
-    #expect(shouldQueue(sentA, enabled: false, fingerprint: "out", isTrackingAllowed: false))
-    #expect(shouldQueue(sentA, enabled: true, fingerprint: "other", isTrackingAllowed: false) == false)
-
-    // Superwall never had the token.
-    #expect(
-      shouldQueue(NotificationReportingState(), enabled: false, isTrackingAllowed: false) == false
-    )
-
-    // The device's token has changed to one Superwall hasn't had.
-    #expect(
-      shouldQueue(sentA, enabled: false, address: "new", fingerprint: "out", isTrackingAllowed: false) == false
-    )
-
-    // Superwall already has the opt-out.
-    let optedOut = sentA
-      .applying(.eventQueued(fingerprint: "out"))
-      .applying(.eventFinished(number: 2, payload: payload(enabled: false), isDelivered: true, date: now))
-    #expect(shouldQueue(optedOut, enabled: false, fingerprint: "out", isTrackingAllowed: false) == false)
   }
 }
 
@@ -246,6 +396,14 @@ private final class FakeNotificationContext: NotificationTokenContext {
   func dispatch(_ action: NotificationTokenAction) -> NotificationTokenAction.Outcome {
     store.dispatch(action, in: self)
   }
+
+  @discardableResult
+  func queue(
+    _ payload: NotificationTokenPayload,
+    isTrackingAllowed: Bool = true
+  ) -> NotificationTokenAction.Outcome {
+    dispatch(.queueEvent(payload: payload, identity: identity, isTrackingAllowed: isTrackingAllowed))
+  }
 }
 
 @Suite("NotificationTokenAction")
@@ -255,115 +413,146 @@ struct NotificationTokenActionTests {
     let context = FakeNotificationContext()
     var registration = NotificationTokenState()
     registration.address = "ab"
+    registration.deviceId = "device"
 
-    context.dispatch(.load(registration: registration, lastSent: nil, heldOpens: [open("1")]))
+    context.dispatch(
+      .load(registration: registration, lastSent: nil, heldOpens: [open("1")], deviceId: "device")
+    )
 
     #expect(context.store.state.registration == registration)
     #expect(context.store.state.heldOpens == [open("1")])
     #expect(context.saves.isEmpty)
   }
 
+  @Test("load saves what's left after forgetting another device's token")
+  func load_anotherDevice() {
+    let context = FakeNotificationContext()
+    var registration = NotificationTokenState()
+    registration.address = "ab"
+    registration.enabled = false
+    registration.deviceId = "old device"
+    let lastSent = NotificationTokenLastSent(fingerprint: "f", sentAt: now)
+
+    context.dispatch(
+      .load(registration: registration, lastSent: lastSent, heldOpens: [open("1")], deviceId: "new device")
+    )
+
+    var expected = NotificationTokenState()
+    expected.enabled = false
+    #expect(context.saves == [.registration(expected), .lastSent(nil)])
+  }
+
   @Test("a registration change is saved only when something changed")
   func registrationIsSavedOnChange() {
     let context = FakeNotificationContext()
 
-    context.dispatch(.receiveToken(address: "ab"))
-    context.dispatch(.receiveToken(address: "ab"))
+    context.dispatch(.receiveToken(address: "ab", deviceId: "device"))
+    context.dispatch(.receiveToken(address: "ab", deviceId: "device"))
     context.dispatch(.setEnabled(true))
     context.dispatch(.setEnabled(false))
 
     var expected = NotificationTokenState()
     expected.address = "ab"
+    expected.deviceId = "device"
     var optedOut = expected
     optedOut.enabled = false
     #expect(context.saves == [.registration(expected), .registration(optedOut)])
   }
 
-  @Test("queueEvent claims a numbered event and removes the saved last-sent")
+  @Test("queueEvent claims a numbered, timed event and removes the saved last-sent")
   func queueEvent() {
     let context = FakeNotificationContext()
-    let first = context.dispatch(
-      .queueEvent(payload: payload(), fingerprint: "a", isTrackingAllowed: true)
-    )
-    #expect(first == .sendEvent(number: 1, isSentWhenTrackingIsOff: false))
+    let first = context.queue(payload())
+    #expect(first == .sendEvent(
+      QueuedEvent(number: 1, payload: payload(), createdAt: now, isSentWhenTrackingIsOff: false)
+    ))
 
     // The same state again is already on its way.
-    let repeated = context.dispatch(
-      .queueEvent(payload: payload(), fingerprint: "a", isTrackingAllowed: true)
-    )
-    #expect(repeated == .done)
+    #expect(context.queue(payload()) == .done)
 
-    context.dispatch(.finishEvent(number: 1, payload: payload(enabled: true), isDelivered: true))
-    var enabledAtSuperwall = NotificationTokenState()
-    enabledAtSuperwall.addressEnabledAtSuperwall = "deadbeef"
+    context.dispatch(.startUpload(number: 1, payload: payload()))
+    context.dispatch(.finishEvent(number: 1, payload: payload(), result: .delivered))
+    var queued = NotificationTokenState()
+    queued.lastEventCreatedAt = now
+    var uploaded = queued
+    uploaded.uploadedOptIn = payload()
     #expect(context.saves == [
-      .registration(enabledAtSuperwall),
-      .lastSent(NotificationTokenLastSent(fingerprint: "a", sentAt: now))
+      .registration(queued),
+      .registration(uploaded),
+      .lastSent(NotificationTokenLastSent(fingerprint: fingerprint(payload()), sentAt: now))
     ])
 
-    let next = context.dispatch(
-      .queueEvent(payload: payload(enabled: false), fingerprint: "b", isTrackingAllowed: true)
-    )
-    // Superwall has this token opted in, so the opt-out may go with tracking off.
-    #expect(next == .sendEvent(number: 2, isSentWhenTrackingIsOff: true))
+    // Queued in the same instant, it's still created later than the last one.
+    let next = context.queue(payload(enabled: false))
+    #expect(next == .sendEvent(
+      QueuedEvent(
+        number: 2,
+        payload: payload(enabled: false),
+        createdAt: now.addingTimeInterval(gap),
+        // With tracking on it carries what was just read, so it's dropped
+        // with everything else if tracking is turned off before it's sent.
+        isSentWhenTrackingIsOff: false
+      )
+    ))
     #expect(context.saves.last == .lastSent(nil))
   }
 
   @Test("queueEvent with tracking off claims nothing for a state that isn't an owed opt-out")
   func queueEvent_trackingOff() {
     let context = FakeNotificationContext()
-    let outcome = context.dispatch(
-      .queueEvent(payload: payload(), fingerprint: "a", isTrackingAllowed: false)
-    )
-    #expect(outcome == .done)
+    #expect(context.queue(payload(), isTrackingAllowed: false) == .done)
+    #expect(context.queue(payload(enabled: false), isTrackingAllowed: false) == .done)
     #expect(context.store.state.pendingEvent == nil)
     #expect(context.saves.isEmpty)
   }
 
-  @Test("an opt-in landing while the app has opted out asks for another report")
-  func finishEvent_optOutOwed() {
+  @Test("queueEvent with tracking off claims an opt-out of the opt-in that was handed over")
+  func queueEvent_trackingOff_owedOptOut() {
     let context = FakeNotificationContext()
-    context.dispatch(.receiveToken(address: "deadbeef"))
-    context.dispatch(.queueEvent(payload: payload(), fingerprint: "a", isTrackingAllowed: true))
-    // Held back: tracking is off and Superwall doesn't have the token yet.
-    context.dispatch(.setEnabled(false))
-    let optOut = context.dispatch(
-      .queueEvent(payload: payload(enabled: false), fingerprint: "b", isTrackingAllowed: false)
+    context.queue(payload())
+    // Handed to the network and never heard back from.
+    context.dispatch(.startUpload(number: 1, payload: payload()))
+
+    let current = payload(enabled: false, permissionStatus: .denied)
+    let optOut = context.queue(current, isTrackingAllowed: false)
+    #expect(optOut == .sendEvent(
+      QueuedEvent(
+        number: 2,
+        payload: payload(enabled: false, permissionStatus: .authorized),
+        createdAt: now.addingTimeInterval(gap),
+        isSentWhenTrackingIsOff: true
+      )
+    ))
+
+    // Once it lands there's nothing more to send with tracking off.
+    context.dispatch(
+      .finishEvent(number: 2, payload: payload(enabled: false), result: .delivered)
     )
-    #expect(optOut == .done)
-
-    let landed = context.dispatch(.finishEvent(number: 1, payload: payload(), isDelivered: true))
-    #expect(landed == .reportAgain)
-  }
-
-  @Test("an opt-in landing asks for nothing more when the app hasn't opted out or an event is on its way")
-  func finishEvent_nothingOwed() {
-    let optedIn = FakeNotificationContext()
-    optedIn.dispatch(.queueEvent(payload: payload(), fingerprint: "a", isTrackingAllowed: true))
-    #expect(optedIn.dispatch(.finishEvent(number: 1, payload: payload(), isDelivered: true)) == .done)
-
-    // The opt-out is already on its way behind the opt-in.
-    let pending = FakeNotificationContext()
-    pending.dispatch(.queueEvent(payload: payload(), fingerprint: "a", isTrackingAllowed: true))
-    pending.dispatch(.setEnabled(false))
-    pending.dispatch(.queueEvent(payload: payload(enabled: false), fingerprint: "b", isTrackingAllowed: true))
-    #expect(pending.dispatch(.finishEvent(number: 1, payload: payload(), isDelivered: true)) == .done)
-
-    // The opt-in's upload failed, so Superwall has nothing to undo.
-    let failed = FakeNotificationContext()
-    failed.dispatch(.queueEvent(payload: payload(), fingerprint: "a", isTrackingAllowed: true))
-    failed.dispatch(.setEnabled(false))
-    #expect(failed.dispatch(.finishEvent(number: 1, payload: payload(), isDelivered: false)) == .done)
+    #expect(context.store.state.registration.uploadedOptIn == nil)
+    #expect(context.queue(current, isTrackingAllowed: false) == .done)
   }
 
   @Test("finishEvent that fails saves nothing")
   func finishEvent_failed() {
     let context = FakeNotificationContext()
-    context.dispatch(.queueEvent(payload: payload(), fingerprint: "a", isTrackingAllowed: true))
-    context.dispatch(.finishEvent(number: 1, payload: payload(enabled: true), isDelivered: false))
+    context.queue(payload())
+    let saves = context.saves
+    context.dispatch(.finishEvent(number: 1, payload: payload(), result: .failed))
 
     #expect(context.store.state.pendingEvent == nil)
-    #expect(context.saves.isEmpty)
+    #expect(context.saves == saves)
+  }
+
+  @Test("finishEvent for an event Superwall turned down saves it as sent")
+  func finishEvent_rejected() {
+    let context = FakeNotificationContext()
+    context.queue(payload())
+    context.dispatch(.finishEvent(number: 1, payload: payload(), result: .rejected))
+
+    #expect(context.saves.last == .lastSent(
+      NotificationTokenLastSent(fingerprint: fingerprint(payload()), sentAt: now)
+    ))
+    #expect(context.queue(payload()) == .done)
   }
 
   @Test("holdOpen saves the opens and takeHeldOpens hands them back once")

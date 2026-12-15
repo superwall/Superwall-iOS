@@ -45,8 +45,11 @@ final class NotificationCallRouter: @unchecked Sendable {
   func trackOpen(_ open: PrivateSuperwallEvents.NotificationOpen) {
     lock.withLock {
       guard let manager = manager else {
-        if heldOpens.count < NotificationReportingState.maxHeldOpens {
-          heldOpens.append(open)
+        // The newest are kept, as the manager does once it has them.
+        heldOpens.append(open)
+        let extra = heldOpens.count - NotificationReportingState.maxHeldOpens
+        if extra > 0 {
+          heldOpens.removeFirst(extra)
         }
         return
       }

@@ -31,16 +31,19 @@ final class NotificationTokenManager: NotificationTokenContext {
 
   let store = NotificationTokenStore(initial: NotificationReportingState())
 
-  private unowned let storage: Storage
+  /// Queued work can outlast the objects that own the manager, so storage is
+  /// held weakly and nothing is read or saved once it's gone.
+  private weak var storage: Storage?
   private let coordinator = SerialTaskCoordinator()
   private let notificationSettings: () async -> NotificationSettingsSnapshot
   private let hasConfig: () -> Bool
   private let isFeatureEnabled: () -> Bool
   private let isTrackingAllowed: () -> Bool
   private let identity: () -> Identity
+  /// The device's vendor ID, empty while it isn't known.
+  private let deviceId: () -> String
   /// Tracks the event and returns whether it was queued for sending.
-  /// The handler is called with whether the event reached Superwall, if it
-  /// was queued.
+  /// The handler is called with each step in sending it, if it was queued.
   private let track: (Trackable, @escaping PlacementsQueue.DeliveryHandler) async -> Bool
   private let apnsEnvironment: () -> ApnsEnvironment
   private let apnsTopic: String
@@ -56,6 +59,7 @@ final class NotificationTokenManager: NotificationTokenContext {
     isFeatureEnabled: @escaping () -> Bool,
     isTrackingAllowed: @escaping () -> Bool,
     identity: @escaping () -> Identity,
+    deviceId: @escaping () -> String,
     track: @escaping (Trackable, @escaping PlacementsQueue.DeliveryHandler) async -> Bool,
     apnsEnvironment: @escaping () -> ApnsEnvironment = { NotificationTokenLogic.currentApnsEnvironment },
     apnsTopic: String = Bundle.main.bundleIdentifier ?? "",
@@ -69,6 +73,7 @@ final class NotificationTokenManager: NotificationTokenContext {
     self.isFeatureEnabled = isFeatureEnabled
     self.isTrackingAllowed = isTrackingAllowed
     self.identity = identity
+    self.deviceId = deviceId
     self.track = track
     self.apnsEnvironment = apnsEnvironment
     self.apnsTopic = apnsTopic
@@ -115,7 +120,12 @@ final class NotificationTokenManager: NotificationTokenContext {
   func setPushToken(_ deviceToken: Data) {
     let address = NotificationTokenLogic.hexString(from: deviceToken)
     enqueue { manager in
-      await manager.report(after: .receiveToken(address: address))
+      await manager.report(
+        after: .receiveToken(
+          address: address,
+          deviceId: manager.knownDeviceId
+        )
+      )
     }
   }
 
@@ -158,7 +168,9 @@ final class NotificationTokenManager: NotificationTokenContext {
   /// launch if need be.
   func trackOpen(_ open: PrivateSuperwallEvents.NotificationOpen) {
     enqueue { manager in
-      manager.loadIfNeeded()
+      if !manager.loadIfNeeded() {
+        return
+      }
       manager.dispatch(.holdOpen(open))
       await manager.sendHeldOpens()
     }
@@ -167,32 +179,6 @@ final class NotificationTokenManager: NotificationTokenContext {
   /// Waits for everything asked of the manager so far to finish.
   func waitUntilIdle() async {
     await coordinator.run {}
-  }
-
-  // MARK: - NotificationTokenContext
-
-  var currentDate: Date {
-    return now()
-  }
-
-  func save(_ registration: NotificationTokenState) {
-    storage.save(registration, forType: NotificationTokenStateStorage.self)
-  }
-
-  func save(lastSent: NotificationTokenLastSent?) {
-    guard let lastSent = lastSent else {
-      storage.delete(NotificationTokenLastSentStorage.self)
-      return
-    }
-    storage.save(lastSent, forType: NotificationTokenLastSentStorage.self)
-  }
-
-  func save(heldOpens: [PrivateSuperwallEvents.NotificationOpen]) {
-    if heldOpens.isEmpty {
-      storage.delete(NotificationHeldOpensStorage.self)
-      return
-    }
-    storage.save(heldOpens, forType: NotificationHeldOpensStorage.self)
   }
 
   // MARK: - Sending
@@ -214,22 +200,38 @@ final class NotificationTokenManager: NotificationTokenContext {
   /// Reads what earlier launches saved, the first time anything is asked of
   /// the manager. Only called on `coordinator`, so it's read once, off the
   /// caller's thread and with the store unlocked.
-  private func loadIfNeeded() {
+  ///
+  /// Returns `false` if there's no storage left to read, in which case
+  /// there's nothing to go on and nothing should be sent.
+  private func loadIfNeeded() -> Bool {
     if store.read({ $0.isLoaded }) {
-      return
+      return true
+    }
+    guard let storage = storage else {
+      return false
     }
     dispatch(
       .load(
         registration: storage.get(NotificationTokenStateStorage.self),
         lastSent: storage.get(NotificationTokenLastSentStorage.self),
-        heldOpens: storage.get(NotificationHeldOpensStorage.self) ?? []
+        heldOpens: storage.get(NotificationHeldOpensStorage.self) ?? [],
+        deviceId: knownDeviceId
       )
     )
+    return true
+  }
+
+  /// The device's vendor ID, or `nil` while it isn't known.
+  private var knownDeviceId: String? {
+    let deviceId = deviceId()
+    return deviceId.isEmpty ? nil : deviceId
   }
 
   /// Applies `change`, then sends the state if Superwall doesn't have it.
   private func report(after change: NotificationTokenAction?) async {
-    loadIfNeeded()
+    if !loadIfNeeded() {
+      return
+    }
     if let change = change {
       dispatch(change)
     }
@@ -262,46 +264,54 @@ final class NotificationTokenManager: NotificationTokenContext {
     let outcome = dispatch(
       .queueEvent(
         payload: payload,
-        fingerprint: Self.fingerprint(of: payload, for: identity()),
+        identity: identity(),
         isTrackingAllowed: isTrackingAllowed()
       )
     )
-    guard case let .sendEvent(number, isSentWhenTrackingIsOff) = outcome else {
+    guard case .sendEvent(let queued) = outcome else {
       return
     }
 
-    // Only marked as sent once Superwall has it. If the upload fails, the
-    // queue is emptied first or the app quits before it's sent, the next
-    // refresh sends it again.
+    // Only marked as sent once Superwall has answered for it. If the upload
+    // fails, the queue is emptied first or the app quits before it's sent, the
+    // next refresh sends it again.
     let event = PrivateSuperwallEvents.NotificationToken(
-      payload: payload,
-      isSentWhenTrackingIsOff: isSentWhenTrackingIsOff
+      payload: queued.payload,
+      occurredAt: queued.createdAt,
+      isSentWhenTrackingIsOff: queued.isSentWhenTrackingIsOff
     )
-    let isQueued = await track(event) { [weak self] isDelivered in
-      self?.finishEvent(number, payload: payload, isDelivered: isDelivered)
+    let isQueued = await track(event) { [weak self] step in
+      self?.record(step, of: queued)
     }
     if !isQueued {
-      finishEvent(number, payload: payload, isDelivered: false)
+      record(.finished(.failed), of: queued)
     }
   }
 
-  private func finishEvent(
-    _ number: Int,
-    payload: NotificationTokenPayload,
-    isDelivered: Bool
+  private func record(
+    _ step: EventUploadStep,
+    of event: NotificationTokenAction.QueuedEvent
   ) {
-    let outcome = dispatch(
-      .finishEvent(number: number, payload: payload, isDelivered: isDelivered)
-    )
-    if outcome == .reportAgain {
-      refresh()
+    switch step {
+    case .started:
+      dispatch(.startUpload(number: event.number, payload: event.payload))
+    case .finished(let result):
+      dispatch(
+        .finishEvent(
+          number: event.number,
+          payload: event.payload,
+          result: result
+        )
+      )
     }
   }
 
   /// Sends the opens that were waiting for config, once it has arrived. They're
   /// dropped if it says notifications are off for the app.
   private func sendHeldOpens() async {
-    loadIfNeeded()
+    if !loadIfNeeded() {
+      return
+    }
     if !hasConfig() {
       return
     }
@@ -314,6 +324,34 @@ final class NotificationTokenManager: NotificationTokenContext {
     for open in opens {
       _ = await track(open) { _ in }
     }
+  }
+}
+
+// MARK: - NotificationTokenContext
+
+extension NotificationTokenManager {
+  var currentDate: Date {
+    return now()
+  }
+
+  func save(_ registration: NotificationTokenState) {
+    storage?.save(registration, forType: NotificationTokenStateStorage.self)
+  }
+
+  func save(lastSent: NotificationTokenLastSent?) {
+    guard let lastSent = lastSent else {
+      storage?.delete(NotificationTokenLastSentStorage.self)
+      return
+    }
+    storage?.save(lastSent, forType: NotificationTokenLastSentStorage.self)
+  }
+
+  func save(heldOpens: [PrivateSuperwallEvents.NotificationOpen]) {
+    if heldOpens.isEmpty {
+      storage?.delete(NotificationHeldOpensStorage.self)
+      return
+    }
+    storage?.save(heldOpens, forType: NotificationHeldOpensStorage.self)
   }
 }
 
