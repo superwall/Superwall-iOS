@@ -31,7 +31,7 @@ jobs:
 
       - name: Build DocC Archive 📚
         run: |
-          xcodebuild docbuild -scheme SuperwallKit -derivedDataPath ./docbuild -destination 'platform=iOS Simulator,OS=latest,name=iPhone 17 Pro'
+          scripts/retry-when-no-simulators.sh xcodebuild docbuild -scheme SuperwallKit -derivedDataPath ./docbuild -destination 'platform=iOS Simulator,OS=latest,name=iPhone 17 Pro'
 
       - name: Transform DocC Archive for static hosting
         run: |
