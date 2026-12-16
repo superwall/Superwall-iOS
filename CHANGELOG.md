@@ -7,6 +7,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 ### Fixes
 
 - Fixes events being lost when they couldn't be sent, such as while the device had no connection, by sending them again later in the same session.
+- Fixes `refreshConfiguration()` doing nothing when the configuration failed to load. It now fetches it again.
 
 ## 4.20.1
 

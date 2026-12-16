@@ -1023,6 +1023,9 @@ public final class Superwall: NSObject, ObservableObject {
   /// This fetches the latest configuration from the server and updates any paywalls that have changed.
   /// Paywalls that have been removed or modified will be reloaded on next presentation.
   ///
+  /// If the configuration failed to load, such as when the device had no connection at launch, this
+  /// fetches it again.
+  ///
   /// - Note: This is intended for development use only.
   public func refreshConfiguration() async {
     await dependencyContainer.configManager.refreshConfiguration(isUserInitiated: true)
@@ -1032,6 +1035,9 @@ public final class Superwall: NSObject, ObservableObject {
   ///
   /// This fetches the latest configuration from the server and updates any paywalls that have changed.
   /// Paywalls that have been removed or modified will be reloaded on next presentation.
+  ///
+  /// If the configuration failed to load, such as when the device had no connection at launch, this
+  /// fetches it again.
   ///
   /// - Parameter completion: An optional completion block called when the refresh completes.
   /// - Note: This is intended for development use only.
