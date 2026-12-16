@@ -24,15 +24,15 @@ private final class RecordingPurchaseController: PurchaseController, @unchecked 
   private(set) var mostRunningAtOnce = 0
 
   func purchase(product: StoreProduct) async -> PurchaseResult {
-    lock.lock()
-    purchaseCount += 1
-    running += 1
-    mostRunningAtOnce = max(mostRunningAtOnce, running)
-    lock.unlock()
+    lock.withLock {
+      purchaseCount += 1
+      running += 1
+      mostRunningAtOnce = max(mostRunningAtOnce, running)
+    }
     try? await Task.sleep(nanoseconds: purchaseDurationNs)
-    lock.lock()
-    running -= 1
-    lock.unlock()
+    lock.withLock {
+      running -= 1
+    }
     return result
   }
 

@@ -111,17 +111,17 @@ private final class SlowEmptyTransactionsProvider: AllTransactionsProviderType, 
   }
 
   func getAllTransactions() async -> [StoreKit.VerificationResult<StoreKit.Transaction>] {
-    lock.lock()
-    calls += 1
-    inFlight += 1
-    maxInFlight = max(maxInFlight, inFlight)
-    lock.unlock()
+    lock.withLock {
+      calls += 1
+      inFlight += 1
+      maxInFlight = max(maxInFlight, inFlight)
+    }
 
     try? await Task.sleep(nanoseconds: 10_000_000)
 
-    lock.lock()
-    inFlight -= 1
-    lock.unlock()
+    lock.withLock {
+      inFlight -= 1
+    }
     return []
   }
 
@@ -769,9 +769,9 @@ private final class FakeProductsFetcher: ProductFetchable, @unchecked Sendable {
     placement: PlacementData?,
     retriesOnError: Bool
   ) async throws -> Set<StoreProduct> {
-    lock.lock()
-    internalLookups += 1
-    lock.unlock()
+    lock.withLock {
+      internalLookups += 1
+    }
     await gate?.wait()
     return products.filter { identifiers.contains($0.productIdentifier) }
   }

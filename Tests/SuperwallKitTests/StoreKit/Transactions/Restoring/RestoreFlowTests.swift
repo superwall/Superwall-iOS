@@ -61,9 +61,9 @@ private final class FakeRestoreContext: RestoreContext, @unchecked Sendable {
   }
 
   func track(_ event: Trackable) async {
-    lock.lock()
-    events.append(event)
-    lock.unlock()
+    lock.withLock {
+      events.append(event)
+    }
   }
 
   func restoreWithPurchaseController() async -> RestorationResult {
@@ -71,15 +71,15 @@ private final class FakeRestoreContext: RestoreContext, @unchecked Sendable {
   }
 
   func restoreWithStoreKit() async -> RestorationResult {
-    lock.lock()
-    running += 1
-    mostRunningAtOnce = max(mostRunningAtOnce, running)
-    lock.unlock()
+    lock.withLock {
+      running += 1
+      mostRunningAtOnce = max(mostRunningAtOnce, running)
+    }
     try? await Task.sleep(nanoseconds: restoreDurationNs)
     await duringStoreKitRestore?()
-    lock.lock()
-    running -= 1
-    lock.unlock()
+    lock.withLock {
+      running -= 1
+    }
     return restorationResult
   }
 
@@ -88,9 +88,9 @@ private final class FakeRestoreContext: RestoreContext, @unchecked Sendable {
   }
 
   func presentAlert(title: String, message: String, closeActionTitle: String, source: RestoreSource) async {
-    lock.lock()
-    alerts.append(title)
-    lock.unlock()
+    lock.withLock {
+      alerts.append(title)
+    }
   }
 
   func redeemExistingWebEntitlements() {
@@ -103,9 +103,9 @@ private final class FakeRestoreContext: RestoreContext, @unchecked Sendable {
   private(set) var dismissals = 0
   func open(_ url: URL) {}
   func dismiss(_ paywall: PurchasingPaywall, result: PaywallResult) async {
-    lock.lock()
-    dismissals += 1
-    lock.unlock()
+    lock.withLock {
+      dismissals += 1
+    }
   }
   #endif
 }
