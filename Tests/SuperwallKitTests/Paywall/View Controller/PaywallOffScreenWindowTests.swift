@@ -68,7 +68,8 @@ struct PaywallOffScreenWindowTests {
   private func claim(
     _ viewController: PaywallViewController,
     in container: DependencyContainer,
-    delegate: FinishCountingDelegate? = nil
+    delegate: FinishCountingDelegate? = nil,
+    placement: String = "placement"
   ) {
     let adapter = PaywallViewControllerDelegateAdapter(swiftDelegate: delegate, objcDelegate: nil)
     Self.retained.append(adapter)
@@ -76,7 +77,7 @@ struct PaywallOffScreenWindowTests {
       Self.retained.append(delegate)
     }
     let request = container.makePresentationRequest(
-      .implicitTrigger(PlacementData(name: "placement", parameters: [:], createdAt: Date())),
+      .implicitTrigger(PlacementData(name: placement, parameters: [:], createdAt: Date())),
       isDebuggerLaunched: false,
       isPaywallPresented: false,
       type: .getPaywall(adapter)
@@ -134,6 +135,25 @@ struct PaywallOffScreenWindowTests {
     }
     #expect(!viewController.isPresented)
     #expect(delegate.results.count == 1)
+  }
+
+  @Test("Shown again straight after leaving a closed window, the paywall is presented for the new request")
+  func shownAgainForTheNewRequest() {
+    let (viewController, container) = makeViewController()
+    claim(viewController, in: container, placement: "first")
+    viewController.loadViewIfNeeded()
+    viewController.viewWillAppear(false)
+    viewController.viewDidAppear(false)
+    #expect(viewController.info.presentedByPlacementWithName == "first")
+    let window = makeClosedWindow(root: viewController, holding: viewController)
+
+    claim(viewController, in: container, placement: "second")
+    #expect(window.rootViewController == nil)
+    viewController.viewWillAppear(false)
+    viewController.viewDidAppear(false)
+
+    #expect(viewController.isPresented)
+    #expect(viewController.info.presentedByPlacementWithName == "second")
   }
 
   @Test("A hidden window stops having the paywall as its root too")
