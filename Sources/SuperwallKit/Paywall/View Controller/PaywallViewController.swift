@@ -1158,6 +1158,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     } else {
       isHandedOut = false
     }
+    stopBeingRootOfOffScreenWindow()
     // A view controller that's on screen stays with the request that put it
     // there. The app still gets this view controller back from `getPaywall`,
     // so its claim is kept for when the app shows it after the current
@@ -1170,6 +1171,37 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
         isActive: isActive
       )
     )
+  }
+
+  /// Stops a window that's off screen (closed or hidden) from keeping the
+  /// paywall as its root view controller.
+  ///
+  /// An app can show a `getPaywall` view controller as a window's root and
+  /// then close the window without clearing it. UIKit can keep that window
+  /// around without telling the paywall its view went away, and when the
+  /// window is let go of it takes its root's view out of whichever window the
+  /// view is in by then. Leaving the window here ends that presentation first.
+  func stopBeingRootOfOffScreenWindow() {
+    #if !os(macOS)
+    guard
+      isViewLoaded,
+      let window = view.window
+    else {
+      return
+    }
+    if window.rootViewController !== self {
+      return
+    }
+    let isOnScreen = window.windowScene != nil && !window.isHidden
+    if isOnScreen {
+      return
+    }
+    window.rootViewController = nil
+    // UIKit doesn't say a view went away when it's taken out of a window
+    // that's off screen.
+    handleViewWillDisappear()
+    handleViewDidDisappear()
+    #endif
   }
 
   #if !os(macOS)
