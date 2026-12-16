@@ -565,7 +565,7 @@ public final class Superwall: NSObject, ObservableObject {
     // Note: we don't kick off Apple Search Ads attribution here — it requires
     // config to be loaded to know whether it's enabled. `AttributionPoster`
     // subscribes to `configState` and fires automatically once config arrives.
-    Task {
+    Task { [dependencyContainer] in
       let hadTrackedAppInstallBeforeConfigure = dependencyContainer.storage.hasTrackedAppInstall()
       dependencyContainer.storage.recordAppInstall(trackPlacement: track)
 
@@ -1577,11 +1577,9 @@ public final class Superwall: NSObject, ObservableObject {
       .map { Optional($0) }
 
     // The stream ends early if the waiting task is cancelled.
-    do {
-      for try await newInfo in loaded.merge(with: configFailed).values {
-        return newInfo ?? customerInfo
-      }
-    } catch {}
+    for await newInfo in loaded.merge(with: configFailed).values {
+      return newInfo ?? customerInfo
+    }
     return customerInfo
   }
 

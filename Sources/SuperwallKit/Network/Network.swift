@@ -76,12 +76,12 @@ class Network {
     applicationStateSubject.send(sharedApplication.applicationState)
   }
 
-  /// Returns which of the events reached Superwall.
-  @discardableResult
   /// Sends `events` to the collector.
   ///
   /// - Parameter identity: The user the events were tracked for. When that
   ///   user has since been replaced, the events are still sent as theirs.
+  /// - Returns: Which of the events reached Superwall.
+  @discardableResult
   func sendEvents(
     events: EventsRequest,
     identity: EventIdentity? = nil
