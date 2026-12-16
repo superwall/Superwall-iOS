@@ -357,9 +357,9 @@ extension CustomStoreCheckoutHandler {
     guard case let .complete(productId, customTransactionId, _) = checkout else {
       return await handleStep(checkout, paywallViewController: paywallViewController)
     }
-    lock.lock()
-    let isRepeat = !completedTransactionIds.insert(customTransactionId).inserted
-    lock.unlock()
+    let isRepeat = lock.withLock {
+      !completedTransactionIds.insert(customTransactionId).inserted
+    }
     if isRepeat {
       let message = "Ignoring a custom store checkout of \"\(productId)\": it already completed."
       return Logger.debug(logLevel: .warn, scope: .transactions, message: message, info: ["checkout": checkout])

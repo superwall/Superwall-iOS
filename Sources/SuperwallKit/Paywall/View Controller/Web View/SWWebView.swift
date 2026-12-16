@@ -144,11 +144,20 @@ class SWWebView: WKWebView {
       name: "paywallMessageHandler"
     )
 
+    PaywallPriceHandler { [weak self] in self?.delegate?.paywall }
+      .install(on: wkConfig.userContentController)
+
     // Inject the device locale before any page JavaScript runs so paywall.js
     // can render localized strings on first paint, rather than after the
     // (receipt/product-gated) template_variables message arrives.
+    #if os(iOS)
+    let layoutModel = isiOSAppOnMac ? nil : (PlatformDevice.simulatorModelName ?? PlatformDevice.modelName)
+    #else
+    let layoutModel: String? = nil
+    #endif
     if let preloadSource = DevicePreloadScript.source(
-      deviceLocale: factory.makeDeviceInfo().locale
+      deviceLocale: factory.makeDeviceInfo().locale,
+      layoutModel: layoutModel
     ) {
       wkConfig.userContentController.addUserScript(
         WKUserScript(

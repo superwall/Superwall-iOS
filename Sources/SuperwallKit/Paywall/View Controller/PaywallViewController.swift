@@ -740,7 +740,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     }
 
     dispatch(.event(.webViewLoadStarted(Date())))
-    dispatch(.pageRestarted)
+    webViewPageDidRestart()
     webView.messageHandler.documentWillLoad()
 
     if let paywallArchiveManager = self.paywallArchiveManager,
@@ -840,11 +840,52 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
 
   // MARK: - State Handling
 
-  /// Reveals the web view content behind the spinner overlay when the web
-  /// view finishes loading while a manual spinner (e.g. Stripe recovery) is
-  /// active. Animates the shimmer away and fades in the web view, but keeps
-  /// the spinner visible so the user knows a background operation is ongoing.
+  private var pendingReveal: UUID?
+
+  // Only for stalled WebKit frames. A busy visible page needs time to paint,
+  // but a suspended page must not leave the shimmer up indefinitely.
+  var scheduleRevealFallback: (@escaping @MainActor () -> Void) -> Void = { fire in
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { fire() }
+  }
+
   func webContentDidLoad() {
+    // Offscreen preloads have no visible frame to protect and WebKit may
+    // suspend animation callbacks until the web view enters a window.
+    guard webView.window != nil else {
+      pendingReveal = nil
+      finishWebContentLoad()
+      return
+    }
+
+    // accept64 can finish while WebKit is still displaying the unpriced page.
+    // The first callback runs before paint. Wait through that rendering cycle
+    // before fading from the shimmer to the updated content.
+    let id = UUID()
+    pendingReveal = id
+    webView.callAsyncJavaScript(
+      """
+      return new Promise(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+      });
+      """,
+      in: nil,
+      in: .defaultClient
+    ) { [weak self] result in
+      guard case .success = result else { return }
+      self?.finishPendingReveal(id)
+    }
+    scheduleRevealFallback { [weak self] in
+      self?.finishPendingReveal(id)
+    }
+  }
+
+  private func finishPendingReveal(_ id: UUID) {
+    guard pendingReveal == id else { return }
+    pendingReveal = nil
+    finishWebContentLoad()
+  }
+
+  private func finishWebContentLoad() {
     // A spinner showing for something else, such as a Stripe recovery poll,
     // stays up until that finishes, with the page shown behind it.
     if dispatch(.event(.loading(.webContentLoaded))) == .loadingState(.manualLoading) {
@@ -861,21 +902,20 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
   }
 
   func webViewLoadFailed(at date: Date) {
+    pendingReveal = nil
     dispatch(.event(.webViewLoadFailed(date)))
   }
+
+  private static let paywallRevealDuration: TimeInterval = 0.1
 
   private func revealWebViewBehindSpinner() {
     guard shimmerView != nil else { return }
     showRefreshButtonAfterTimeout(false)
     PlatformView.animate(
-      withDuration: 0.6,
-      delay: 0.25,
+      withDuration: Self.paywallRevealDuration,
       animations: {
         self.shimmerView?.alpha = 0.0
         self.webView.alpha = 1.0
-        #if !os(macOS)
-        self.webView.transform = .identity
-        #endif
       },
       completion: { [weak self] _ in
         self?.shimmerView?.removeFromSuperview()
@@ -906,31 +946,19 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
       showRefreshButtonAfterTimeout(true)
       PlatformView.springAnimate {
         self.webView.alpha = 0.0
-        #if !os(macOS)
-        self.webView.transform = CGAffineTransform.identity.translatedBy(x: 0, y: -10)
-        #endif
       }
     case .ready:
       let spinnerDidShow = oldValue == .loadingPurchase || oldValue == .manualLoading
       let shimmerStillVisible = shimmerView != nil
-      #if !os(macOS)
-      // An NSView has no transform, so the web view fades in without the nudge.
-      let translation = CGAffineTransform.identity.translatedBy(x: 0, y: 10)
-      webView.transform = spinnerDidShow && !shimmerStillVisible ? .identity : translation
-      #endif
       showRefreshButtonAfterTimeout(false)
       hideLoadingView()
 
       if !spinnerDidShow || shimmerStillVisible {
         PlatformView.animate(
-          withDuration: 0.6,
-          delay: 0.25,
+          withDuration: Self.paywallRevealDuration,
           animations: {
             self.shimmerView?.alpha = 0.0
             self.webView.alpha = 1.0
-            #if !os(macOS)
-            self.webView.transform = .identity
-            #endif
           },
           completion: { [weak self] _ in
             guard let self = self else {
@@ -1522,6 +1550,7 @@ extension PaywallViewController: SWWebViewDelegate {
   }
 
   func webViewPageDidRestart() {
+    pendingReveal = nil
     dispatch(.pageRestarted)
   }
 }
@@ -2011,7 +2040,7 @@ extension PaywallViewController {
 
     // Dismissals finish one at a time, in order, each for its own
     // presentation, even if the paywall is shown again meanwhile.
-    Task {
+    Task { [self] in
       await dismissalCoordinator.run { @MainActor [weak self] in
         await self?.didDismiss(presentationId)
       }

@@ -12,6 +12,7 @@ import AppKit
 import UIKit
 #endif
 import Combine
+import UserNotifications
 
 /// Contains all of the SDK's core utility objects that are normally directly injected as dependencies.
 ///
@@ -53,6 +54,7 @@ final class DependencyContainer {
   var deepLinkRouter: DeepLinkRouter!
   var attributionFetcher: AttributionFetcher!
   var testModeManager: TestModeManager!
+  var notificationTokenManager: NotificationTokenManager!
   #if canImport(WebKit)
   let permissionHandler = PermissionHandler()
   #endif
@@ -215,10 +217,20 @@ final class DependencyContainer {
     testModeManager = TestModeManager(
       identityManager: identityManager,
       deviceHelper: deviceHelper,
-      storage: storage
+      storage: storage,
+      statusSink: SuperwallTestModeStatusSink(
+        hasExternalPurchaseController: { [unowned self] in
+          self.makeHasExternalPurchaseController()
+        },
+        grantedEntitlements: { [unowned self] in
+          self.entitlementsInfo.granted
+        }
+      )
     )
 
     deviceHelper.testModeManager = testModeManager
+
+    notificationTokenManager = makeNotificationTokenManager()
 
     appSessionManager = AppSessionManager(
       configManager: configManager,
@@ -275,6 +287,43 @@ final class DependencyContainer {
       factory: self
     )
     #endif
+  }
+}
+
+// MARK: - Notifications
+extension DependencyContainer {
+  private func makeNotificationTokenManager() -> NotificationTokenManager {
+    return NotificationTokenManager(
+      storage: storage,
+      notificationSettings: {
+        let settings: UNNotificationSettings = await UNUserNotificationCenter.current().notificationSettings()
+        return NotificationSettingsSnapshot(settings)
+      },
+      hasConfig: { [weak configManager] in
+        configManager?.config != nil
+      },
+      isFeatureEnabled: { [weak configManager] in
+        configManager?.config?.featureFlags.userNotifications == true
+      },
+      isTrackingAllowed: { [weak configManager] in
+        guard let configManager = configManager else {
+          return false
+        }
+        return configManager.options.eventTrackingBehavior != .none
+      },
+      identity: { [weak identityManager] in
+        NotificationTokenManager.Identity(
+          aliasId: identityManager?.aliasId ?? "",
+          appUserId: identityManager?.appUserId
+        )
+      },
+      deviceId: { [weak deviceHelper] in deviceHelper?.vendorId ?? "" },
+      track: { event, onDelivery in
+        await Superwall.shared.track(event, onDelivery: onDelivery).isQueuedForSending
+      },
+      appVersion: deviceHelper.appVersion,
+      sdkVersion: sdkVersion
+    )
   }
 }
 
@@ -486,7 +535,7 @@ extension DependencyContainer: RequestFactory {
 }
 
 // MARK: - ApiFactory
-extension DependencyContainer: ApiFactory {
+extension DependencyContainer: ApiFactory, EventIdentityFactory {
   func makeHeaders(
     fromRequest request: URLRequest,
     isForDebugging: Bool,
@@ -522,7 +571,7 @@ extension DependencyContainer: ApiFactory {
       "X-Static-Config-Build-Id": configManager.config?.buildId ?? "",
       "X-Current-Time": Date().isoString,
       "X-Retry-Count": "\(configManager.configRetryCount)",
-      "X-Entitlements": entitlementsInfo.active.map { $0.id }.joined(separator: ","),
+      "X-Entitlements": activeEntitlementIds,
       "Content-Type": "application/json"
     ]
     return headers
@@ -530,6 +579,26 @@ extension DependencyContainer: ApiFactory {
 
   func makeDefaultComponents(host: EndpointHost) -> ApiHostConfig {
     return api.getConfig(host: host)
+  }
+
+  private var activeEntitlementIds: String {
+    return entitlementsInfo.active.map { $0.id }.joined(separator: ",")
+  }
+
+  /// The user that events tracked now belong to, with the entitlements they
+  /// have.
+  func makeEventIdentity() -> EventIdentity {
+    return EventIdentity.read(
+      user: { identityManager.eventIdentity },
+      activeEntitlementIds: { activeEntitlementIds }
+    )
+  }
+
+  /// The user `event` belongs to: the one it names, or else the one it's
+  /// tracked for now.
+  func makeEventIdentity(for event: Trackable) -> EventIdentity {
+    let current = makeEventIdentity()
+    return event.identity?.completed(from: current) ?? current
   }
 }
 
@@ -713,16 +782,14 @@ extension DependencyContainer: ReceiptFactory {
   }
 
   func isFreeTrialAvailable(for product: StoreProduct) async -> Bool {
-    // Check test mode override first
-    if testModeManager.isTestMode {
-      switch testModeManager.freeTrialOverride {
-      case .useDefault:
-        break
-      case .forceAvailable:
-        return true
-      case .forceUnavailable:
-        return false
-      }
+    // Check test mode override first. It's `.useDefault` while test mode is off.
+    switch testModeManager.freeTrialOverride {
+    case .useDefault:
+      break
+    case .forceAvailable:
+      return true
+    case .forceUnavailable:
+      return false
     }
     // Config can be published before the first purchases load finishes (see
     // `ConfigManager.fetchConfiguration`). Only the upgrade check inside reads

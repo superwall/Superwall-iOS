@@ -105,6 +105,11 @@ public final class Superwall: NSObject, ObservableObject {
         if newValue != .none && (newValue != oldValue || newValue != .all) {
           await republishDeviceAttributes(onlyIfAdConsentChanged: false)
         }
+        // Sends a token event the queue dropped while tracking was off or that
+        // was emptied from it just now. With tracking off, only an opt-out of
+        // notifications that Superwall hasn't had is sent, so this has to come
+        // after the queue has the new behavior and has dropped the rest.
+        dependencyContainer.notificationTokenManager.refresh()
       }
 
       #if canImport(WebKit)
@@ -307,79 +312,23 @@ public final class Superwall: NSObject, ObservableObject {
   /// ``subscriptionStatus`` is always derived from this, never the reverse,
   /// so clearing granted entitlements can recompute it.
   ///
-  /// Read and written under `subscriptionStatusLock`, like ``subscriptionStatus``.
+  /// Both live in the entitlements store, so they're read and changed together.
   var assignedSubscriptionStatus: SubscriptionStatus {
-    get {
-      subscriptionStatusLock.lock()
-      defer {
-        subscriptionStatusLock.unlock()
-      }
-      return lockedAssignedSubscriptionStatus
-    }
-    set {
-      subscriptionStatusLock.lock()
-      lockedAssignedSubscriptionStatus = newValue
-      subscriptionStatusLock.unlock()
-    }
-  }
-  private var lockedAssignedSubscriptionStatus: SubscriptionStatus = .unknown
-
-  /// Serializes every read and write of the status across threads. Recursive so
-  /// a subscriber that assigns the status from within an emission re-enters
-  /// the pipeline instead of deadlocking.
-  let subscriptionStatusLock = NSRecursiveLock()
-
-  /// Merged statuses that have been stored but not yet emitted, oldest first.
-  /// Guarded by `subscriptionStatusLock`.
-  private var pendingSubscriptionStatusEmissions: [SubscriptionStatus] = []
-
-  /// Whether a thread is currently emitting the pending statuses. Guarded by
-  /// `subscriptionStatusLock`.
-  private var isEmittingSubscriptionStatus = false
-
-  /// Whether the one-time warning about granted entitlements overriding an
-  /// `.inactive` assignment has been logged.
-  var hasLoggedGrantedEntitlementsWarning = false
-
-  /// Stores the merged status and queues it for emission. Only
-  /// `publishSubscriptionStatus` calls this, with `subscriptionStatusLock`
-  /// held; `emitSubscriptionStatus()` sends it once the lock is released.
-  func storeMergedSubscriptionStatus(_ merged: SubscriptionStatus) {
-    _subscriptionStatus.store(merged)
-    pendingSubscriptionStatusEmissions.append(merged)
+    return entitlements.assignedStatus
   }
 
-  /// Emits every stored status to `$subscriptionStatus` subscribers in the
-  /// order it was stored, with the lock released while subscribers run.
-  ///
-  /// One thread drains the queue at a time. A writer that stores while a
-  /// drain is in progress returns straight away and the draining thread
-  /// sends its value next, so each value is emitted once, none is emitted
-  /// behind a newer one, and no writer ever waits on a subscriber. That last
-  /// point is what stops a subscriber that blocks on another thread from
-  /// deadlocking a writer on that thread.
-  func emitSubscriptionStatus() {
-    subscriptionStatusLock.lock()
-    if isEmittingSubscriptionStatus {
-      subscriptionStatusLock.unlock()
-      return
-    }
-    isEmittingSubscriptionStatus = true
-    subscriptionStatusLock.unlock()
+  /// Each published status with the granted entitlements it was published
+  /// with, so listeners never pair a status with a later grant set.
+  let statusWithGrants = CurrentValueSubject<StatusWithGrants, Never>(
+    StatusWithGrants(status: .unknown, granted: [])
+  )
 
-    while true {
-      subscriptionStatusLock.lock()
-      if pendingSubscriptionStatusEmissions.isEmpty {
-        isEmittingSubscriptionStatus = false
-        subscriptionStatusLock.unlock()
-        return
-      }
-      let next = pendingSubscriptionStatusEmissions.removeFirst()
-      subscriptionStatusLock.unlock()
-
-      objectWillChange.send()
-      _subscriptionStatus.emit(next)
-    }
+  /// Sends a newly published status to `$subscriptionStatus` and
+  /// `statusWithGrants` subscribers.
+  func emitSubscriptionStatus(_ status: SubscriptionStatus, granted: Set<Entitlement>) {
+    objectWillChange.send()
+    _subscriptionStatus.subject.send(status)
+    statusWithGrants.send(StatusWithGrants(status: status, granted: granted))
   }
 
   /// Contains the latest information about all of the customer's purchase and subscription data.
@@ -566,9 +515,8 @@ public final class Superwall: NSObject, ObservableObject {
   private func resolvedCustomerInfo(
     _ info: CustomerInfo
   ) -> CustomerInfo {
-    if let testModeManager = dependencyContainer.testModeManager,
-      testModeManager.isTestMode,
-      let override = testModeManager.overriddenCustomerInfo {
+    // Read once: it's `nil` whenever test mode is off.
+    if let override = dependencyContainer.testModeManager?.overriddenCustomerInfo {
       return override
     }
     return info
@@ -579,6 +527,11 @@ public final class Superwall: NSObject, ObservableObject {
     self.dependencyContainer = dependencyContainer
     super.init()
     dependencyContainer.identityManager.resetHandler = self
+
+    // Status changes are handed over once the entitlements store is unlocked,
+    // in the order they were applied, so a subscriber that blocks on another
+    // thread can't deadlock a writer.
+    dependencyContainer.entitlementsInfo.publisher = self
   }
 
   private convenience init(
@@ -597,7 +550,6 @@ public final class Superwall: NSObject, ObservableObject {
     customerInfo = dependencyContainer.storage.get(LatestCustomerInfo.self) ?? .blank()
 
     setSubscriptionStatus(assigned: dependencyContainer.storage.get(SubscriptionStatusKey.self) ?? .unknown)
-    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(subscriptionStatus)
 
     addListeners()
 
@@ -613,7 +565,7 @@ public final class Superwall: NSObject, ObservableObject {
     // Note: we don't kick off Apple Search Ads attribution here — it requires
     // config to be loaded to know whether it's enabled. `AttributionPoster`
     // subscribes to `configState` and fires automatically once config arrives.
-    Task {
+    Task { [dependencyContainer] in
       let hadTrackedAppInstallBeforeConfigure = dependencyContainer.storage.hasTrackedAppInstall()
       dependencyContainer.storage.recordAppInstall(trackPlacement: track)
 
@@ -697,6 +649,11 @@ public final class Superwall: NSObject, ObservableObject {
     listenToConfig()
     listenToSubscriptionStatus()
     listenToCustomerInfo()
+    dependencyContainer.notificationTokenManager.listen(
+      configState: dependencyContainer.configManager.configState,
+      hasIdentity: dependencyContainer.identityManager.hasIdentity
+    )
+    NotificationCallRouter.shared.attach(dependencyContainer.notificationTokenManager)
   }
 
   func listenToConfig() {
@@ -874,7 +831,8 @@ public final class Superwall: NSObject, ObservableObject {
   /// This tracks ``SuperwallEvent/confirmAllAssignments`` in the delegate.
   ///
   /// Note that the assignments may be different when a placement is registered due to changes
-  /// in user, placement, or device parameters used in audience filters.
+  /// in user, placement, or device parameters used in audience filters. Audience filters can
+  /// check the placement name, but not the custom params you pass when registering a placement.
   ///
   /// - Returns: An array of ``Assignment`` objects.
   public func confirmAllAssignments() async -> [Assignment] {
@@ -890,10 +848,8 @@ public final class Superwall: NSObject, ObservableObject {
     var assignments = dependencyContainer.storage.getAssignments()
 
     for trigger in triggers {
-      let eventData = PlacementData(
-        name: trigger.placementName,
-        parameters: [:],
-        createdAt: Date()
+      let eventData = TrackingLogic.placementDataForConfirmingAssignments(
+        ofPlacementNamed: trigger.placementName
       )
 
       let presentationRequest = dependencyContainer.makePresentationRequest(
@@ -915,7 +871,8 @@ public final class Superwall: NSObject, ObservableObject {
   /// This tracks ``SuperwallEvent/confirmAllAssignments`` in the delegate.
   ///
   /// Note that the assignments may be different when a placement is registered due to changes
-  /// in user, placement, or device parameters used in audience filters.
+  /// in user, placement, or device parameters used in audience filters. Audience filters can
+  /// check the placement name, but not the custom params you pass when registering a placement.
   ///
   /// - Parameter completion: A completion block that accepts an array of ``Assignment`` objects.
   public func confirmAllAssignments(completion: (([Assignment]) -> Void)? = nil) {
@@ -1620,11 +1577,9 @@ public final class Superwall: NSObject, ObservableObject {
       .map { Optional($0) }
 
     // The stream ends early if the waiting task is cancelled.
-    do {
-      for try await newInfo in loaded.merge(with: configFailed).values {
-        return newInfo ?? customerInfo
-      }
-    } catch {}
+    for await newInfo in loaded.merge(with: configFailed).values {
+      return newInfo ?? customerInfo
+    }
     return customerInfo
   }
 

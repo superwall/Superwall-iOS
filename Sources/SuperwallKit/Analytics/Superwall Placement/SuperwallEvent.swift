@@ -279,6 +279,11 @@ public enum SuperwallEvent {
   /// When all the experiment assignments are confirmed by calling ``Superwall/confirmAllAssignments()``.
   case confirmAllAssignments
 
+  /// When the user's variant for each experiment in the configuration is chosen: each time the
+  /// configuration loads, when the user resets, and when the variants saved for an identified
+  /// user replace the ones chosen on the device.
+  case experimentAssignments
+
   /// When the Superwall configuration fails to be retrieved.
   case configFail
 
@@ -540,6 +545,8 @@ extension SuperwallEvent {
       return .init(objcEvent: .configAttributes)
     case .confirmAllAssignments:
       return .init(objcEvent: .confirmAllAssignments)
+    case .experimentAssignments:
+      return .init(objcEvent: .experimentAssignments)
     case .configFail:
       return .init(objcEvent: .configFail)
     case .adServicesTokenRequestStart:

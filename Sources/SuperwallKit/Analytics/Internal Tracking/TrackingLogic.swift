@@ -16,6 +16,42 @@ enum TrackingLogic {
     case closePaywallThenTriggerPaywall
   }
 
+  /// The audience filter params that every placement gets, which say what the
+  /// placement is called and whether the SDK tracked it itself.
+  static func placementNameParams(
+    _ placementName: String,
+    isStandardEvent: Bool
+  ) -> [String: Any] {
+    return [
+      "$is_standard_event": isStandardEvent,
+      "$event_name": placementName,
+      "event_name": placementName
+    ]
+  }
+
+  /// The placement a trigger is evaluated with when confirming every assignment.
+  ///
+  /// The placement name is known, so audience filters on it can match. Custom
+  /// placement params only exist when the app registers the placement.
+  static func placementDataForConfirmingAssignments(
+    ofPlacementNamed placementName: String
+  ) -> PlacementData {
+    let parameters = placementNameParams(
+      placementName,
+      isStandardEvent: isSuperwallEventName(placementName)
+    )
+    return PlacementData(
+      name: placementName,
+      parameters: JSON(parameters),
+      createdAt: Date()
+    )
+  }
+
+  /// Whether `placementName` is the name of a ``SuperwallEvent``.
+  static func isSuperwallEventName(_ placementName: String) -> Bool {
+    return SuperwallEventObjc.allCases.contains { $0.description == placementName }
+  }
+
   static func processParameters(
     fromTrackableEvent trackablePlacement: Trackable,
     appSessionId: String
@@ -38,11 +74,10 @@ enum TrackingLogic {
     let isSuperwallEvent = trackablePlacement is TrackableSuperwallEvent
       || trackablePlacement is TrackablePrivateEvent
 
-    var audienceFilterParams: [String: Any] = [
-      "$is_standard_event": isSuperwallEvent,
-      "$event_name": placementName,
-      "event_name": placementName
-    ]
+    var audienceFilterParams = placementNameParams(
+      placementName,
+      isStandardEvent: isSuperwallEvent
+    )
     // Reserve extra capacity since this dictionary gets both original and $-prefixed keys
     audienceFilterParams.reserveCapacity(expectedSize * 2)
 
@@ -191,8 +226,8 @@ enum TrackingLogic {
 
   /// Checks whether the user is registering a placement with the same name as a superwall event.
   static func checkNotSuperwallEvent(_ event: String) throws {
-    let isSuperwallEvent = SuperwallEventObjc.allCases.contains { $0.description == event }
-      || PrivateSuperwallEvent.names.contains(event)
+    let isSuperwallEvent = isSuperwallEventName(event)
+      || PrivateSuperwallEvent.reservedNames.contains(event)
     guard isSuperwallEvent else {
       return
     }

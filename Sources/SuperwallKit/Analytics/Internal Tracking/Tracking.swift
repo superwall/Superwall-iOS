@@ -15,8 +15,24 @@ extension Superwall {
   ///   - event: The event you want to track.
 	@discardableResult
   func track(_ event: Trackable) async -> TrackingResult {
+    return await track(event, onDelivery: nil)
+  }
+
+  /// Tracks an event like ``track(_:)``.
+  ///
+  /// - Parameters:
+  ///   - event: The event you want to track.
+  ///   - onDelivery: Called with each step in sending the event to Superwall,
+  ///     if it was queued for sending.
+  @discardableResult
+  func track(
+    _ event: Trackable,
+    onDelivery: PlacementsQueue.DeliveryHandler?
+  ) async -> TrackingResult {
     // Get parameters to be sent to the delegate and stored in an event.
-    let eventCreatedAt = Date()
+    let eventCreatedAt = (event as? TrackablePrivateEvent)?.occurredAt ?? Date()
+    // Read before anything waits, so it's the user the event happened for.
+    let eventIdentity = dependencyContainer.makeEventIdentity(for: event)
     let parameters = await TrackingLogic.processParameters(
       fromTrackableEvent: event,
       appSessionId: dependencyContainer.appSessionManager.appSession.id
@@ -60,7 +76,9 @@ extension Superwall {
     ) {
       isQueuedForSending = await dependencyContainer.placementsQueue.enqueue(
         data: eventData.jsonData,
-        from: event
+        from: event,
+        identity: eventIdentity,
+        onDelivery: onDelivery
       )
     }
     // Stored events only feed audience filters, which private events can't be part of.
@@ -89,8 +107,7 @@ extension Superwall {
       }
 		}
 
-    let result = TrackingResult(data: eventData, parameters: parameters, isQueuedForSending: isQueuedForSending)
-		return result
+    return TrackingResult(data: eventData, parameters: parameters, isQueuedForSending: isQueuedForSending)
   }
 
   /// Attemps to implicitly trigger a paywall for a given analytical placement.

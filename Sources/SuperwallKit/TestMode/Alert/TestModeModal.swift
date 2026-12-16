@@ -19,6 +19,26 @@ struct TestModeModalResult {
 
   /// The selected free trial override setting.
   let freeTrialOverride: FreeTrialOverride
+
+  /// What the tester chose the last time the modal closed, for when it can't
+  /// be shown. Nothing saved means no entitlements, and a choice for an
+  /// entitlement that isn't in `availableEntitlements` is left out, as the
+  /// modal leaves it out.
+  static func saved(
+    in defaults: UserDefaults,
+    availableEntitlements: [String],
+    initialFreeTrialOverride: FreeTrialOverride
+  ) -> TestModeModalResult {
+    let selections = TestModeSettingsStore.loadSelections(from: defaults)
+      .filter { availableEntitlements.contains($0.key) }
+    return TestModeModalResult(
+      entitlements: TestModeSettingsStore.entitlements(from: selections),
+      freeTrialOverride: TestModeSettingsStore.loadFreeTrialOverride(
+        from: defaults,
+        fallback: initialFreeTrialOverride
+      )
+    )
+  }
 }
 
 #if !os(macOS)
@@ -34,6 +54,7 @@ enum TestModeModal {
     initialFreeTrialOverride: FreeTrialOverride,
     apiKey: String,
     networkEnvironment: SuperwallOptions.NetworkEnvironment,
+    defaults: UserDefaults = .standard,
     from viewController: UIViewController
   ) async -> TestModeModalResult {
     await withCheckedContinuation { continuation in
@@ -45,7 +66,8 @@ enum TestModeModal {
         availableEntitlements: availableEntitlements,
         initialFreeTrialOverride: initialFreeTrialOverride,
         apiKey: apiKey,
-        networkEnvironment: networkEnvironment
+        networkEnvironment: networkEnvironment,
+        defaults: defaults
       )
       modal.onDismiss = { entitlements, freeTrialOverride in
         continuation.resume(returning: TestModeModalResult(

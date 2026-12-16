@@ -93,16 +93,16 @@ private final class FakeTransactionContext: TransactionContext, @unchecked Senda
   }
 
   func track(_ event: Trackable) async {
-    lock.lock()
-    _events.append(event)
-    _calls.append("track:\(type(of: event))")
-    lock.unlock()
+    lock.withLock {
+      _events.append(event)
+      _calls.append("track:\(type(of: event))")
+    }
   }
 
   func purchaseWithPurchaseController(_ product: StoreProduct) async -> PurchaseResult {
-    lock.lock()
-    _purchaseControllerIntroOfferTokens.append(product.introOfferToken?.token)
-    lock.unlock()
+    lock.withLock {
+      _purchaseControllerIntroOfferTokens.append(product.introOfferToken?.token)
+    }
     record("purchaseWithPurchaseController")
     return purchaseControllerResult
   }
@@ -118,10 +118,10 @@ private final class FakeTransactionContext: TransactionContext, @unchecked Senda
   }
 
   func presentAlert(title: String, message: String, source: GenericSource) async {
-    lock.lock()
-    _alertTitles.append(title)
-    _calls.append("presentAlert")
-    lock.unlock()
+    lock.withLock {
+      _alertTitles.append(title)
+      _calls.append("presentAlert")
+    }
   }
 
   func reloadPurchasedProducts() async {
@@ -172,9 +172,9 @@ private final class CountingRedeemer: PostPurchaseRedeeming, @unchecked Sendable
   }
 
   func redeemAfterPurchase() async {
-    lock.lock()
-    _count += 1
-    lock.unlock()
+    lock.withLock {
+      _count += 1
+    }
   }
 }
 
@@ -238,7 +238,7 @@ struct AppTransactionContextTests {
       await redeemer.redeemAfterPurchase()
     }
 
-    await context.track(InternalSuperwallEvent.IdentityAlias())
+    await context.track(InternalSuperwallEvent.IdentityAlias(identity: nil))
 
     #expect(redeemer.count == 1)
   }

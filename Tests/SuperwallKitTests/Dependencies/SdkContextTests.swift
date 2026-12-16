@@ -28,9 +28,9 @@ private final class FakeSdkContext: SdkContext, @unchecked Sendable {
   }
 
   func fetchAssignments() async {
-    lock.lock()
-    _assignmentFetches += 1
-    lock.unlock()
+    lock.withLock {
+      _assignmentFetches += 1
+    }
   }
 }
 

@@ -89,6 +89,13 @@ The `Superwall` class is used to access all the features of the SDK. Before usin
 - `removeUserAttributes(_:)`
 - `userAttributes`
 
+### Push Notifications
+
+- `setPushToken(_:)`
+- `optOutOfNotifications()`
+- `optInToNotifications()`
+- `handleNotificationResponse(_:)`
+
 ### Game Controller
 
 - `gamepadValueChanged(gamepad:element:)`

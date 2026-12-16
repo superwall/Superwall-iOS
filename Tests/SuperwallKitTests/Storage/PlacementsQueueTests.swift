@@ -76,6 +76,388 @@ struct PlacementsQueueTests {
     #expect(setup.network.sentEvents.count == 1)
   }
 
+  // MARK: - Identity
+
+  @Test
+  func flush_sendsEachUsersEventsInTheirOwnRequest() async throws {
+    let setup = makeQueue(behavior: .all)
+    let firstUser = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    let secondUser = EventIdentity(appUserId: nil, aliasId: "alias_b")
+
+    for (name, identity) in [("a1", firstUser), ("a2", firstUser), ("b1", secondUser)] {
+      await setup.queue.enqueue(
+        data: JSON(["event_name": name]),
+        from: InternalSuperwallEvent.AppOpen(),
+        identity: identity
+      )
+    }
+    await setup.queue.flushInternal()
+
+    let requests = try await setup.network.sentEventRequests(atLeast: 2)
+      .map { (names: $0.events.events.map { $0["event_name"].stringValue }, identity: $0.identity) }
+      .sorted { $0.names.count > $1.names.count }
+    #expect(requests.count == 2)
+    #expect(requests.first?.names == ["a1", "a2"])
+    #expect(requests.first?.identity == firstUser)
+    #expect(requests.last?.names == ["b1"])
+    #expect(requests.last?.identity == secondUser)
+  }
+
+  @Test
+  func flush_sendsWithTheAppUserIdSetAfterAnEventWasQueued() async throws {
+    let setup = makeQueue(behavior: .all)
+    let anonymous = EventIdentity(appUserId: nil, aliasId: "alias_a")
+    let identified = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+
+    for identity in [anonymous, identified] {
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        identity: identity
+      )
+    }
+    await setup.queue.flushInternal()
+
+    let requests = try await setup.network.sentEventRequests(atLeast: 1)
+    #expect(requests.count == 1)
+    #expect(requests.first?.events.events.count == 2)
+    #expect(requests.first?.identity == identified)
+  }
+
+  @Test
+  func flush_keepsTheEntitlementsWhenAnEventWithoutThemIsQueuedLast() async throws {
+    let setup = makeQueue(behavior: .all)
+    let withEntitlements = EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "pro")
+    // Named by the identity, which doesn't read the user's entitlements.
+    let withoutEntitlements = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+
+    for identity in [withEntitlements, withoutEntitlements] {
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        identity: identity
+      )
+    }
+    await setup.queue.flushInternal()
+
+    let requests = try await setup.network.sentEventRequests(atLeast: 1)
+    #expect(requests.count == 1)
+    #expect(requests.first?.events.events.count == 2)
+    #expect(requests.first?.identity == withEntitlements)
+  }
+
+  @Test
+  func completedIdentity_takesTheEntitlementsOfTheSameUser() {
+    let named = EventIdentity(appUserId: nil, aliasId: "alias_a")
+    let current = EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "pro")
+
+    #expect(named.completed(from: current) == current)
+  }
+
+  @Test
+  func completedIdentity_staysAsNamedOnceTheUserWasReplaced() {
+    let named = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    let current = EventIdentity(appUserId: nil, aliasId: "alias_b", activeEntitlementIds: "pro")
+
+    #expect(named.completed(from: current) == named)
+  }
+
+  @Test
+  func completedIdentity_keepsTheEntitlementsItWasReadWith() {
+    let named = EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "")
+    let current = EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "pro")
+
+    #expect(named.completed(from: current) == named)
+  }
+
+  @Test
+  func flush_keepsTheAppUserIdWhenAnAnonymousEventIsQueuedLast() async throws {
+    let setup = makeQueue(behavior: .all)
+    let identified = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    // Tracked before `identify`, but it reached the queue after an event tracked after it.
+    let anonymous = EventIdentity(appUserId: nil, aliasId: "alias_a")
+
+    for identity in [identified, anonymous] {
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        identity: identity
+      )
+    }
+    await setup.queue.flushInternal()
+
+    let requests = try await setup.network.sentEventRequests(atLeast: 1)
+    #expect(requests.count == 1)
+    #expect(requests.first?.events.events.count == 2)
+    #expect(requests.first?.identity == identified)
+    // Sent after a reset, the request still names the identified user.
+    let headers = try #require(requests.first?.identity?.applied(to: [
+      "X-App-User-ID": "",
+      "X-Alias-ID": "alias_b"
+    ]))
+    #expect(headers["X-App-User-ID"] == "user_a")
+    #expect(headers["X-Alias-ID"] == "alias_a")
+  }
+
+  @Test
+  func eventIdentity_readsBothAgainWhenTheUserIsReplacedMeanwhile() {
+    let firstUser = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    let secondUser = EventIdentity(appUserId: nil, aliasId: "alias_b")
+    var currentUser = firstUser
+    var entitlementReads = 0
+
+    let identity = EventIdentity.read(
+      user: { currentUser },
+      activeEntitlementIds: {
+        entitlementReads += 1
+        if entitlementReads == 1 {
+          // The user is replaced while the first user's entitlements are read.
+          currentUser = secondUser
+          return "pro"
+        }
+        return ""
+      }
+    )
+
+    #expect(entitlementReads == 2)
+    #expect(identity.aliasId == "alias_b")
+    #expect(identity.appUserId == nil)
+    #expect(identity.activeEntitlementIds == "")
+  }
+
+  @Test
+  func eventIdentity_readsOnceWhenTheUserStaysTheSame() {
+    let user = EventIdentity(appUserId: "user_a", aliasId: "alias_a")
+    var entitlementReads = 0
+
+    let identity = EventIdentity.read(
+      user: { user },
+      activeEntitlementIds: {
+        entitlementReads += 1
+        return "pro"
+      }
+    )
+
+    #expect(entitlementReads == 1)
+    #expect(identity == EventIdentity(appUserId: "user_a", aliasId: "alias_a", activeEntitlementIds: "pro"))
+  }
+
+  @Test
+  func eventIdentity_replacesHeadersThatNameAnotherUser() {
+    let identity = EventIdentity(
+      appUserId: nil,
+      aliasId: "alias_a",
+      activeEntitlementIds: "pro"
+    )
+    let headers = [
+      "X-App-User-ID": "user_b",
+      "X-Alias-ID": "alias_b",
+      "X-Entitlements": "",
+      "X-Platform": "iOS"
+    ]
+
+    let applied = identity.applied(to: headers)
+
+    #expect(applied["X-App-User-ID"] == "")
+    #expect(applied["X-Alias-ID"] == "alias_a")
+    #expect(applied["X-Entitlements"] == "pro")
+    #expect(applied["X-Platform"] == "iOS")
+  }
+
+  @Test
+  func eventIdentity_keepsHeadersForTheSameUser() {
+    // Tracked while anonymous, sent after the same user identified.
+    let identity = EventIdentity(
+      appUserId: nil,
+      aliasId: "alias_a",
+      activeEntitlementIds: ""
+    )
+    let headers = [
+      "X-App-User-ID": "user_a",
+      "X-Alias-ID": "alias_a",
+      "X-Entitlements": "pro"
+    ]
+
+    #expect(identity.applied(to: headers) == headers)
+  }
+
+  // MARK: - Delivery
+
+  private final class DeliveryRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _steps: [EventUploadStep] = []
+    var steps: [EventUploadStep] { lock.withLock { _steps } }
+    func record(_ step: EventUploadStep) { lock.withLock { _steps.append(step) } }
+
+    /// The event's steps once its last one is in. The queue reports that from
+    /// a task of its own, so this waits for it rather than for a fixed time.
+    func finishedSteps() async throws -> [EventUploadStep] {
+      let deadline = Date().addingTimeInterval(10)
+      while Date() < deadline {
+        let steps = self.steps
+        if case .finished = steps.last {
+          return steps
+        }
+        try await Task.sleep(nanoseconds: 1_000_000)
+      }
+      return steps
+    }
+  }
+
+  @Test
+  func delivery_reportsTheUploadResult() async throws {
+    for succeeds in [true, false] {
+      let setup = makeQueue(behavior: .all)
+      setup.network.sendEventsResult = succeeds ? .delivered(rejectedIndexes: []) : .failed
+      let recorder = DeliveryRecorder()
+
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        onDelivery: { recorder.record($0) }
+      )
+      await setup.queue.flushInternal()
+      // It's reported as handed to the network before the upload ends.
+      #expect(recorder.steps.first == .started)
+
+      let steps = try await recorder.finishedSteps()
+      #expect(steps == [.started, .finished(succeeds ? .delivered : .failed)])
+    }
+  }
+
+  @Test
+  func delivery_responsesThatDoNotSayWhatWasTakenCountAsFailed() throws {
+    func delivery(_ json: String) throws -> EventsDelivery {
+      try JSONDecoder.fromSnakeCase.decode(EventsResponse.self, from: Data(json.utf8)).delivery
+    }
+
+    #expect(try delivery(#"{"status": "ok"}"#) == .delivered(rejectedIndexes: []))
+    #expect(
+      try delivery(#"{"status": "partialSuccess", "invalid_indexes": [1]}"#) == .delivered(rejectedIndexes: [1])
+    )
+    // A partial success that doesn't say which events were turned down.
+    #expect(try delivery(#"{"status": "partialSuccess"}"#) == .failed)
+    // A status this version of the SDK doesn't know.
+    #expect(try delivery(#"{"status": "accepted"}"#) == .failed)
+    #expect(try delivery(#"{"status": "accepted", "invalid_indexes": []}"#) == .failed)
+  }
+
+  @Test
+  func delivery_rejectedEventsReportRejection() async throws {
+    let setup = makeQueue(behavior: .all)
+    setup.network.sendEventsResult = .delivered(rejectedIndexes: [1])
+    let first = DeliveryRecorder()
+    let second = DeliveryRecorder()
+    let third = DeliveryRecorder()
+
+    // An event without a handler still takes up an index.
+    await setup.queue.enqueue(data: stubJSON, from: InternalSuperwallEvent.AppOpen())
+    for recorder in [first, second, third] {
+      await setup.queue.enqueue(
+        data: stubJSON,
+        from: InternalSuperwallEvent.AppOpen(),
+        onDelivery: { recorder.record($0) }
+      )
+    }
+    await setup.queue.flushInternal()
+
+    #expect(try await first.finishedSteps() == [.started, .finished(.rejected)])
+    #expect(try await second.finishedSteps() == [.started, .finished(.delivered)])
+    #expect(try await third.finishedSteps() == [.started, .finished(.delivered)])
+  }
+
+  @Test
+  func delivery_discardedEventsReportFailure() async throws {
+    let setup = makeQueue(behavior: .all)
+    let recorder = DeliveryRecorder()
+
+    await setup.queue.enqueue(
+      data: stubJSON,
+      from: InternalSuperwallEvent.AppOpen(),
+      onDelivery: { recorder.record($0) }
+    )
+    await setup.queue.setTrackingBehavior(.superwallOnly)
+
+    // Dropped without ever being handed to the network.
+    #expect(recorder.steps == [.finished(.failed)])
+    #expect(setup.network.sentEvents.isEmpty)
+  }
+
+  // MARK: - Events sent with tracking off
+
+  /// An opt-out token event. `isOwed` is whether Superwall already has the
+  /// token opted in, which is what lets it go with tracking off.
+  private func optOutEvent(isOwed: Bool) -> PrivateSuperwallEvent.NotificationToken {
+    PrivateSuperwallEvent.NotificationToken(
+      payload: NotificationTokenPayload(
+        address: "deadbeef",
+        apnsEnvironment: .production,
+        apnsTopic: "com.example.app",
+        authorizationOptions: 7,
+        permissionStatus: .authorized,
+        enabled: false,
+        appVersion: "2.3.4",
+        sdkVersion: "4.19.2"
+      ),
+      isSentWhenTrackingIsOff: isOwed
+    )
+  }
+
+  @Test
+  func none_stillSendsANotificationOptOut() async throws {
+    let setup = makeQueue(behavior: .none)
+
+    let recorder = DeliveryRecorder()
+    let unknownToken = await setup.queue.enqueue(data: stubJSON, from: optOutEvent(isOwed: false))
+    let optOut = await setup.queue.enqueue(
+      data: stubJSON,
+      from: optOutEvent(isOwed: true),
+      onDelivery: { recorder.record($0) }
+    )
+    await setup.queue.flushInternal()
+
+    #expect(try await recorder.finishedSteps() == [.started, .finished(.delivered)])
+    #expect(unknownToken == false)
+    #expect(optOut == true)
+    #expect(setup.network.sentEvents.count == 1)
+    #expect(setup.network.sentEvents.first?.events.count == 1)
+  }
+
+  @Test
+  func none_setTrackingBehaviorKeepsAQueuedNotificationOptOut() async throws {
+    let setup = makeQueue(behavior: .all)
+    let dropped = DeliveryRecorder()
+    let unknownToken = DeliveryRecorder()
+    let kept = DeliveryRecorder()
+
+    await setup.queue.enqueue(
+      data: stubJSON,
+      from: InternalSuperwallEvent.AppOpen(),
+      onDelivery: { dropped.record($0) }
+    )
+    // An opt-out carrying a token Superwall hasn't had is dropped too.
+    await setup.queue.enqueue(
+      data: stubJSON,
+      from: optOutEvent(isOwed: false),
+      onDelivery: { unknownToken.record($0) }
+    )
+    await setup.queue.enqueue(
+      data: stubJSON,
+      from: optOutEvent(isOwed: true),
+      onDelivery: { kept.record($0) }
+    )
+    await setup.queue.setTrackingBehavior(.none)
+    #expect(dropped.steps == [.finished(.failed)])
+    #expect(unknownToken.steps == [.finished(.failed)])
+    #expect(kept.steps.isEmpty)
+
+    await setup.queue.flushInternal()
+
+    #expect(try await kept.finishedSteps() == [.started, .finished(.delivered)])
+    #expect(setup.network.sentEvents.count == 1)
+    #expect(setup.network.sentEvents.first?.events.count == 1)
+  }
+
   // MARK: - EventTrackingBehavior.superwallOnly
 
   @Test

@@ -3632,8 +3632,8 @@ struct WebEntitlementRedeemerTests {
   func testStripeCheckoutComplete_restore_countsGrantedEntitlements() async {
     let harness = await makeWebPurchaseHarness(paywall: makeTieredPaywall())
     // The web restores one tier and the app grants the other.
-    dependencyContainer.entitlementsInfo.setGranted([Entitlement(id: "other_tier")])
-    defer { dependencyContainer.entitlementsInfo.setGranted([]) }
+    dependencyContainer.entitlementsInfo.publish(.grantChange([Entitlement(id: "other_tier")]))
+    defer { dependencyContainer.entitlementsInfo.publish(.grantChange([])) }
 
     await harness.redeemer.handleStripeCheckoutComplete(
       contextId: "ctx_1",
@@ -3661,8 +3661,8 @@ struct WebEntitlementRedeemerTests {
     dependencyContainer.purchaseController = ExternalPurchaseController()
     let harness = await makeWebPurchaseHarness(paywall: makeTieredPaywall())
     // The web restores one tier and the purchase controller has the other active.
-    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(
-      .active([Entitlement(id: "other_tier")])
+    dependencyContainer.entitlementsInfo.publish(
+      .developerAssignment(.active([Entitlement(id: "other_tier")]))
     )
 
     await harness.redeemer.handleStripeCheckoutComplete(
@@ -3702,8 +3702,8 @@ struct WebEntitlementRedeemerTests {
         )
       )
     )
-    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(
-      .active([staleWebEntitlement])
+    dependencyContainer.entitlementsInfo.publish(
+      .developerAssignment(.active([staleWebEntitlement]))
     )
 
     // This response restores one tier only.
@@ -3734,8 +3734,8 @@ struct WebEntitlementRedeemerTests {
     // The app's status still has a web entitlement that no saved response has any more, as it
     // does between a restore that dropped it and the app updating its status.
     let harness = await makeWebPurchaseHarness(paywall: makeTieredPaywall())
-    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(
-      .active([Entitlement(id: "other_tier", store: .stripe)])
+    dependencyContainer.entitlementsInfo.publish(
+      .developerAssignment(.active([Entitlement(id: "other_tier", store: .stripe)]))
     )
 
     await harness.redeemer.handleStripeCheckoutComplete(

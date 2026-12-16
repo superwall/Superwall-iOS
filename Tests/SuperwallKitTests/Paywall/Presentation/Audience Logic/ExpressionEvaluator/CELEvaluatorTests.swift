@@ -85,6 +85,32 @@ struct CELEvaluatorTests {
     #expect(result == .match(audience: rule))
   }
 
+  @Test func evaluateExpression_confirmingAssignments_matchesEventNameFilter() async {
+    let dependencyContainer = DependencyContainer()
+    dependencyContainer.storage.reset()
+    let evaluator = CELEvaluator(
+      storage: dependencyContainer.storage,
+      factory: dependencyContainer
+    )
+    dependencyContainer.identityManager.mergeUserAttributes([:])
+    let rule: TriggerRule = .stub()
+      .setting(\.expression, to: "params.event_name == \"campaign_trigger\"")
+
+    let withName = await evaluator.evaluateExpression(
+      fromAudienceFilter: rule,
+      placementData: TrackingLogic.placementDataForConfirmingAssignments(
+        ofPlacementNamed: "campaign_trigger"
+      )
+    )
+    #expect(withName == .match(audience: rule))
+
+    let withoutName = await evaluator.evaluateExpression(
+      fromAudienceFilter: rule,
+      placementData: PlacementData(name: "campaign_trigger", parameters: [:], createdAt: Date())
+    )
+    #expect(withoutName == .noMatch(source: .expression, experimentId: rule.experiment.id))
+  }
+
   @Test func evaluateExpression_expressionDeviceTrue() async {
     let dependencyContainer = DependencyContainer()
     dependencyContainer.storage.reset()
@@ -158,7 +184,7 @@ struct CELEvaluatorTests {
   @Test func evaluateExpression_noEntitlements_match() async {
     let dependencyContainer = DependencyContainer()
     dependencyContainer.storage.reset()
-    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(.inactive)
+    dependencyContainer.entitlementsInfo.publish(.sdkAssignment(.inactive))
     let evaluator = CELEvaluator(
       storage: dependencyContainer.storage,
       factory: dependencyContainer
@@ -176,7 +202,7 @@ struct CELEvaluatorTests {
   @Test func evaluateExpression_noEntitlements_noMatch() async {
     let dependencyContainer = DependencyContainer()
     dependencyContainer.storage.reset()
-    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(.active([.stub()]))
+    dependencyContainer.entitlementsInfo.publish(.sdkAssignment(.active([.stub()])))
     let evaluator = CELEvaluator(
       storage: dependencyContainer.storage,
       factory: dependencyContainer
@@ -193,7 +219,7 @@ struct CELEvaluatorTests {
   @Test func evaluateExpression_containsSpecificEntitlement() async {
     let dependencyContainer = DependencyContainer()
     dependencyContainer.storage.reset()
-    dependencyContainer.entitlementsInfo.subscriptionStatusDidSet(.active([.init(id: "bronze")]))
+    dependencyContainer.entitlementsInfo.publish(.sdkAssignment(.active([.init(id: "bronze")])))
     let evaluator = CELEvaluator(
       storage: dependencyContainer.storage,
       factory: dependencyContainer

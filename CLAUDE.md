@@ -168,6 +168,67 @@ ATT revocation. ATT is serialized as a numeric string in integration attributes.
 change to that set in the changelog and the online docs. Don't gate the IDFA on
 the ATT status: `identifierForAdvertisers` already filters the all-zero id.
 
+### Push notification tokens
+
+`NotificationTokenManager` reports the APNs token and notification permission
+in a `notification_token` event, and opens in `notification_open`. The app passes
+the token in (`Superwall.setPushToken(_:)`); the SDK never swizzles or registers itself.
+Both are `TrackablePrivateEvent`s in the `PrivateSuperwallEvent` namespace, not
+`SuperwallEvent`s: they go through the normal event queue but never reach the delegate, implicit triggers or the
+on-device placement store, because customers forward delegate events to their
+own analytics. Anything sensitive the SDK sends must be a private event. Their
+params are sent unprefixed and the events encoder leaves dictionary keys alone,
+so the camelCase keys are the wire keys the server reads; don't rename them.
+Nothing is sent until the `user_notifications` flag is on, but the state is
+persisted in app-specific storage (surviving `reset()`) and flushed when the flag
+turns on. The state is re-sent when it or the identity changes, otherwise once a
+day.
+
+- The manager keeps its state in a `StateStore` (`NotificationReportingState`),
+  changed by `NotificationReportingUpdate` reducers through
+  `NotificationTokenAction`s. Everything asked of it runs on its
+  `SerialTaskCoordinator`, which is also where storage is read, so the public
+  calls never touch the disk or wait on the caller's thread.
+- A token event only counts as sent once Superwall has answered for it. One it
+  turns down counts too, so it isn't sent again until the state changes or the
+  daily heartbeat. The server keeps the token event with the latest `created_at`
+  and drops a tie, so a batch that lands late can't undo a newer one and the SDK
+  doesn't need to order uploads. It does need each token event's `created_at`
+  to be later than the last one's, whatever the device's clock does
+  (`lastEventCreatedAt`).
+- While `eventTrackingBehavior` is `.none` the one thing sent is an opt-out, and
+  only for the token of the newest opt-in handed to the network
+  (`uploadedOptIn`). That's remembered from the moment the upload starts, not
+  when it's confirmed: the opt-in may have landed without the SDK hearing back.
+  It's forgotten once an opt-out of that token sent after it lands. The opt-out
+  carries what that opt-in carried, with `enabled` off, never freshly read
+  settings, and is the only event given `isSentWhenTrackingIsOff`. An opt-out
+  queued with tracking on is dropped with everything else if tracking is turned
+  off first, and the refresh after the queue has the new behavior sends that one
+  in its place. Don't use the flag for anything that tells Superwall something
+  new.
+- The registration is saved with the vendor ID of the device the token was
+  issued to. A backup restored onto another device brings the file with it, so
+  a token saved for a different vendor ID is forgotten on load (the opt-out
+  stays).
+- It's also saved with the API key of the project the SDK was configured with.
+  Another project has been sent nothing, so on load with a different key what
+  was sent (`lastSent`, `uploadedOptIn`) and the held opens are forgotten, and
+  the token and opt-out are sent to the new project.
+- Opens that arrive before config are saved and sent, with the time of the tap,
+  once config arrives, on a later launch if need be.
+- The public calls are static and go through `NotificationCallRouter`, which
+  keeps a token, opt-out or open passed in before `Superwall.configure` and
+  hands it to the configured SDK's manager. Don't make them instance methods or
+  call the manager of `Superwall.shared` from them: before configure, `shared`
+  asserts in a debug build and is a throwaway instance in a release one.
+- The collector routes both events by name alone, so a customer placement called
+  `notification_open` or `notification_token` is routed with them. That's for
+  the collector to tell apart (`$is_standard_event`); rejecting the names in the
+  SDK would break apps already using them as placements. That's why they're in
+  `PrivateSuperwallEvent.names`, which keeps their parameters out of request
+  logs, but not in `reservedNames`, which `track` turns down.
+
 ### State stores
 
 Stateful parts of the SDK follow the same shape as Android's `misc/primitives` (compare with the
@@ -292,6 +353,87 @@ request. Controllers are matched by paywall id, not cache key, because the key h
 paywall was loaded with. Each controller's own state is read before the cache is locked, and the
 `unload` action then removes only the ones still cached, in one step.
 
+### Entitlements store
+
+`EntitlementsInfo` keeps the entitlements in a `StateStore` (`EntitlementsState`): the by-product
+map, granted entitlements, the assigned subscription status, the test-mode override as of the last
+change (`TestModeOverride`) and the grant warning (`GrantWarning`). The published status
+(`Superwall.subscriptionStatus`), `active`, `all` and `inactive` are computed from those on each
+read; don't store anything derived from the status or from `isActive`, or it can fall behind.
+`EntitlementsUpdate` cases are named events (`developerAssignedStatus`, `grantsChanged`, ...).
+Changes go through the closed `EntitlementsAction` enum, and its side effects are the methods of
+`EntitlementsContext`, which `EntitlementsInfo` implements: saving, the warning log (deferred until
+unlocked), and queuing each change as an `EntitlementsPublication` that's delivered in order once
+the store is unlocked. The test-mode override is read inside the action, with the store locked, so
+the writer that publishes last read it last; don't read it before dispatching. `Superwall` is the
+`EntitlementsPublishing` receiver: it emits `$subscriptionStatus` and `statusWithGrants`, and
+rebuilds `customerInfo` from the publication's `after` state, never by reading the store again.
+`web` still reads the saved redeem response, outside the store. The saved grants and product map are
+read on a background queue that starts in `init`, never on the thread that creates the object;
+`store` waits for that read, so nothing sees them empty. Go through `store`, not `loadedStore`.
+`TestModeManager.overriddenSubscriptionStatus` reads test mode and its status in one locked step.
+
+### Test mode store
+
+`TestModeManager` keeps test mode in a `StateStore` (compare with Android's `TestModeState.kt`).
+`TestModeState.mode` is `.inactive`, or `.active` with the reason and a session: products, free
+trial override, and one `entitlements` value, `.untouched` until the tester chooses or buys
+something, then `.kept(Set<Entitlement>)`. The entitlement IDs, the subscription status and the
+customer info test mode keeps are all worked out from it, never stored. `TestModeUpdate` reducers are
+the only way it changes; everything but `activated` leaves an inactive state alone, and
+`deactivated` drops the whole session. A purchase adds the bought entitlements as subscribed and
+keeps the others as the tester set them.
+
+Changes go through `TestModeAction`s (`testModeManager.dispatch`), which return the state before and
+after in one locked step: use `justActivated`/`justDeactivated` rather than reading `isTestMode`
+again. Purchases, restores and the modal's result are dropped while test mode is off. Every change
+to the kept entitlements saves whether one is active (`saveHasActiveSubscription`), since the next
+launch reads that to tell a test status from a real subscription. Side effects
+are the `TestModeContext` methods. `clearSavedSettings` runs through `deferUntilUnlocked`, because
+removing a `UserDefaults` key calls the app's observers on the spot. The status and customer info
+reach the rest of the SDK through
+`publishOverrides`/`publishTestModeEnded`, which queue sends on the manager's `SerialTaskCoordinator`.
+Each send reads the session when it runs, so a send queued before test mode turned off sends nothing.
+Callers that need the send to have landed `await finishPublishing()`, as `processConfig` does
+before loading real purchases.
+
+With a purchase controller the app owns the assigned status, so test mode never writes it. The sink
+publishes `SubscriptionStatusChange.testModeChange`, which only reads test mode's override again, and
+publishes it once more when test mode ends, so the status goes back to what the controller last
+assigned. Without a purchase controller the sink assigns the test status, and `.inactive` when test
+mode ends, before the real purchases load.
+
+The modal is how the status first gets set in test mode, which loads no real purchases. When it
+can't be shown (UIKit refuses it, it never appears, or there's no window to show it on), the saved
+settings are applied instead, so the status is never left unset.
+
+### Observer mode store
+
+`ObserverModeTracker` keeps what observer mode remembers in an `ObserverModeState`: the StoreKit 1
+products being purchased, the StoreKit 2 transactions already handled, and `LegacyRecording`
+(whether the transactions from before observer mode were recorded; detection doesn't run until
+they are). `ObserverModeUpdate` events are the only changes, and `ObserverModeAction`s the only
+place they're applied: each checks and changes the state in one locked step and returns an
+`ObserverModeOutcome`, so two threads can't both act on one purchase. Side effects are the
+`ObserverModeContext` methods (saving, starting to observe, tracking, reading StoreKit); the tracker
+is the real context and tests use a fake. Saving runs with the lock held so saves keep their order.
+Starting to observe and tracking are queued on the tracker's `SerialTaskCoordinator`, which also
+runs legacy recording and detection one at a time. Starting to observe is queued with the lock held,
+in the step that claims the purchase, so a call that finds it already claimed can wait for it;
+tracking is deferred until unlocked. Nothing on that lane may `await` its `run` or `flush`,
+including `detectUnobservedTransactions()` and `observeSK1Purchase(ofProductId:)`.
+What earlier launches saved is read on a background queue that starts in `init`, never on the thread
+that creates the tracker; `store` waits for that read, so nothing sees the state empty. Go through
+`store`, not `loadedStore`.
+
+- An empty StoreKit read only forgets the transactions that were handled when the read started,
+  so a Superwall purchase finishing meanwhile stays handled.
+- The "purchase in progress" check is repeated inside the claim, since a purchase can start while
+  StoreKit is being read. It reads `PurchasingCoordinator.hasPurchaseInProgress`, which doesn't
+  wait.
+- Every StoreKit 1 `.purchasing` callback waits for the purchase to be observed, not only the one
+  that claimed it, since the purchase's result may be next in the same callback.
+
 ### Purchase and restore stores
 
 `PurchasingCoordinator` keeps the purchase flow in a `StateStore<PurchaseContext, PurchaseState>`.
@@ -317,7 +459,9 @@ to `PaywallViewController`. Dismissing stays on the contexts, since it goes thro
 thing `TransactionManager` reaches directly is the `PurchasingCoordinator`, which is the purchase
 store itself. `TransactionManager.init(context:restoreContext:factory:)` takes both contexts; the
 other init builds the real ones. Tests watch what the real ones track by replacing their
-`trackEvent`.
+`trackEvent`. `ObserverModeTracker` decides which of the app's own purchases to track, then hands
+each to `observeSK1Transaction` or `logObservedPurchase`. The second ends the purchase it tracks
+with `finish`, or later purchases the app makes are skipped.
 
 ### Paywall view store
 

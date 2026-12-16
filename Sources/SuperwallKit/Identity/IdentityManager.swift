@@ -76,6 +76,12 @@ class IdentityManager: IdentityContext {
     store.state.aliasId
   }
 
+  /// The user that events tracked now belong to.
+  var eventIdentity: EventIdentity {
+    let state = store.state
+    return EventIdentity(appUserId: state.appUserId, aliasId: state.aliasId)
+  }
+
   /// The randomly generated seed used to put users into cohorts.
   var seed: Int {
     store.state.seed
@@ -291,15 +297,21 @@ extension IdentityManager {
     resetHandler?.identityDidReset()
   }
 
+  // Both events name their user here, with the identity still locked, since
+  // another user may have replaced them by the time they're tracked.
+
   func trackIdentityAlias() {
+    let event = InternalSuperwallEvent.IdentityAlias(identity: eventIdentity)
     sideEffect { [trackHandler] in
-      await trackHandler(InternalSuperwallEvent.IdentityAlias())
+      await trackHandler(event)
     }
   }
 
   func trackUserAttributes(_ attributes: [String: Any]) {
+    let state = store.state
     let event = InternalSuperwallEvent.UserAttributes(
-      appInstalledAtString: store.state.appInstalledAtString,
+      appInstalledAtString: state.appInstalledAtString,
+      identity: EventIdentity(appUserId: state.appUserId, aliasId: state.aliasId),
       audienceFilterParams: attributes
     )
     sideEffect { [trackHandler] in

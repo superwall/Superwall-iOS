@@ -62,7 +62,8 @@ struct SK2ReceiptManagerPurchaseCorrectionTests {
     let corrected = SK2ReceiptManager.correctPurchases(
       purchases,
       entitlementsByProductId: makeEntitlements(isActive: true),
-      subscriptions: [makeSubscription(isInGracePeriod: true, isActive: true)]
+      subscriptions: [makeSubscription(isInGracePeriod: true, isActive: true)],
+      lapsedProductIds: []
     )
 
     #expect(corrected == [Purchase(id: productId, isActive: true, purchaseDate: purchaseDate)])
@@ -79,7 +80,8 @@ struct SK2ReceiptManagerPurchaseCorrectionTests {
     let corrected = SK2ReceiptManager.correctPurchases(
       purchases,
       entitlementsByProductId: makeEntitlements(isActive: true),
-      subscriptions: [makeSubscription(isInGracePeriod: true, isActive: true)]
+      subscriptions: [makeSubscription(isInGracePeriod: true, isActive: true)],
+      lapsedProductIds: []
     )
 
     #expect(corrected == [
@@ -97,7 +99,8 @@ struct SK2ReceiptManagerPurchaseCorrectionTests {
     let corrected = SK2ReceiptManager.correctPurchases(
       purchases,
       entitlementsByProductId: makeEntitlements(isActive: false),
-      subscriptions: [makeSubscription(isInGracePeriod: false, isActive: false)]
+      subscriptions: [makeSubscription(isInGracePeriod: false, isActive: false)],
+      lapsedProductIds: []
     )
 
     #expect(corrected == purchases)
@@ -112,9 +115,80 @@ struct SK2ReceiptManagerPurchaseCorrectionTests {
     let corrected = SK2ReceiptManager.correctPurchases(
       purchases,
       entitlementsByProductId: makeEntitlements(isActive: false),
-      subscriptions: [makeSubscription(isInGracePeriod: false, isActive: false)]
+      subscriptions: [makeSubscription(isInGracePeriod: false, isActive: false)],
+      lapsedProductIds: []
     )
 
     #expect(corrected == [Purchase(id: productId, isActive: false, purchaseDate: purchaseDate)])
+  }
+
+  @Test("A refunded group's purchase is inactive even while another group keeps the entitlement active")
+  func refundedGroupPurchaseIsInactiveBesideAnActiveGroup() {
+    let yearlyId = "com.app.yearly"
+    // Refunded, but its transaction still has no revocation date and a future
+    // expiry date, so the read says it's active.
+    let refunded = Purchase(id: productId, isActive: true, purchaseDate: purchaseDate)
+    let paying = Purchase(id: yearlyId, isActive: true, purchaseDate: purchaseDate)
+    let entitlement = Entitlement(
+      id: "pro",
+      isActive: true,
+      productIds: [productId, yearlyId],
+      latestProductId: yearlyId,
+      store: .appStore
+    )
+
+    let corrected = SK2ReceiptManager.correctPurchases(
+      [refunded, paying],
+      entitlementsByProductId: [productId: [entitlement], yearlyId: [entitlement]],
+      subscriptions: [],
+      lapsedProductIds: [productId]
+    )
+
+    #expect(corrected == [
+      Purchase(id: productId, isActive: false, purchaseDate: purchaseDate),
+      Purchase(id: yearlyId, isActive: true, purchaseDate: purchaseDate)
+    ])
+  }
+
+  @Test("A grace-period group's purchase is active even when another group describes the entitlement")
+  func gracePeriodPurchaseIsActiveBesideALongerGroup() {
+    let yearlyId = "com.app.yearly"
+    let inGrace = Purchase(id: productId, isActive: false, purchaseDate: purchaseDate)
+    let longer = Purchase(id: yearlyId, isActive: true, purchaseDate: purchaseDate)
+    let entitlement = Entitlement(
+      id: "pro",
+      isActive: true,
+      productIds: [productId, yearlyId],
+      latestProductId: yearlyId,
+      store: .appStore
+    )
+
+    let corrected = SK2ReceiptManager.correctPurchases(
+      [inGrace, longer],
+      entitlementsByProductId: [productId: [entitlement], yearlyId: [entitlement]],
+      subscriptions: [makeSubscription(isInGracePeriod: true, isActive: true)],
+      lapsedProductIds: []
+    )
+
+    #expect(corrected == [
+      Purchase(id: productId, isActive: true, purchaseDate: purchaseDate),
+      Purchase(id: yearlyId, isActive: true, purchaseDate: purchaseDate)
+    ])
+  }
+
+  @Test("A purchase that unlocks no entitlement keeps its own active flag")
+  func purchaseWithoutEntitlementsIsLeftAlone() {
+    let purchases: Set<Purchase> = [
+      Purchase(id: productId, isActive: true, purchaseDate: purchaseDate)
+    ]
+
+    let corrected = SK2ReceiptManager.correctPurchases(
+      purchases,
+      entitlementsByProductId: [:],
+      subscriptions: [],
+      lapsedProductIds: []
+    )
+
+    #expect(corrected == purchases)
   }
 }

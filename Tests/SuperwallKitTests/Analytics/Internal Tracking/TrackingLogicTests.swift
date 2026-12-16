@@ -724,4 +724,33 @@ struct TrackingLogicTests {
     #expect(params["neg"] as? String == "-99999999999999999999")
     #expect(params["dec"] as? Double == 12_345_678_901_234_567_890.5)
   }
+
+  @Test func placementNameParams() {
+    let params = TrackingLogic.placementNameParams("campaign_trigger", isStandardEvent: false)
+    #expect(params["$event_name"] as? String == "campaign_trigger")
+    #expect(params["event_name"] as? String == "campaign_trigger")
+    #expect(params["$is_standard_event"] as? Bool == false)
+    #expect(params.count == 3)
+  }
+
+  @Test func placementDataForConfirmingAssignments() {
+    let custom = TrackingLogic.placementDataForConfirmingAssignments(
+      ofPlacementNamed: "campaign_trigger"
+    )
+    #expect(custom.name == "campaign_trigger")
+    #expect(custom.parameters["$event_name"].string == "campaign_trigger")
+    #expect(custom.parameters["event_name"].string == "campaign_trigger")
+    #expect(custom.parameters["$is_standard_event"].bool == false)
+
+    let standard = TrackingLogic.placementDataForConfirmingAssignments(
+      ofPlacementNamed: "app_open"
+    )
+    #expect(standard.parameters["$is_standard_event"].bool == true)
+  }
+
+  @Test func isSuperwallEventName() {
+    #expect(TrackingLogic.isSuperwallEventName("app_open"))
+    #expect(TrackingLogic.isSuperwallEventName("paywall_decline"))
+    #expect(!TrackingLogic.isSuperwallEventName("campaign_trigger"))
+  }
 }

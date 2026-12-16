@@ -177,7 +177,7 @@ struct SubscriptionStatusLogicalEqualityTests {
       enrichedEntitlement(id: "gold", isActive: false)
     ])
 
-    entitlementsInfo.subscriptionStatusDidSet(status)
+    entitlementsInfo.publish(.sdkAssignment(status))
 
     // `isActive` and `description` already ignore inactive entitlements;
     // `active` must agree with them.
@@ -185,7 +185,7 @@ struct SubscriptionStatusLogicalEqualityTests {
     #expect(status.isActive)
 
     let onlyInactive: SubscriptionStatus = .active([enrichedEntitlement(id: "gold", isActive: false)])
-    entitlementsInfo.subscriptionStatusDidSet(onlyInactive)
+    entitlementsInfo.publish(.sdkAssignment(onlyInactive))
 
     #expect(entitlementsInfo.active.isEmpty)
     #expect(!onlyInactive.isActive)
@@ -205,7 +205,7 @@ struct SubscriptionStatusLogicalEqualityTests {
     // What `Superwall.shared.subscriptionStatus = .active([Entitlement(id: "pro")])` sets.
     let status: SubscriptionStatus = .active([Entitlement(id: "pro")])
 
-    entitlementsInfo.subscriptionStatusDidSet(status)
+    entitlementsInfo.publish(.developerAssignment(status))
 
     #expect(entitlementsInfo.active.map(\.id) == ["pro"])
     #expect(status.isActive)
