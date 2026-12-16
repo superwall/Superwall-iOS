@@ -55,6 +55,8 @@ struct ObservedTransaction: Equatable {
 
 /// The events that change ``ObserverModeState``.
 enum ObserverModeUpdate: Reducer {
+  /// What earlier launches saved was read from storage.
+  case savedStateLoaded(ObserverModeState)
   /// The app started a StoreKit 1 purchase of the product.
   case purchasingStarted(productId: String)
   /// StoreKit removed these products' transactions from the payment queue.
@@ -70,6 +72,8 @@ enum ObserverModeUpdate: Reducer {
   func reduce(_ state: ObserverModeState) -> ObserverModeState {
     var state = state
     switch self {
+    case .savedStateLoaded(let saved):
+      state = saved
     case .purchasingStarted(let productId):
       state.purchasingProductIds.insert(productId)
     case .leftPaymentQueue(let productIds):

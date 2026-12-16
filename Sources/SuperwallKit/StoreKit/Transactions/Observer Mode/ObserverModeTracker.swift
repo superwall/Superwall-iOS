@@ -19,7 +19,17 @@ final class ObserverModeTracker: ObserverModeContext, @unchecked Sendable {
     & PurchasedTransactionsFactory
     & TransactionManagerFactory
 
-  let store: ObserverModeStore
+  /// Every change to what observer mode remembers goes through this store.
+  /// The first use waits for what earlier launches saved, which loads in the
+  /// background from when this object is created.
+  var store: ObserverModeStore {
+    savedState.wait()
+    return loadedStore
+  }
+  /// The store itself. Only ``store`` and the load of the saved state use it
+  /// directly.
+  private let loadedStore: ObserverModeStore
+  private let savedState = BackgroundLoad(label: "com.superwall.observermode.load")
   /// Runs the async steps one at a time, in order.
   let operations = SerialTaskCoordinator()
   let allTransactionsProvider: AllTransactionsProviderType
@@ -36,14 +46,22 @@ final class ObserverModeTracker: ObserverModeContext, @unchecked Sendable {
     self.storage = storage
     self.allTransactionsProvider = allTransactionsProvider
     self.factory = factory
-    let didRecordLegacy = storage.get(DidCacheLegacyTransactions.self) ?? false
-    store = ObserverModeStore(
-      initial: ObserverModeState(
-        purchasingProductIds: storage.get(PurchasingProductIds.self) ?? [],
-        handledTransactionIds: storage.get(SK2TransactionIds.self) ?? [],
-        legacyRecording: didRecordLegacy ? .recorded : .notRecorded
+    let loadedStore = ObserverModeStore(initial: ObserverModeState())
+    self.loadedStore = loadedStore
+
+    // Read off this thread, which is usually the main thread at launch.
+    savedState.start {
+      let didRecordLegacy = storage.get(DidCacheLegacyTransactions.self) ?? false
+      loadedStore.update(
+        ObserverModeUpdate.savedStateLoaded(
+          ObserverModeState(
+            purchasingProductIds: storage.get(PurchasingProductIds.self) ?? [],
+            handledTransactionIds: storage.get(SK2TransactionIds.self) ?? [],
+            legacyRecording: didRecordLegacy ? .recorded : .notRecorded
+          )
+        )
       )
-    )
+    }
   }
 
   var state: ObserverModeState {

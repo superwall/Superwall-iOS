@@ -809,6 +809,7 @@
 		965BF1A10B0F930BFCF172AF /* PaywallViewControllerDelegateAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 990461F7A9B2F3ED62B3A628 /* PaywallViewControllerDelegateAdapter.swift */; };
 		967979A5B6B9B3C2F31BB58D /* DeviceHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB242DC77FEC0BE10C0DDC9C /* DeviceHelper.swift */; };
 		96949F05ACC88C4475BB61EC /* GetPaywallComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EF6F057A58A42193F279BE6 /* GetPaywallComponents.swift */; };
+		96EFB0A13380FCED03626A6F /* BackgroundLoad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 373D834D4BA368088B79F382 /* BackgroundLoad.swift */; };
 		96FDC10323489C2622EBD563 /* Entitlement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 368EF475049935105AF8154C /* Entitlement.swift */; };
 		9735942D34369DA4412F8B63 /* PermissionHandler+Microphone.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7434029CB9E4680C85D3FB6 /* PermissionHandler+Microphone.swift */; };
 		97470BA178DC53673237C02F /* CustomerCenterViewModel+Dismissal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 208A9F89EFD8A82BDDBF01A7 /* CustomerCenterViewModel+Dismissal.swift */; };
@@ -1203,6 +1204,7 @@
 		D8167396EBDE22C8C4EF2AE4 /* PaywallPreloadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5467F1C064EE3C7C25564F9 /* PaywallPreloadingTests.swift */; };
 		D818E588D50E505CAE57251D /* CustomStoreCheckoutHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B16CF5C193AD04BAB95FF5A /* CustomStoreCheckoutHandler.swift */; };
 		D81AE8D6B65391F82AD87845 /* ProductPurchaserSK1.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A56D712042043783D7CA142 /* ProductPurchaserSK1.swift */; };
+		D868EFA6A6A40DD93606357A /* BackgroundLoad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 373D834D4BA368088B79F382 /* BackgroundLoad.swift */; };
 		D890CFFDB305D8636E1D8999 /* PaywallViewControllerWrapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22D96B4C9B546F7B0EC73397 /* PaywallViewControllerWrapper.swift */; };
 		D89F615A7826947C9246F6B1 /* WebArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72593E1D4123B176EC83499 /* WebArchive.swift */; };
 		D90B2915CA23976F48794449 /* CustomStoreTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0704117EF9F98A047714162B /* CustomStoreTransaction.swift */; };
@@ -1636,6 +1638,7 @@
 		35C534C42A8EAC1F183CC85A /* LocalizationLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizationLogic.swift; sourceTree = "<group>"; };
 		35E10598AB90206AAD25F703 /* PaywallLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallLogicTests.swift; sourceTree = "<group>"; };
 		368EF475049935105AF8154C /* Entitlement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Entitlement.swift; sourceTree = "<group>"; };
+		373D834D4BA368088B79F382 /* BackgroundLoad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundLoad.swift; sourceTree = "<group>"; };
 		37B17A8801A2A9454E66D892 /* ASN1Decoder+Utils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ASN1Decoder+Utils.swift"; sourceTree = "<group>"; };
 		37D7685D3C69AA09BE53A60A /* DeviceHelperMock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceHelperMock.swift; sourceTree = "<group>"; };
 		38CFE5D31B49B7613DA1302C /* TestModeTransactionHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestModeTransactionHandlerTests.swift; sourceTree = "<group>"; };
@@ -2547,6 +2550,7 @@
 		11BD1EBB3CFBCBBDECD53CB3 /* State Store */ = {
 			isa = PBXGroup;
 			children = (
+				373D834D4BA368088B79F382 /* BackgroundLoad.swift */,
 				6E425E5BE8C37B0A9248091D /* OrderedDelivery.swift */,
 				6B430077AE8CABB9ED457690 /* StateStore.swift */,
 				B9F838ABE10D142B02E72EC1 /* StoreAction.swift */,
@@ -5326,6 +5330,7 @@
 				2F54D64CED54E63F0E7B8711 /* AudioSessionProxy.swift in Sources */,
 				CD7A815C87F9AFF406BFE9A0 /* AuthorizationStatus+PermissionStatus.swift in Sources */,
 				27DC2F109FAE3357DC8418F6 /* AutomaticPurchaseController.swift in Sources */,
+				96EFB0A13380FCED03626A6F /* BackgroundLoad.swift in Sources */,
 				8C3A81E3D75F027539933310 /* BottomPaddingAnimation.swift in Sources */,
 				90E9A3B2C922288C8A86BCC9 /* Bundle+Helpers.swift in Sources */,
 				DE62F8E261EC7C60FBAAAE1D /* BundleHelper.swift in Sources */,
@@ -5926,6 +5931,7 @@
 				7F029574F51D1550129470A8 /* AudioSessionProxy.swift in Sources */,
 				26DF0F8E5EF9BEF909A732E4 /* AuthorizationStatus+PermissionStatus.swift in Sources */,
 				37082BF54DBB84A0C34D352D /* AutomaticPurchaseController.swift in Sources */,
+				D868EFA6A6A40DD93606357A /* BackgroundLoad.swift in Sources */,
 				B021A09F8387B39F102CE1B9 /* BottomPaddingAnimation.swift in Sources */,
 				BC843BA836C7E9041E630AFA /* Bundle+Helpers.swift in Sources */,
 				933005AAD73D251A35DED723 /* BundleHelper.swift in Sources */,

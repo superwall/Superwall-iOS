@@ -18,6 +18,7 @@ private final class ObserverModeStorage: Storage, @unchecked Sendable {
   private var values: [String: Any] = [:]
   private(set) var savedPurchasingIds: [Set<String>] = []
   private(set) var savedTransactionIds: [Set<UInt64>] = []
+  private var readers: [pthread_t] = []
 
   init(
     purchasingIds: Set<String>? = nil,
@@ -49,7 +50,15 @@ private final class ObserverModeStorage: Storage, @unchecked Sendable {
   private func read<Key: Storable>(_ keyType: Key.Type) -> Key.Value? {
     lock.lock()
     defer { lock.unlock() }
+    readers.append(pthread_self())
     return values[keyType.key] as? Key.Value
+  }
+
+  /// The thread each read of an observer mode key was made on.
+  var readThreads: [pthread_t] {
+    lock.lock()
+    defer { lock.unlock() }
+    return readers
   }
 
   private func write<Key: Storable>(_ value: Key.Value, _ keyType: Key.Type) {
@@ -265,6 +274,17 @@ private func renewal(_ id: UInt64) -> ObservedTransaction {
 
 @Suite("ObserverModeUpdate events")
 struct ObserverModeUpdateTests {
+  @Test("savedStateLoaded takes on what was saved")
+  func savedStateLoaded() {
+    let saved = ObserverModeState(
+      purchasingProductIds: ["a"],
+      handledTransactionIds: [1, 2],
+      legacyRecording: .recorded
+    )
+    let state = ObserverModeUpdate.savedStateLoaded(saved).reduce(ObserverModeState())
+    #expect(state == saved)
+  }
+
   @Test("purchasingStarted adds the product")
   func purchasingStarted() {
     let state = ObserverModeUpdate.purchasingStarted(productId: "a")
@@ -526,6 +546,32 @@ struct ObserverModeTrackerTests {
 
     let (fresh, _) = makeTracker()
     #expect(fresh.state.legacyRecording == .notRecorded)
+  }
+
+  @Test("what was saved is read off the thread that creates the tracker")
+  func loadsOffTheCreatingThread() {
+    let storage = ObserverModeStorage(
+      purchasingIds: ["a"],
+      transactionIds: [1],
+      didCacheLegacyTransactions: true
+    )
+    let factory = UnusedObserverModeFactory()
+    let creatingThread = pthread_self()
+    let tracker = ObserverModeTracker(
+      storage: storage,
+      allTransactionsProvider: SlowEmptyTransactionsProvider(),
+      factory: factory
+    )
+
+    // The first read of the state waits for the load, so nothing sees it empty.
+    #expect(tracker.state == ObserverModeState(
+      purchasingProductIds: ["a"],
+      handledTransactionIds: [1],
+      legacyRecording: .recorded
+    ))
+    #expect(storage.readThreads.count == 3)
+    #expect(!storage.readThreads.contains { pthread_equal($0, creatingThread) != 0 })
+    withExtendedLifetime(factory) {}
   }
 
   @Test("200 concurrent updates are saved in the order they were applied")
