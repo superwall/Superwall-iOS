@@ -156,6 +156,36 @@ struct PaywallOffScreenWindowTests {
     #expect(viewController.info.presentedByPlacementWithName == "second")
   }
 
+  @Test(
+    "The app that showed the paywall in the closed window hears it finished, not the one asking for it next",
+    arguments: [false, true]
+  )
+  func finishGoesToTheDelegateOfTheClosedWindow(isShownAgainBeforeTheDismissalFinishes: Bool) async {
+    let (viewController, container) = makeViewController()
+    let first = FinishCountingDelegate()
+    let second = FinishCountingDelegate()
+    claim(viewController, in: container, delegate: first)
+    viewController.loadViewIfNeeded()
+    viewController.viewWillAppear(false)
+    viewController.viewDidAppear(false)
+    let window = makeClosedWindow(root: viewController, holding: viewController)
+
+    claim(viewController, in: container, delegate: second)
+    #expect(window.rootViewController == nil)
+    if isShownAgainBeforeTheDismissalFinishes {
+      viewController.viewWillAppear(false)
+      viewController.viewDidAppear(false)
+    }
+
+    for _ in 0..<250 where first.results.isEmpty && second.results.isEmpty {
+      try? await Task.sleep(nanoseconds: 20_000_000)
+    }
+    // Long enough for a second, wrong call to land.
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    #expect(first.results.count == 1)
+    #expect(second.results.isEmpty)
+  }
+
   @Test("A hidden window stops having the paywall as its root too")
   func claimLeavesAHiddenWindow() {
     guard let scene = UIApplication.sharedApplication?.connectedScenes.first as? UIWindowScene else {
