@@ -422,6 +422,9 @@ runs legacy recording and detection one at a time. Starting to observe is queued
 in the step that claims the purchase, so a call that finds it already claimed can wait for it;
 tracking is deferred until unlocked. Nothing on that lane may `await` its `run` or `flush`,
 including `detectUnobservedTransactions()` and `observeSK1Purchase(ofProductId:)`.
+What earlier launches saved is read on a background queue that starts in `init`, never on the thread
+that creates the tracker; `store` waits for that read, so nothing sees the state empty. Go through
+`store`, not `loadedStore`.
 
 - An empty StoreKit read only forgets the transactions that were handled when the read started,
   so a Superwall purchase finishing meanwhile stays handled.

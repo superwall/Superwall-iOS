@@ -2040,7 +2040,7 @@ extension PaywallViewController {
 
     // Dismissals finish one at a time, in order, each for its own
     // presentation, even if the paywall is shown again meanwhile.
-    Task {
+    Task { [self] in
       await dismissalCoordinator.run { @MainActor [weak self] in
         await self?.didDismiss(presentationId)
       }

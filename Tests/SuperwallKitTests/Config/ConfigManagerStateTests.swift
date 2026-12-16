@@ -415,9 +415,7 @@ struct ConfigManagerStoreTests {
       }
     }
 
-    lock.lock()
-    let sent = received
-    lock.unlock()
+    let sent = lock.withLock { received }
     // Every update was sent once, and the last one sent is the store's state.
     #expect(sent.count == configs.count + 1)
     #expect(Set(sent.dropFirst()).count == configs.count)

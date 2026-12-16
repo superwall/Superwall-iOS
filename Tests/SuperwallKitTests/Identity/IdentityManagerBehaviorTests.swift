@@ -53,9 +53,9 @@ private final class AssignmentsSpyConfigManager: ConfigManager, @unchecked Senda
   }
 
   override func getAssignments() async throws {
-    lock.lock()
-    _getAssignmentsCount += 1
-    lock.unlock()
+    lock.withLock {
+      _getAssignmentsCount += 1
+    }
     await gate?.wait()
   }
 }
@@ -751,9 +751,7 @@ struct IdentityManagerBehaviorTests {
       return notifications.count == 1
     }
     #expect(notified)
-    lock.lock()
-    let attributes = notifications.first
-    lock.unlock()
+    let attributes = lock.withLock { notifications.first }
     #expect(attributes?["first"] as? Int == 1)
     #expect(attributes?["second"] as? Int == 2)
   }
