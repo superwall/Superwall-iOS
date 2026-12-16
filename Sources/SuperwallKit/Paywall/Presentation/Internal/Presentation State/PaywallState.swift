@@ -12,7 +12,12 @@ public enum PaywallResult: Equatable, Sendable {
   /// The paywall was dismissed because the user purchased a product
   case purchased(StoreProduct)
 
-  /// The paywall was declined by the user pressing the close button.
+  /// The paywall was dismissed without a purchase or a restore.
+  ///
+  /// The user closing the paywall is the usual cause. It's also the result when the
+  /// paywall closes to open a deep link, when your app dismisses it and when it
+  /// fails to load. ``PaywallInfo/closeReason`` is ``PaywallCloseReason/manualClose``
+  /// when the user closed a paywall that had loaded.
   case declined
 
   /// The paywall was dismissed due to the user restoring their purchases.
@@ -44,7 +49,12 @@ public enum PaywallResultObjc: Int, Sendable {
   /// The paywall was dismissed because the user purchased a product
   case purchased
 
-  /// The paywall was declined by the user pressing the close button.
+  /// The paywall was dismissed without a purchase or a restore.
+  ///
+  /// The user closing the paywall is the usual cause. It's also the result when the
+  /// paywall closes to open a deep link, when your app dismisses it and when it
+  /// fails to load. ``PaywallInfo/closeReason`` is ``PaywallCloseReason/manualClose``
+  /// when the user closed a paywall that had loaded.
   case declined
 
   /// The paywall was dismissed due to the user restoring their purchases.

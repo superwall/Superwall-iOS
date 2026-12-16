@@ -7,12 +7,17 @@
 
 import Foundation
 
-/// An enum whose cases indicate whether the paywall was closed by user
-/// interaction or because another paywall will show.
+/// An enum whose cases indicate why the paywall was closed.
 @objc(SWKPaywallCloseReason)
 public enum PaywallCloseReason: Int, Codable, Equatable, Sendable, CustomStringConvertible {
-  /// The paywall was closed by system logic, either after a purchase or because
-  /// a deeplink was presented.
+  /// The paywall was closed by the SDK or by your app, rather than by the user
+  /// closing a paywall that had loaded.
+  ///
+  /// This is the reason after a purchase or a restore, when the paywall closes to
+  /// open a deep link, when your app calls `Superwall.shared.dismiss()`, when the
+  /// user closes a paywall before it has finished loading and, on macOS, when the
+  /// window the paywall is shown over closes. The ``PaywallResult`` tells a
+  /// purchase or a restore from the others, which all give ``PaywallResult/declined``.
   case systemLogic
 
   /// The paywall was automatically closed because another paywall will show.
