@@ -44,9 +44,11 @@ jobs:
           xcode-version: latest-stable
       - name: xcodegen
         uses: xavierLowmiller/xcodegen-action@0e613a1e117f20e244b21bf6b70c6f579d05fbdd # 1.2.3
+      # Run through the retry script, since a runner sometimes comes up with no
+      # simulators, which stops xcodebuild before it builds anything.
       - name: Run Tests
         run: |
-          xcodebuild -project SuperwallKit.xcodeproj -scheme SuperwallKit -sdk iphonesimulator -destination 'platform=iOS Simulator,OS=latest,name=iPhone 17 Pro' -derivedDataPath .build test
+          scripts/retry-when-no-simulators.sh xcodebuild -project SuperwallKit.xcodeproj -scheme SuperwallKit -sdk iphonesimulator -destination 'platform=iOS Simulator,OS=latest,name=iPhone 17 Pro' -derivedDataPath .build test
       # Whether a permission API name reaches the shipped binary is invisible to the
       # test suite — it depends on what the compiler emits, not on what the code
       # returns. Scan the binary the tests just built.
