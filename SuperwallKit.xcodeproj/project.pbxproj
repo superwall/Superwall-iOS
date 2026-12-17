@@ -877,6 +877,7 @@
 		A028BE1961AF337DD06104F6 /* RestoreOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C515E4FDA405CBFADFA9FAB /* RestoreOverlay.swift */; };
 		A0313814A6CE5EA300F3C556 /* Endpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 258FC2DB67022EF3D9B1FB67 /* Endpoint.swift */; };
 		A0402466B68C90270621A840 /* PresentationIdTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B42581DA875E3D9D0D3791B /* PresentationIdTests.swift */; };
+		C73DCCE33A0F32EB8031ED83 /* RegistrationCallbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A478038EAB01191CA26D245B /* RegistrationCallbackTests.swift */; };
 		A04E3FC8B9F87AD530203D76 /* DeviceIPCollector+IPv6.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89BE5D845E32F9EF657D8F25 /* DeviceIPCollector+IPv6.swift */; };
 		A06AE73F03B5F453001D0727 /* NSApplication+Platform.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA595B3FF99D07AC5663B89F /* NSApplication+Platform.swift */; };
 		A0B3BF6A65546E9265D68B42 /* LinkedCodeLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 238604FC402626EB57F7F2D2 /* LinkedCodeLogic.swift */; };
@@ -1647,6 +1648,7 @@
 		3A6728F289EC434B1C856BD2 /* V2Migrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = V2Migrator.swift; sourceTree = "<group>"; };
 		3A7BF742EBC950966662849F /* vi */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = vi; path = vi.lproj/Localizable.strings; sourceTree = "<group>"; };
 		3B42581DA875E3D9D0D3791B /* PresentationIdTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationIdTests.swift; sourceTree = "<group>"; };
+		A478038EAB01191CA26D245B /* RegistrationCallbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegistrationCallbackTests.swift; sourceTree = "<group>"; };
 		3C1EB433A4E4342E03BB7744 /* IdentityInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityInfo.swift; sourceTree = "<group>"; };
 		3CDFBF0FA8B313E0D84A51DB /* SWConsoleViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SWConsoleViewController.swift; sourceTree = "<group>"; };
 		3D5C571AC3A602E402CF67D2 /* SuperscriptMacTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuperscriptMacTests.swift; sourceTree = "<group>"; };
@@ -4668,6 +4670,7 @@
 			children = (
 				04B18C784B150F3189D5E38F /* CustomCallbackRegistryTests.swift */,
 				3B42581DA875E3D9D0D3791B /* PresentationIdTests.swift */,
+				A478038EAB01191CA26D245B /* RegistrationCallbackTests.swift */,
 				F0846AAAB3C367F0CFD12F03 /* StandardEventPlacementTests.swift */,
 				00C4C5AFA2ED656B615DCBCE /* Audience Logic */,
 				13E5E212DB0A9ECD6AB2D061 /* Internal Presentation */,
@@ -5199,6 +5202,7 @@
 				913AE1031B58B18ADF922D64 /* PopupTransitionTests.swift in Sources */,
 				106CE37D5C4BF8C181CF6501 /* PresentPaywallOperatorTests.swift in Sources */,
 				A0402466B68C90270621A840 /* PresentationIdTests.swift in Sources */,
+				C73DCCE33A0F32EB8031ED83 /* RegistrationCallbackTests.swift in Sources */,
 				1BCDC20EA1CC235DA6C467A6 /* PresentingPaywallViewControllerMock.swift in Sources */,
 				7F5589EE6F66D11783BFC0E5 /* PresentingWindowRootViewControllerTests.swift in Sources */,
 				C73C1076B592F8ED447851F2 /* ProductPurchaserSK1Tests.swift in Sources */,
