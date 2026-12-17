@@ -478,17 +478,21 @@ public extension Set where Element == Entitlement {
 }
 // Generated from lean/SDKCore.lean by pnpm core:generate. Do not edit.
 private enum GeneratedPriority {
-  static func beats(_ a: Entitlement, _ b: Entitlement) -> Bool {
-    if a.isActive != b.isActive { return a.isActive }
-    if (a.latestProductId != nil || a.store == .superwall) != (b.latestProductId != nil || b.store == .superwall) { return (a.latestProductId != nil || a.store == .superwall) }
-    if (a.isLifetime == true) != (b.isLifetime == true) { return (a.isLifetime == true) }
-    if (a.state != .revoked) != (b.state != .revoked) { return (a.state != .revoked) }
-    if (a.expiresAt != nil) != (b.expiresAt != nil) { return (a.expiresAt != nil) }
-    if (a.expiresAt ?? .distantPast) != (b.expiresAt ?? .distantPast) { return (a.expiresAt ?? .distantPast) > (b.expiresAt ?? .distantPast) }
-    if (a.willRenew != nil) != (b.willRenew != nil) { return (a.willRenew != nil) }
-    if (a.willRenew == true) != (b.willRenew == true) { return (a.willRenew == true) }
-    if (a.state != nil) != (b.state != nil) { return (a.state != nil) }
-    if (a.state != .inGracePeriod) != (b.state != .inGracePeriod) { return (a.state != .inGracePeriod) }
+  static func beats(_ lhs: Entitlement, _ rhs: Entitlement) -> Bool {
+    if lhs.isActive != rhs.isActive { return lhs.isActive }
+    let leftHistory = (lhs.latestProductId != nil || lhs.store == .superwall)
+    let rightHistory = (rhs.latestProductId != nil || rhs.store == .superwall)
+    if leftHistory != rightHistory { return leftHistory }
+    if (lhs.isLifetime == true) != (rhs.isLifetime == true) { return (lhs.isLifetime == true) }
+    if (lhs.state != .revoked) != (rhs.state != .revoked) { return (lhs.state != .revoked) }
+    if (lhs.expiresAt != nil) != (rhs.expiresAt != nil) { return (lhs.expiresAt != nil) }
+    let leftExpiry = (lhs.expiresAt ?? .distantPast)
+    let rightExpiry = (rhs.expiresAt ?? .distantPast)
+    if leftExpiry != rightExpiry { return leftExpiry > rightExpiry }
+    if (lhs.willRenew != nil) != (rhs.willRenew != nil) { return (lhs.willRenew != nil) }
+    if (lhs.willRenew == true) != (rhs.willRenew == true) { return (lhs.willRenew == true) }
+    if (lhs.state != nil) != (rhs.state != nil) { return (lhs.state != nil) }
+    if (lhs.state != .inGracePeriod) != (rhs.state != .inGracePeriod) { return (lhs.state != .inGracePeriod) }
     return false
   }
 }
