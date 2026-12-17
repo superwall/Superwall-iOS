@@ -24,14 +24,6 @@ enum TaskRetryLogic {
     return UInt64(oneSecond * delay)
   }
 
-  /// Client error codes that may still succeed if the request is sent again.
-  private static let retryableClientErrorCodes: Set<Int> = [
-    408, // Request Timeout
-    425, // Too Early
-    429, // Too Many Requests
-    499  // Client Closed Request
-  ]
-
   /// Whether a response with this status code will never succeed on retry.
   ///
   /// Server errors (5xx) and the retryable client errors above are worth sending
@@ -42,9 +34,14 @@ enum TaskRetryLogic {
     if (200...299).contains(statusCode) {
       return false
     }
-    if (500...599).contains(statusCode) {
+    if RetryDefaults.server.contains(statusCode) {
       return false
     }
-    return !retryableClientErrorCodes.contains(statusCode)
+    return !RetryDefaults.client.contains(statusCode)
   }
+}
+// Generated from lean/SDKCore.lean by pnpm core:generate. Do not edit.
+enum RetryDefaults {
+  static let client: Set<Int> = [408, 425, 429, 499]
+  static let server = 500...599
 }

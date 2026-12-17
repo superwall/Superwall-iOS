@@ -17,19 +17,14 @@ enum AppSessionLogic {
     _ lastAppClose: Date?,
     withSessionTimeout timeout: Milliseconds?
   ) -> Bool {
-    // Set the timeout value as provided, or with a default of 1 hour.
-    let timeout = timeout ?? 3600000.0
-
-    // If the app has never been closed, we've started a new session.
-    guard let lastAppClose = lastAppClose else {
-      return true
-    }
-
-    // Determine the elapsed duration between now and the last app close (in milliseconds).
-    let elapsedDuration = -lastAppClose.timeIntervalSinceNowInMilliseconds
-
-    // If it's been longer than the provided session timeout duration, we should consider
-    // this the start of a new session.
-    return elapsedDuration > timeout
+    GeneratedSession.starts(elapsedMs: lastAppClose.map { -$0.timeIntervalSinceNowInMilliseconds }, timeoutMs: timeout)
+  }
+}
+// Generated from lean/SDKCore.lean by pnpm core:generate. Do not edit.
+/// A launch or a foreground return strictly past the timeout, in milliseconds.
+enum GeneratedSession {
+  static func starts(elapsedMs: Double?, timeoutMs: Double?) -> Bool {
+    guard let elapsedMs else { return true }
+    return elapsedMs > Double(timeoutMs ?? 3600000)
   }
 }

@@ -378,85 +378,7 @@ extension Entitlement {
     // Both must have same ID to be compared
     guard self.id == other.id else { return false }
 
-    // 1. Active vs inactive
-    if self.isActive != other.isActive {
-      return self.isActive
-    }
-
-    // 2. Has transaction history vs no transaction history
-    // SUPERWALL store entitlements are manually granted and should be treated
-    // as having transaction history even without latestProductId
-    let selfHasTransactionHistory = self.latestProductId != nil || self.store == .superwall
-    let otherHasTransactionHistory = other.latestProductId != nil || other.store == .superwall
-
-    if selfHasTransactionHistory != otherHasTransactionHistory {
-      return selfHasTransactionHistory
-    }
-
-    // 3. Lifetime takes priority (when both have same active status)
-    let selfIsLifetime = self.isLifetime ?? false
-    let otherIsLifetime = other.isLifetime ?? false
-
-    if selfIsLifetime != otherIsLifetime {
-      return selfIsLifetime
-    }
-
-    // 4. Non-revoked vs revoked
-    let selfIsRevoked = self.isRevoked ?? false
-    let otherIsRevoked = other.isRevoked ?? false
-
-    if selfIsRevoked != otherIsRevoked {
-      return !selfIsRevoked
-    }
-
-    // 5. Latest expiry time (only compare if both have expiry dates)
-    if let selfExpiry = self.expiresAt,
-      let otherExpiry = other.expiresAt {
-      if selfExpiry != otherExpiry {
-        return selfExpiry > otherExpiry
-      }
-    } else if self.expiresAt != nil || other.expiresAt != nil {
-      // If only one has expiry, prioritize the one with expiry (means it's not lifetime)
-      // But this case shouldn't happen if lifetime check passed
-      return self.expiresAt != nil
-    }
-
-    // 6. Will renew vs won't renew
-    // First check if one has information and the other doesn't
-    if self.willRenew != nil && other.willRenew == nil {
-      return true
-    }
-    if self.willRenew == nil && other.willRenew != nil {
-      return false
-    }
-
-    // If both have information (or both nil), compare values
-    let selfWillRenew = self.willRenew ?? false
-    let otherWillRenew = other.willRenew ?? false
-
-    if selfWillRenew != otherWillRenew {
-      return selfWillRenew
-    }
-
-    // 7. Not in grace period vs in grace period
-    // First check if one has state information and the other doesn't
-    if self.state != nil && other.state == nil {
-      return true
-    }
-    if self.state == nil && other.state != nil {
-      return false
-    }
-
-    // If both have state (or both nil), prefer not in grace period
-    let selfInGracePeriod = self.isInGracePeriod ?? false
-    let otherInGracePeriod = other.isInGracePeriod ?? false
-
-    if selfInGracePeriod != otherInGracePeriod {
-      return !selfInGracePeriod
-    }
-
-    // If all criteria are equal, return false (no preference)
-    return false
+    return GeneratedPriority.beats(self, other)
   }
 
   /// Merges a collection of entitlements, keeping the highest priority one for each unique ID.
@@ -552,5 +474,21 @@ public extension Set where Element == Entitlement {
   /// and merges their productIds.
   mutating func formUnion(_ other: Set<Entitlement>) {
     self = union(other)
+  }
+}
+// Generated from lean/SDKCore.lean by pnpm core:generate. Do not edit.
+private enum GeneratedPriority {
+  static func beats(_ a: Entitlement, _ b: Entitlement) -> Bool {
+    if a.isActive != b.isActive { return a.isActive }
+    if (a.latestProductId != nil || a.store == .superwall) != (b.latestProductId != nil || b.store == .superwall) { return (a.latestProductId != nil || a.store == .superwall) }
+    if (a.isLifetime == true) != (b.isLifetime == true) { return (a.isLifetime == true) }
+    if (a.state != .revoked) != (b.state != .revoked) { return (a.state != .revoked) }
+    if (a.expiresAt != nil) != (b.expiresAt != nil) { return (a.expiresAt != nil) }
+    if (a.expiresAt ?? .distantPast) != (b.expiresAt ?? .distantPast) { return (a.expiresAt ?? .distantPast) > (b.expiresAt ?? .distantPast) }
+    if (a.willRenew != nil) != (b.willRenew != nil) { return (a.willRenew != nil) }
+    if (a.willRenew == true) != (b.willRenew == true) { return (a.willRenew == true) }
+    if (a.state != nil) != (b.state != nil) { return (a.state != nil) }
+    if (a.state != .inGracePeriod) != (b.state != .inGracePeriod) { return (a.state != .inGracePeriod) }
+    return false
   }
 }
