@@ -383,6 +383,210 @@ struct PlacementsQueueTests {
     #expect(setup.network.sentEvents.isEmpty)
   }
 
+  // MARK: - Sending again after a failed upload
+
+  private func event(named name: String) -> JSON {
+    JSON(["event_name": name])
+  }
+
+  /// The names of the queued events, once there are `count` of them. A failed
+  /// upload puts its events back from a task of its own, so this waits for it
+  /// rather than for a fixed time.
+  private func queuedEventNames(
+    in queue: PlacementsQueue,
+    count: Int
+  ) async throws -> [String] {
+    let deadline = Date().addingTimeInterval(10)
+    while Date() < deadline {
+      let names = await queue.queuedEventNames
+      if names.count == count {
+        return names
+      }
+      try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    return await queue.queuedEventNames
+  }
+
+  @Test
+  func failedForNow_sendsTheEventsAgainWithTheNextFlush() async throws {
+    let setup = makeQueue(behavior: .all)
+    setup.network.sendEventsResult = .failedForNow
+
+    for name in ["a1", "a2"] {
+      await setup.queue.enqueue(data: event(named: name), from: InternalSuperwallEvent.AppOpen())
+    }
+    await setup.queue.flushInternal()
+    #expect(try await queuedEventNames(in: setup.queue, count: 2) == ["a1", "a2"])
+
+    setup.network.sendEventsResult = .delivered(rejectedIndexes: [])
+    await setup.queue.flushInternal()
+
+    let requests = try await setup.network.sentEventRequests(atLeast: 2)
+    #expect(requests.count == 2)
+    #expect(requests.last?.events.events.map { $0["event_name"].stringValue } == ["a1", "a2"])
+    #expect(await setup.queue.queuedEventNames.isEmpty)
+  }
+
+  @Test
+  func failed_doesNotSendTheEventsAgain() async throws {
+    let setup = makeQueue(behavior: .all)
+    setup.network.sendEventsResult = .failed
+    let recorder = DeliveryRecorder()
+
+    await setup.queue.enqueue(data: event(named: "a1"), from: InternalSuperwallEvent.AppOpen())
+    await setup.queue.enqueue(
+      data: event(named: "a2"),
+      from: InternalSuperwallEvent.AppOpen(),
+      onDelivery: { recorder.record($0) }
+    )
+    await setup.queue.flushInternal()
+
+    // The last step is reported once the queue has dealt with the failure.
+    #expect(try await recorder.finishedSteps() == [.started, .finished(.failed)])
+    #expect(await setup.queue.queuedEventNames.isEmpty)
+  }
+
+  @Test
+  func failedForNow_leavesAnEventWithADeliveryHandlerToWhoeverTrackedIt() async throws {
+    let setup = makeQueue(behavior: .all)
+    setup.network.sendEventsResult = .failedForNow
+    let recorder = DeliveryRecorder()
+
+    await setup.queue.enqueue(data: event(named: "a1"), from: InternalSuperwallEvent.AppOpen())
+    await setup.queue.enqueue(
+      data: event(named: "a2"),
+      from: InternalSuperwallEvent.AppOpen(),
+      onDelivery: { recorder.record($0) }
+    )
+    await setup.queue.flushInternal()
+
+    #expect(try await recorder.finishedSteps() == [.started, .finished(.failed)])
+    #expect(await setup.queue.queuedEventNames == ["a1"])
+  }
+
+  @Test
+  func failedForNow_keepsTheOrderWithEventsQueuedDuringTheUpload() async throws {
+    let setup = makeQueue(behavior: .all)
+    setup.network.sendEventsResult = .failedForNow
+    let (hold, release) = AsyncStream<Void>.makeStream()
+    setup.network.holdSendEvents = {
+      for await _ in hold {
+        break
+      }
+    }
+
+    for name in ["a1", "a2"] {
+      await setup.queue.enqueue(data: event(named: name), from: InternalSuperwallEvent.AppOpen())
+    }
+    await setup.queue.flushInternal()
+    _ = try await setup.network.sentEventRequests(atLeast: 1)
+    await setup.queue.enqueue(data: event(named: "a3"), from: InternalSuperwallEvent.AppOpen())
+    release.yield()
+
+    #expect(try await queuedEventNames(in: setup.queue, count: 3) == ["a1", "a2", "a3"])
+  }
+
+  @Test(arguments: [EventTrackingBehavior.superwallOnly, .none])
+  func failedForNow_dropsTheEventsWhenTrackingWasTurnedDownDuringTheUpload(
+    behavior: EventTrackingBehavior
+  ) async throws {
+    let setup = makeQueue(behavior: .all)
+    setup.network.sendEventsResult = .failedForNow
+    let (hold, release) = AsyncStream<Void>.makeStream()
+    setup.network.holdSendEvents = {
+      for await _ in hold {
+        break
+      }
+    }
+    let recorder = DeliveryRecorder()
+
+    await setup.queue.enqueue(data: event(named: "a1"), from: InternalSuperwallEvent.AppOpen())
+    await setup.queue.enqueue(
+      data: event(named: "a2"),
+      from: InternalSuperwallEvent.AppOpen(),
+      onDelivery: { recorder.record($0) }
+    )
+    await setup.queue.flushInternal()
+    _ = try await setup.network.sentEventRequests(atLeast: 1)
+    await setup.queue.setTrackingBehavior(behavior)
+    release.yield()
+
+    #expect(try await recorder.finishedSteps() == [.started, .finished(.failed)])
+    #expect(await setup.queue.queuedEventNames.isEmpty)
+  }
+
+  @Test
+  func failedForNow_dropsTheOldestEventsBeyondTheLimit() async throws {
+    let setup = makeQueue(behavior: .all, maxQueuedEventCount: 3)
+    setup.network.sendEventsResult = .failedForNow
+
+    for name in ["a1", "a2", "a3", "a4", "a5"] {
+      await setup.queue.enqueue(data: event(named: name), from: InternalSuperwallEvent.AppOpen())
+    }
+    await setup.queue.flushInternal()
+
+    #expect(try await queuedEventNames(in: setup.queue, count: 3) == ["a3", "a4", "a5"])
+  }
+
+  /// Flushes `count` times with one event, waiting for each upload to fail,
+  /// and returns the events left in the queue.
+  private func queuedEventNames(
+    afterFailedUploads count: Int,
+    endingAs delivery: EventsDelivery
+  ) async throws -> [String] {
+    let setup = makeQueue(behavior: .all)
+    setup.network.sendEventsResult = delivery
+    await setup.queue.enqueue(data: event(named: "a1"), from: InternalSuperwallEvent.AppOpen())
+
+    for _ in 0..<count {
+      // Not put back itself, so its last step says the queue has dealt with
+      // the failure.
+      let recorder = DeliveryRecorder()
+      await setup.queue.enqueue(
+        data: event(named: "marker"),
+        from: InternalSuperwallEvent.AppOpen(),
+        onDelivery: { recorder.record($0) }
+      )
+      await setup.queue.flushInternal()
+      _ = try await recorder.finishedSteps()
+    }
+    return await setup.queue.queuedEventNames
+  }
+
+  @Test
+  func failedForNow_dropsAnEventOnceItsUploadHasFailedThreeTimes() async throws {
+    #expect(try await queuedEventNames(afterFailedUploads: 2, endingAs: .failedForNow) == ["a1"])
+    #expect(try await queuedEventNames(afterFailedUploads: 3, endingAs: .failedForNow).isEmpty)
+  }
+
+  @Test
+  func notSent_keepsTheEventHoweverOftenTheUploadFails() async throws {
+    #expect(try await queuedEventNames(afterFailedUploads: 5, endingAs: .notSent) == ["a1"])
+  }
+
+  @Test
+  func failure_saysWhetherSendingAgainMayWork() {
+    // The request never left the device or found the collector.
+    #expect(EventsDelivery.failure(from: URLError(.notConnectedToInternet)) == .notSent)
+    #expect(EventsDelivery.failure(from: URLError(.cannotFindHost)) == .notSent)
+    // The request may have reached the collector.
+    #expect(EventsDelivery.failure(from: URLError(.timedOut)) == .failedForNow)
+    #expect(EventsDelivery.failure(from: URLError(.networkConnectionLost)) == .failedForNow)
+    // Waiting doesn't change the answer.
+    #expect(EventsDelivery.failure(from: URLError(.unsupportedURL)) == .failed)
+    #expect(EventsDelivery.failure(from: URLError(.appTransportSecurityRequiresSecureConnection)) == .failed)
+    // The collector couldn't take the request for now.
+    #expect(EventsDelivery.failure(from: NetworkError.http(statusCode: 503)) == .failedForNow)
+    #expect(EventsDelivery.failure(from: NetworkError.http(statusCode: 429)) == .failedForNow)
+    // The collector turned the request down.
+    #expect(EventsDelivery.failure(from: NetworkError.http(statusCode: 400)) == .failed)
+    #expect(EventsDelivery.failure(from: NetworkError.notAuthenticated) == .failed)
+    #expect(EventsDelivery.failure(from: NetworkError.notFound) == .failed)
+    // The collector answered, so it may have the events.
+    #expect(EventsDelivery.failure(from: NetworkError.decoding) == .failed)
+    #expect(EventsDelivery.failure(from: NetworkError.trackingDisabled) == .failed)
+  }
+
   // MARK: - Events sent with tracking off
 
   /// An opt-out token event. `isOwed` is whether Superwall already has the
@@ -715,7 +919,10 @@ struct PlacementsQueueTests {
     let dependencyContainer: DependencyContainer
   }
 
-  private func makeQueue(behavior: EventTrackingBehavior) -> QueueSetup {
+  private func makeQueue(
+    behavior: EventTrackingBehavior,
+    maxQueuedEventCount: Int = 500
+  ) -> QueueSetup {
     let options = SuperwallOptions()
     options.eventTrackingBehavior = behavior
 
@@ -732,7 +939,11 @@ struct PlacementsQueueTests {
       webEntitlementRedeemer: dependencyContainer.webEntitlementRedeemer,
       factory: dependencyContainer
     )
-    let queue = PlacementsQueue(network: network, configManager: configManager)
+    let queue = PlacementsQueue(
+      network: network,
+      configManager: configManager,
+      maxQueuedEventCount: maxQueuedEventCount
+    )
     return QueueSetup(
       queue: queue,
       network: network,

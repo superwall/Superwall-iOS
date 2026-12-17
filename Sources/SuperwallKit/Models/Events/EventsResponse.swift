@@ -43,15 +43,54 @@ struct EventsResponse: Codable {
 
 /// Which events of an `/events` request reached Superwall.
 enum EventsDelivery: Equatable {
-  /// The request failed, so none did.
+  /// The request failed, so none did as far as the SDK can tell. Sending it
+  /// again would end the same way, or Superwall may already have the events.
   case failed
+  /// The request never reached Superwall, because there was no connection or
+  /// its servers couldn't be found, so none did. Sending it again costs
+  /// Superwall nothing, however often that fails.
+  case notSent
+  /// The request failed for a reason that can pass, such as a timeout or a
+  /// server error, so none did as far as the SDK can tell. Sending it again
+  /// later may work, but each try may add to what the servers are struggling
+  /// with.
+  case failedForNow
   /// The request succeeded, apart from the events at `rejectedIndexes`.
   case delivered(rejectedIndexes: Set<Int>)
+
+  /// How a request that threw `error` ended.
+  static func failure(from error: Error) -> EventsDelivery {
+    if let error = error as? URLError {
+      switch error.code {
+      case .notConnectedToInternet,
+        .cannotFindHost,
+        .dnsLookupFailed,
+        .cannotConnectToHost,
+        .dataNotAllowed,
+        .internationalRoamingOff,
+        .callIsActive:
+        return .notSent
+      case .timedOut,
+        .networkConnectionLost,
+        .secureConnectionFailed:
+        return .failedForNow
+      default:
+        return .failed
+      }
+    }
+    if case NetworkError.http(let statusCode) = error,
+      !TaskRetryLogic.isTerminal(statusCode: statusCode) {
+      return .failedForNow
+    }
+    return .failed
+  }
 
   /// How the event at `index` in the request ended.
   func result(at index: Int) -> EventUploadResult {
     switch self {
-    case .failed:
+    case .failed,
+      .notSent,
+      .failedForNow:
       return .failed
     case .delivered(let rejectedIndexes):
       return rejectedIndexes.contains(index) ? .rejected : .delivered

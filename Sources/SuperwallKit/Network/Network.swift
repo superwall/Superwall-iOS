@@ -120,7 +120,7 @@ class Network {
         info: ["payload": events.redactedForLogs],
         error: error
       )
-      return .failed
+      return .failure(from: error)
     }
   }
 

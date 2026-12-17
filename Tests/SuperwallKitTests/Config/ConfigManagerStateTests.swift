@@ -258,6 +258,59 @@ struct ConfigManagerStoreTests {
     #expect(!configManager.fetchConfigurationIfFailed())
   }
 
+  @available(iOS 16.0, macOS 13.0, watchOS 9.0, tvOS 16.0, *)
+  @Test(
+    "A refresh the app asks for fetches a config that failed to load, and the SDK's own doesn't",
+    .timeLimit(.minutes(1)),
+    arguments: [false, true]
+  )
+  func userInitiatedRefreshFetchesAFailedConfig(isAlreadyBeingFetchedAgain: Bool) async {
+    let container = DependencyContainer()
+    defer { withExtendedLifetime(container) {} }
+    let storage = StorageMock()
+    let network = NetworkMock(options: SuperwallOptions(), factory: container)
+    let deviceHelper = DeviceHelperMock(
+      api: container.api,
+      storage: storage,
+      network: network,
+      entitlementsInfo: container.entitlementsInfo,
+      receiptManager: container.receiptManager,
+      factory: container
+    )
+    let configManager = ConfigManager(
+      options: SuperwallOptions(),
+      storeKitManager: container.storeKitManager,
+      storage: storage,
+      network: network,
+      paywallManager: container.paywallManager,
+      deviceHelper: deviceHelper,
+      entitlementsInfo: container.entitlementsInfo,
+      webEntitlementRedeemer: container.webEntitlementRedeemer,
+      factory: container
+    )
+    let lock = NSLock()
+    var calls = 0
+    network.getConfigHandler = {
+      lock.withLock { calls += 1 }
+      return Config.stub().setting(\.buildId, to: "recovered")
+    }
+    configManager.store.update(ConfigUpdate.failed(TestError("offline")))
+
+    await configManager.refreshConfiguration()
+    await configManager.configTaskCoordinator.flush()
+    #expect(lock.withLock { calls } == 0)
+    #expect(configManager.config == nil)
+
+    if isAlreadyBeingFetchedAgain {
+      // As when the app became active just before.
+      #expect(configManager.fetchConfigurationIfFailed())
+    }
+    // The config is there by the time the refresh returns.
+    await configManager.refreshConfiguration(isUserInitiated: true)
+    #expect(configManager.config?.buildId == "recovered")
+    #expect(lock.withLock { calls } == 1)
+  }
+
   @Test("A received failure only counts while the store still holds a failure")
   func isCurrentFailure() {
     let (configManager, _, container) = makeConfigManager()

@@ -10,6 +10,11 @@ import Combine
 
 /// Sends n analytical events to the Superwall servers every 20 seconds, where n is defined by `maxEventCount`.
 ///
+/// Events whose upload failed for a reason that can pass, such as no
+/// connection, go back in the queue and are sent again with the next flush.
+/// They're kept in memory only, so they're lost if the app quits first.
+/// See ``EventsDelivery`` for which failures those are.
+///
 /// **Note**: this currently has a limit of 500 events per flush.
 actor PlacementsQueue {
   /// Called with each step in sending the event: when its upload starts, and
@@ -24,10 +29,28 @@ actor PlacementsQueue {
     let onDelivery: DeliveryHandler?
     /// Whether it's still sent while the tracking behavior is `.none`.
     let isSentWhenTrackingIsOff: Bool
+    /// Its place among the events queued, which it keeps when it goes back in
+    /// the queue after a failed upload.
+    let position: Int
+    /// How many of its uploads have failed for now. One that never reached
+    /// Superwall doesn't count.
+    var failedUploadCount = 0
   }
 
   private let maxEventCount = 50
+  /// How many uploads of an event can fail for now before it's dropped, so a
+  /// request the servers keep failing on isn't sent to them all session.
+  private let maxFailedUploadCount = 3
+  /// The most events the queue holds once events whose upload failed are back
+  /// in it. The oldest beyond that are dropped, so the queue can't grow without
+  /// limit while there's no connection.
+  private let maxQueuedEventCount: Int
   private var elements: [QueuedEvent] = []
+  /// The position the next queued event gets.
+  private var nextPosition = 0
+  /// How many times the queue has been emptied because of the tracking
+  /// behavior.
+  private var discardCount = 0
   private var timer: Timer?
   private unowned let network: Network
   private var trackingBehavior: EventTrackingBehavior
@@ -43,9 +66,11 @@ actor PlacementsQueue {
 
   init(
     network: Network,
-    configManager: ConfigManager
+    configManager: ConfigManager,
+    maxQueuedEventCount: Int = 500
   ) {
     self.network = network
+    self.maxQueuedEventCount = maxQueuedEventCount
     // Capture synchronously while configManager is guaranteed alive.
     self.trackingBehavior = configManager.options.eventTrackingBehavior
     switch configManager.options.networkEnvironment {
@@ -121,9 +146,11 @@ actor PlacementsQueue {
         data: data,
         identity: identity,
         onDelivery: onDelivery,
-        isSentWhenTrackingIsOff: isSentWhenTrackingIsOff
+        isSentWhenTrackingIsOff: isSentWhenTrackingIsOff,
+        position: nextPosition
       )
     )
+    nextPosition += 1
     return true
   }
 
@@ -135,10 +162,64 @@ actor PlacementsQueue {
   /// Empties the queue, apart from the events that are sent whatever the
   /// tracking behavior.
   private func discardQueuedEvents() {
+    discardCount += 1
     let discarded = elements.filter { !$0.isSentWhenTrackingIsOff }
     elements.removeAll { !$0.isSentWhenTrackingIsOff }
     for event in discarded {
       event.onDelivery?(.finished(.failed))
+    }
+  }
+
+  /// Puts events whose upload can be tried again back in the queue, in the
+  /// order they were queued, to go with the next flush.
+  ///
+  /// Events with a delivery handler aren't kept: whoever tracked them is told
+  /// the upload failed and decides whether to track them again.
+  ///
+  /// - Parameters:
+  ///   - isFailedUpload: Whether the upload counts towards
+  ///     `maxFailedUploadCount`. One that never reached Superwall doesn't.
+  ///   - discardCountWhenSent: The `discardCount` when the events were taken
+  ///     off the queue. If the queue has been emptied because of the tracking
+  ///     behavior since, they'd have gone with it, so they're dropped.
+  private func requeue(
+    _ events: [QueuedEvent],
+    isFailedUpload: Bool,
+    discardCountWhenSent: Int
+  ) {
+    if discardCount != discardCountWhenSent {
+      return
+    }
+    var keptEvents: [QueuedEvent] = []
+    var droppedCount = 0
+    for var event in events where event.onDelivery == nil {
+      if isFailedUpload {
+        event.failedUploadCount += 1
+      }
+      if event.failedUploadCount < maxFailedUploadCount {
+        keptEvents.append(event)
+      } else {
+        droppedCount += 1
+      }
+    }
+    elements = (keptEvents + elements).sorted { $0.position < $1.position }
+
+    let overflow = elements.count - maxQueuedEventCount
+    if overflow > 0 {
+      let dropped = Array(elements.prefix(overflow))
+      elements.removeFirst(overflow)
+      for event in dropped {
+        event.onDelivery?(.finished(.failed))
+      }
+      droppedCount += overflow
+    }
+    if droppedCount > 0 {
+      Logger.debug(
+        logLevel: .warn,
+        scope: .network,
+        message: "Dropped events that couldn't be sent",
+        info: ["count": droppedCount]
+      )
     }
   }
 
@@ -201,8 +282,17 @@ actor PlacementsQueue {
       for handler in handlers {
         handler?(.started)
       }
-      Task { [network] in
+      let sentEvents = eventsToSend
+      let discardCountWhenSent = discardCount
+      Task { [network, weak self] in
         let delivery = await network.sendEvents(events: events, identity: identity)
+        if delivery == .notSent || delivery == .failedForNow {
+          await self?.requeue(
+            sentEvents,
+            isFailedUpload: delivery == .failedForNow,
+            discardCountWhenSent: discardCountWhenSent
+          )
+        }
         for (index, handler) in handlers.enumerated() {
           handler?(.finished(delivery.result(at: index)))
         }

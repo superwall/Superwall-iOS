@@ -149,8 +149,17 @@ class ConfigManager {
   ) async {
     // Without a config there's nothing to refresh. Checked before queueing
     // too, so a refresh called while the first fetch is running stays a no-op
-    // rather than fetching again once that's done.
-    guard oldConfig != nil || config != nil else {
+    // rather than fetching again once that's done. A refresh the app asks for
+    // after the config failed to load fetches it again instead, or waits for
+    // the fetch that's already doing so.
+    if oldConfig == nil,
+      config == nil {
+      if isUserInitiated {
+        fetchConfigurationIfFailed()
+        if failureBeingRetried != nil {
+          _ = try? await configOrThrow()
+        }
+      }
       return
     }
     await configTaskCoordinator.run { [weak self] in

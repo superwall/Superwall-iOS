@@ -73,6 +73,8 @@ final class NetworkMock: Network {
   }
 
   var sendEventsResult: EventsDelivery = .delivered(rejectedIndexes: [])
+  /// Waited on before an events request answers, to keep it in flight.
+  var holdSendEvents: (@Sendable () async -> Void)?
 
   var sentEventIdentities: [EventIdentity?] = []
   /// Requests for different users are sent at the same time.
@@ -108,6 +110,7 @@ final class NetworkMock: Network {
       sentEvents.append(events)
       sentEventIdentities.append(identity)
     }
+    await holdSendEvents?()
     return sendEventsResult
   }
 

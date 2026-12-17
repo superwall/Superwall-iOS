@@ -229,6 +229,20 @@ day.
   `PrivateSuperwallEvent.names`, which keeps their parameters out of request
   logs, but not in `reservedNames`, which `track` turns down.
 
+### Event queue
+
+`PlacementsQueue` sends events in batches, one request per user. `Network.sendEvents` answers with
+an `EventsDelivery`, and a batch that failed for a reason that can pass goes back in the queue in
+the order it was queued and goes with the next flush. `notSent` (no connection, the collector's
+host not found) is tried for as long as the session lasts, since it costs the servers nothing.
+`failedForNow` (a timeout, a 5xx or another status worth sending again) is only tried
+`maxFailedUploadCount` times, so a request the collector keeps failing on doesn't add to its load
+all session. A batch the collector turned down, or answered in a way that doesn't say what it took,
+isn't sent again. The events are kept in memory only, up to `maxQueuedEventCount`, oldest dropped
+first. An event tracked with a delivery handler is never put back: its owner is told it failed and
+decides. A batch in flight when the tracking behavior empties the queue is dropped when it fails
+(`discardCount`), as it would have been in the queue.
+
 ### State stores
 
 Stateful parts of the SDK follow the same shape as Android's `misc/primitives` (compare with the
