@@ -502,6 +502,10 @@ dismissed.
   `set(request:paywall:...)` calls `stopBeingRootOfOffScreenWindow()` before it reads whether the
   paywall is active: a window with no scene, or a hidden one, gives the paywall up and the
   presentation it had is ended by hand. A window that's on screen is left alone.
+- `paywall_close` is tracked in a task, and the paywall can be showing again for another request
+  before it runs. `trackClose` is given the presentation and the paywall as they were when it went
+  off screen, and `closeInfo` builds the info from those, never from the live `info`. Only the close
+  reason is read late: a sheet swiped away is asked to dismiss after it has gone.
 
 ### Saved placements
 

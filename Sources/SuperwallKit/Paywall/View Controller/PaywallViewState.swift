@@ -229,6 +229,21 @@ struct PaywallViewState {
     return paywall.getInfo(fromPlacement: presentation.request?.presentationInfo.placementData)
   }
 
+  /// The info a presentation's close is tracked with: the paywall as it was
+  /// when the presentation went off screen and its own placement, since the
+  /// paywall can be showing again for another request by the time the close
+  /// is tracked. The close reason is the latest one the presentation was
+  /// given: a sheet swiped away is asked to dismiss after it has gone.
+  func closeInfo(
+    for presentation: Presentation,
+    paywallAtClose: Paywall
+  ) -> PaywallInfo {
+    var paywall = paywallAtClose
+    let latest = finishingDismissal(presentation.id) ?? presentation
+    paywall.closeReason = latest.dismissal?.closeReason ?? paywall.closeReason
+    return paywall.getInfo(fromPlacement: presentation.request?.presentationInfo.placementData)
+  }
+
   /// Whether the paywall has appeared and its dismissal hasn't finished.
   var isPresented: Bool {
     switch phase {

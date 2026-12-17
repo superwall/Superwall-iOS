@@ -66,7 +66,9 @@ protocol PaywallViewContext: AnyObject {
   func fetchIntroOfferTokens()
   func saveOccurrence(_ occurrence: TriggerAudienceOccurrence)
   func trackOpen()
-  func trackClose()
+  /// Tracks the close of a presentation that went off screen, with the
+  /// paywall as it was then.
+  func trackClose(of presentation: PaywallViewState.Presentation, paywall: Paywall)
   /// Marks the paywall as the one the cache has on screen, or not.
   func markActive(_ isActive: Bool)
   func destroyPresentingWindow()
@@ -324,7 +326,8 @@ enum PaywallViewAction: StoreAction {
       if didSkipWillDismiss {
         Self.reportWillDismiss(of: presentation, in: context)
       }
-      context.effect { context.trackClose() }
+      let paywall = context.state.paywall
+      context.effect { context.trackClose(of: presentation, paywall: paywall) }
       context.update(.disappeared)
       // A spinner left up goes with the presentation. Hidden here, not when
       // the dismissal finishes: the paywall can be showing again by then, with

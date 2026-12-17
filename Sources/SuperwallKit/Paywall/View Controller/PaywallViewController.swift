@@ -704,12 +704,18 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     return redeemed
   }
 
-  nonisolated private func trackPaywallClose() async {
-    let surveyPresentationResult = await MainActor.run {
+  nonisolated private func trackPaywallClose(
+    of presentation: PaywallViewState.Presentation,
+    paywall: Paywall
+  ) async {
+    let (info, surveyPresentationResult) = await MainActor.run {
       dispatch(.event(.closed))
-      return store.read { $0.surveyPresentationResult }
+      return store.read { state in
+        let info = state.closeInfo(for: presentation, paywallAtClose: paywall)
+        return (info, state.surveyPresentationResult)
+      }
     }
-    let paywallClose = await InternalSuperwallEvent.PaywallClose(
+    let paywallClose = InternalSuperwallEvent.PaywallClose(
       paywallInfo: info,
       surveyPresentationResult: surveyPresentationResult
     )
@@ -2330,9 +2336,9 @@ extension PaywallViewController: PaywallViewContext {
     }
   }
 
-  func trackClose() {
+  func trackClose(of presentation: PaywallViewState.Presentation, paywall: Paywall) {
     Task {
-      await trackPaywallClose()
+      await trackPaywallClose(of: presentation, paywall: paywall)
     }
   }
 
