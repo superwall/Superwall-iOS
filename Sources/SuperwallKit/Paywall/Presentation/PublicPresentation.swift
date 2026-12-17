@@ -125,6 +125,102 @@ extension Superwall {
     internallyRegister(placement: placement, params: params, handler: handler)
   }
 
+  /// One receiver per registration. The publisher delivers its states serially on the main queue.
+  static func registrationReceiver(
+    registry: CustomCallbackRegistry,
+    handler: PaywallPresentationHandler?,
+    feature completion: (() -> Void)?
+  ) -> (PaywallState) -> Void {
+    var lifecycle = RegistrationLifecycle(gated: true, subscribed: false)
+    var sentWillDismiss = false
+    return { [weak registry] state in
+      guard lifecycle.phase != .finished else { return }
+      switch state {
+      case .presented(let paywallInfo):
+        guard lifecycle.phase == .waiting else { return }
+        lifecycle = RegistrationLifecycle(gated: paywallInfo.featureGatingBehavior == .gated, subscribed: false)
+        guard lifecycle.receive(.present).contains(.onPresent) else { return }
+        // Register custom callback handler if provided
+        if let callbackHandler = handler?.onCustomCallbackHandler {
+          registry?.register(
+            paywallIdentifier: paywallInfo.identifier,
+            handler: callbackHandler
+          )
+        }
+        handler?.onPresentHandler?(paywallInfo)
+      case let .willDismiss(paywallInfo, paywallResult):
+        guard !sentWillDismiss else { return }
+        sentWillDismiss = true
+        if let handler = handler?.onWillDismissHandler {
+          handler(paywallInfo, paywallResult)
+        } else {
+          handler?.onWillDismissHandlerObjc?(
+            paywallInfo,
+            paywallResult.convertForObjc(),
+            paywallResult.product
+          )
+        }
+      case let .dismissed(paywallInfo, paywallResult):
+        let reason = paywallInfo.closeReason
+        let gated = paywallInfo.featureGatingBehavior == .gated
+        let signal: RegistrationLifecycle.Signal
+        switch paywallResult {
+        case .purchased: signal = .purchased
+        case .restored: signal = .restored
+        case .declined: signal = .decline
+        }
+        let replacing = signal == .decline && reason == .forNextPaywall
+        let webFailure = signal == .decline && reason == .webViewFailedToLoad
+        // A failed web view can close before the presenter reports opening.
+        if webFailure && !gated && lifecycle.phase == .waiting {
+          lifecycle = RegistrationLifecycle(gated: false, subscribed: false)
+          _ = lifecycle.receive(.present)
+        }
+        let callbacks = lifecycle.receive(webFailure && gated ? .error : signal)
+        guard !callbacks.isEmpty else { return }
+        if replacing {
+          lifecycle = RegistrationLifecycle(gated: true, subscribed: false)
+          sentWillDismiss = false
+        }
+        // Unregister custom callback handler
+        registry?.unregister(
+          paywallIdentifier: paywallInfo.identifier
+        )
+        if let handler = handler?.onDismissHandler {
+          handler(paywallInfo, paywallResult)
+        } else {
+          handler?.onDismissHandlerObjc?(
+            paywallInfo,
+            paywallResult.convertForObjc(),
+            paywallResult.product
+          )
+        }
+        if !replacing && callbacks.contains(.feature) { completion?() }
+        if webFailure && gated {
+          let error = InternalPresentationLogic.presentationError(
+            domain: "SWKPresentationError",
+            code: 106,
+            title: "Webview Failed",
+            value: "Trying to present gated paywall but the webview could not load."
+          )
+          handler?.onErrorHandler?(error)
+        }
+      case .skipped(let reason):
+        let callbacks = lifecycle.receive(.skip)
+        guard callbacks.contains(.onSkip) else { return }
+        if let handler = handler?.onSkipHandler {
+          handler(reason)
+        } else {
+          handler?.onSkipHandlerObjc?(reason.toObjc())
+        }
+        if callbacks.contains(.feature) { completion?() }
+      case .presentationError(let error):
+        guard lifecycle.receive(.error).contains(.onError) else { return }
+        handler?.onErrorHandler?(error)  // otherwise turning internet off would give unlimited access
+      }
+    }
+  }
+
   private func internallyRegister(
     placement: String,
     params: [String: Any]? = nil,
@@ -132,102 +228,14 @@ extension Superwall {
     feature completion: (() -> Void)? = nil
   ) {
     let publisher = PassthroughSubject<PaywallState, Never>()
-    // The main queue serializes this registration's state before calling the host.
-    var lifecycle = RegistrationLifecycle(gated: true, subscribed: false)
-    var sentWillDismiss = false
-
+    let receive = Self.registrationReceiver(
+      registry: dependencyContainer.customCallbackRegistry,
+      handler: handler,
+      feature: completion
+    )
     publisher
       .receive(on: DispatchQueue.main)
-      .subscribe(
-        Subscribers.Sink(
-          receiveCompletion: { _ in },
-          receiveValue: { [weak self] state in
-            guard lifecycle.phase != .finished else { return }
-            switch state {
-            case .presented(let paywallInfo):
-              guard lifecycle.phase == .waiting else { return }
-              lifecycle = RegistrationLifecycle(gated: paywallInfo.featureGatingBehavior == .gated, subscribed: false)
-              guard lifecycle.receive(.present).contains(.onPresent) else { return }
-              // Register custom callback handler if provided
-              if let callbackHandler = handler?.onCustomCallbackHandler {
-                self?.dependencyContainer.customCallbackRegistry.register(
-                  paywallIdentifier: paywallInfo.identifier,
-                  handler: callbackHandler
-                )
-              }
-              handler?.onPresentHandler?(paywallInfo)
-            case let .willDismiss(paywallInfo, paywallResult):
-              guard !sentWillDismiss else { return }
-              sentWillDismiss = true
-              if let handler = handler?.onWillDismissHandler {
-                handler(paywallInfo, paywallResult)
-              } else {
-                handler?.onWillDismissHandlerObjc?(
-                  paywallInfo,
-                  paywallResult.convertForObjc(),
-                  paywallResult.product
-                )
-              }
-            case let .dismissed(paywallInfo, paywallResult):
-              let reason = paywallInfo.closeReason
-              let gated = paywallInfo.featureGatingBehavior == .gated
-              let signal: RegistrationLifecycle.Signal
-              switch paywallResult {
-              case .purchased: signal = .purchased
-              case .restored: signal = .restored
-              case .declined: signal = .decline
-              }
-              let replacing = signal == .decline && reason == .forNextPaywall
-              let webFailure = signal == .decline && reason == .webViewFailedToLoad
-              // A failed web view can close before the presenter reports opening.
-              if webFailure && !gated && lifecycle.phase == .waiting {
-                lifecycle = RegistrationLifecycle(gated: false, subscribed: false)
-                _ = lifecycle.receive(.present)
-              }
-              let callbacks = lifecycle.receive(webFailure && gated ? .error : signal)
-              guard !callbacks.isEmpty else { return }
-              if replacing {
-                lifecycle = RegistrationLifecycle(gated: true, subscribed: false)
-                sentWillDismiss = false
-              }
-              // Unregister custom callback handler
-              self?.dependencyContainer.customCallbackRegistry.unregister(
-                paywallIdentifier: paywallInfo.identifier
-              )
-              if let handler = handler?.onDismissHandler {
-                handler(paywallInfo, paywallResult)
-              } else {
-                handler?.onDismissHandlerObjc?(
-                  paywallInfo,
-                  paywallResult.convertForObjc(),
-                  paywallResult.product
-                )
-              }
-              if !replacing && callbacks.contains(.feature) { completion?() }
-              if webFailure && gated {
-                let error = InternalPresentationLogic.presentationError(
-                  domain: "SWKPresentationError",
-                  code: 106,
-                  title: "Webview Failed",
-                  value: "Trying to present gated paywall but the webview could not load."
-                )
-                handler?.onErrorHandler?(error)
-              }
-            case .skipped(let reason):
-              let callbacks = lifecycle.receive(.skip)
-              guard callbacks.contains(.onSkip) else { return }
-              if let handler = handler?.onSkipHandler {
-                handler(reason)
-              } else {
-                handler?.onSkipHandlerObjc?(reason.toObjc())
-              }
-              if callbacks.contains(.feature) { completion?() }
-            case .presentationError(let error):
-              guard lifecycle.receive(.error).contains(.onError) else { return }
-              handler?.onErrorHandler?(error)  // otherwise turning internet off would give unlimited access
-            }
-          }
-        ))
+      .subscribe(Subscribers.Sink(receiveCompletion: { _ in }, receiveValue: receive))
 
     // Queue the work behind any register call already in flight and return.
     // `register` can be called from any thread, so the queue has to be safe to
