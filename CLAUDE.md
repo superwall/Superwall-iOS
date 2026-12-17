@@ -495,6 +495,17 @@ dismissed.
   moves to `supersededDismissals` and the new one is left alone.
 - The public `loadingState` mirrors the store and can briefly lag it; SDK code changes it with
   `updateLoading(_:)` and a named `PaywallLoadingChange`, and reads the store to decide things.
+- An app can show a `getPaywall` view controller as a window's root and close the window without
+  clearing it. On Mac Catalyst, once the page has had a mouse click, WebKit keeps that window alive
+  until the next click, UIKit never says the paywall's view went away, and the window takes its
+  root's view out of whichever window it's in by the time it's released, leaving that one empty. So
+  `set(request:paywall:...)` calls `stopBeingRootOfOffScreenWindow()` before it reads whether the
+  paywall is active: a window with no scene, or a hidden one, gives the paywall up and the
+  presentation it had is ended by hand. A window that's on screen is left alone.
+- `paywall_close` is tracked in a task, and the paywall can be showing again for another request
+  before it runs. `trackClose` is given the presentation and the paywall as they were when it went
+  off screen, and `closeInfo` builds the info from those, never from the live `info`. Only the close
+  reason is read late: a sheet swiped away is asked to dismiss after it has gone.
 
 ### Saved placements
 

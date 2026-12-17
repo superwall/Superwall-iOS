@@ -644,6 +644,8 @@ private final class FakePaywallViewContext: PaywallViewContext {
   var calls: [Call] = []
   /// The info each `.dismissed` state and dismiss notification was sent with.
   var dismissedInfos: [PaywallInfo] = []
+  /// The presentation each close was tracked for, and the paywall as it was then.
+  var closes: [(presentation: PaywallViewState.Presentation, paywall: Paywall)] = []
   /// The delegate each late dismissal was told through.
   var lateFinishDelegates: [PaywallViewControllerDelegateAdapter?] = []
   var publishers: [UUID: PassthroughSubject<PaywallState, Never>] = [:]
@@ -699,7 +701,10 @@ private final class FakePaywallViewContext: PaywallViewContext {
   func fetchIntroOfferTokens() { calls.append(.fetchIntroOfferTokens) }
   func saveOccurrence(_ occurrence: TriggerAudienceOccurrence) { calls.append(.saveOccurrence) }
   func trackOpen() { calls.append(.trackOpen) }
-  func trackClose() { calls.append(.trackClose) }
+  func trackClose(of presentation: PaywallViewState.Presentation, paywall: Paywall) {
+    calls.append(.trackClose)
+    closes.append((presentation, paywall))
+  }
   func markActive(_ isActive: Bool) { calls.append(.markActive(isActive)) }
   func destroyPresentingWindow() { calls.append(.destroyPresentingWindow) }
   func listenToGameController(_ isListening: Bool) { calls.append(.listenToGameController(isListening)) }
@@ -1369,6 +1374,69 @@ struct PaywallViewActionTests {
       #expect(info.presentedByPlacementWithName == "first")
       #expect(info.closeReason == .forNextPaywall)
     }
+  }
+
+  @Test("A close tracked after the app's claim is shown again reports the request and paywall it closed with")
+  func closeTrackedAfterAnotherClaimIsShown() throws {
+    let context = FakePaywallViewContext()
+    var firstPaywall = Paywall.stub()
+    firstPaywall.presentationId = "first"
+    let first = PaywallViewState.Claim(
+      request: makeRequest(placement: "first"),
+      paywall: firstPaywall,
+      unsavedOccurrence: nil
+    )
+    context.present(first)
+    context.dispatch(.didDisappear)
+    let close = try #require(context.closes.first)
+
+    // The app asks for the paywall again and shows it before the close is tracked.
+    var secondPaywall = Paywall.stub()
+    secondPaywall.presentationId = "second"
+    let second = PaywallViewState.Claim(
+      request: makeRequest(placement: "second"),
+      paywall: secondPaywall,
+      unsavedOccurrence: nil
+    )
+    context.dispatch(.claim(second, publisher: PassthroughSubject(), isHandedOut: true, isActive: true))
+    context.dispatch(.restoreHandedOutClaim)
+    context.dispatch(.beginPresentation)
+    context.dispatch(.finishAppearing)
+    #expect(context.state.request?.presentationInfo.placementData?.name == "second")
+    #expect(context.state.paywall.presentationId == "second")
+
+    let info = context.state.closeInfo(for: close.presentation, paywallAtClose: close.paywall)
+    #expect(info.presentedByPlacementWithName == "first")
+    #expect(info.presentationId == "first")
+  }
+
+  @Test("A sheet swiped away is asked to dismiss after it has gone, and its close reports that close reason")
+  func closeTrackedForASwipedSheet() throws {
+    let context = FakePaywallViewContext()
+    context.present()
+    context.dispatch(.didDisappear)
+    let close = try #require(context.closes.first)
+    #expect(close.paywall.closeReason == .none)
+
+    context.dispatch(.requestDismissal(result: .declined, closeReason: .manualClose, completion: nil))
+
+    let info = context.state.closeInfo(for: close.presentation, paywallAtClose: close.paywall)
+    #expect(info.closeReason == .manualClose)
+  }
+
+  @Test("A close tracked after its dismissal finished reports the close reason it went off screen with")
+  func closeTrackedAfterTheDismissalFinished() throws {
+    let context = FakePaywallViewContext()
+    context.present()
+    let id = try #require(context.state.activePresentation?.id)
+    context.dispatch(.requestDismissal(result: .restored, closeReason: .systemLogic, completion: nil))
+    context.dispatch(.didDisappear)
+    let close = try #require(context.closes.first)
+    context.dispatch(.finishDismissal(id))
+    #expect(context.state.finishingDismissal(id) == nil)
+
+    let info = context.state.closeInfo(for: close.presentation, paywallAtClose: close.paywall)
+    #expect(info.closeReason == .systemLogic)
   }
 
   @Test("Closing the checkout sheet tracks an abandon only when nothing settled it")

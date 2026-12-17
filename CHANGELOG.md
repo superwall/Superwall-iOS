@@ -2,6 +2,12 @@
 
 The changelog for `SuperwallKit`. Also see the [releases](https://github.com/superwall/Superwall-iOS/releases) on GitHub.
 
+## 4.20.2
+
+### Fixes
+
+- Fixes a paywall from `getPaywall` going blank on Mac Catalyst when it's shown in a new window after the window it was in is closed.
+
 ## 4.20.1
 
 ### Enhancements
