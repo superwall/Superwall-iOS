@@ -6,6 +6,7 @@ The changelog for `SuperwallKit`. Also see the [releases](https://github.com/sup
 
 ### Fixes
 
+- Fixes apps built with the iOS 26 SDK or later failing to launch on iOS 25 and earlier with "Library not loaded: /usr/lib/swift/libswiftWebKit.dylib". The SDK now calls the Objective-C `callAsyncJavaScript` method instead of the Swift overlay, which lives in a library that only ships with iOS 26 and macOS 26.
 - Fixes a paywall from `getPaywall` going blank on Mac Catalyst when it's shown in a new window after the window it was in is closed.
 
 ## 4.20.1
