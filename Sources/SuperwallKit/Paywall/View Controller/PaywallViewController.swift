@@ -868,7 +868,7 @@ public class PaywallViewController: PlatformViewController, LoadingDelegate {
     // before fading from the shimmer to the updated content.
     let id = UUID()
     pendingReveal = id
-    webView.callAsyncJavaScript(
+    webView.swCallAsyncJavaScript(
       """
       return new Promise(resolve => {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));

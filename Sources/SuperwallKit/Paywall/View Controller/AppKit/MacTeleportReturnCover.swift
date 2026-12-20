@@ -28,7 +28,7 @@ final class TeleportReturnCover: NSObject {
     }
     let id = UUID()
     pendingOpen = (id, open)
-    webView.callAsyncJavaScript(
+    webView.swCallAsyncJavaScript(
       Self.showWaitingScreenScript, arguments: [:], in: nil, in: .page
     ) { [weak self] _ in
       self?.finishOpening(id)
@@ -55,7 +55,7 @@ final class TeleportReturnCover: NSObject {
   }
 
   @objc private func returnLinkOpened(_ notification: Notification) {
-    webView?.callAsyncJavaScript(
+    webView?.swCallAsyncJavaScript(
       Self.returnScript,
       arguments: ["reason": notification.userInfo?["reason"] as? String ?? ""],
       in: nil,
